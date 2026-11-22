@@ -40,6 +40,7 @@ import {
   loadSeasonalWorkersFromSupabase,
   loadEmployeesFromSupabase,
   loadProjectsFromSupabase,
+  loadCompanyConfigFromSupabase,
   isSupabaseConfigured,
   setSupabaseConfig,
   autoApplyUrlConfig,
@@ -350,6 +351,21 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
   const lastLocalEditAtRef = useRef<number>(0);
   const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
+  const [cloudCompanyConfig, setCloudCompanyConfig] = useState<CompanyConfig | null>(null);
+
+  const displayCompanyInfo = useMemo(() => {
+    const src = cloudCompanyConfig || config;
+    const isDefaultPlaceholder =
+      !cloudCompanyConfig &&
+      src?.taxCode === '0315486790' &&
+      src?.phone === '(028) 3896 1234';
+    return {
+      name: src?.name || 'CÔNG TY TNHH XÂY DỰNG- CƠ ĐIỆN PHÚC NGUYÊN',
+      address: src?.address || '226/22/18 Đường Số 8, KP3, Linh Xuân, Tp. Hồ Chí Minh',
+      taxCode: isDefaultPlaceholder ? '0317469961' : src?.taxCode || '0317469961',
+      phone: isDefaultPlaceholder ? '0938538298' : src?.phone || '0938538298',
+    };
+  }, [cloudCompanyConfig, config]);
 
   // Dữ liệu chấm công tháng của nhân sự & trạng thái chưa nhấn nút Lưu Data
   const [attendanceDays, setAttendanceDays] = useState<{ [dayNumber: number]: DailyAttendanceDetail }>({});
@@ -508,10 +524,14 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       if (isSupabaseConfigured()) {
         try {
           if (looksPermanent) {
-            const [cloudEmps, projs] = await Promise.all([
+            const [cloudEmps, projs, cloudCfg] = await Promise.all([
               loadEmployeesFromSupabase(activePeriodCode),
               loadProjectsFromSupabase(),
+              loadCompanyConfigFromSupabase(),
             ]);
+            if (cloudCfg && cloudCfg.name) {
+              setCloudCompanyConfig(cloudCfg);
+            }
             if (projs && projs.length > 0) {
               setCloudProjects(projs);
               try {
@@ -524,10 +544,14 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
               loadedWorker = findMatchingWorkerFromSources(targetCode, cloudSea, null);
             }
           } else {
-            const [cloudSea, projs] = await Promise.all([
+            const [cloudSea, projs, cloudCfg] = await Promise.all([
               loadSeasonalWorkersFromSupabase(activePeriodCode),
               loadProjectsFromSupabase(),
+              loadCompanyConfigFromSupabase(),
             ]);
+            if (cloudCfg && cloudCfg.name) {
+              setCloudCompanyConfig(cloudCfg);
+            }
             if (projs && projs.length > 0) {
               setCloudProjects(projs);
               try {
@@ -549,6 +573,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       if (!loadedWorker) {
         const data = serverSnapshot || (await fetchServerData(false));
         if (data) {
+          if (data.config && data.config.name) {
+            setCloudCompanyConfig((prev) => prev || data.config);
+          }
           if (data.projects && data.projects.length > 0) {
             setCloudProjects(data.projects);
           }
@@ -595,6 +622,13 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     // Lắng nghe thay đổi Realtime cho CẢ bảng seasonal_workers, employees và attendance_records
     const unsubscribeSupabase = subscribeToSupabaseRealtime((table) => {
       const tbl = String(table);
+      if (tbl === 'company_config') {
+        loadCompanyConfigFromSupabase()
+          .then((cfg) => {
+            if (cfg && cfg.name) setCloudCompanyConfig(cfg);
+          })
+          .catch(() => {});
+      }
       if (
         (tbl === 'seasonal_workers' || tbl === 'employees' || tbl === 'attendance_records') &&
         !hasUnsavedMobileRef.current &&
@@ -1139,6 +1173,36 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           <span>{toastMessage}</span>
         </div>
       )}
+
+      {/* 0. Thông tin Công ty & Logo (hiển thị ngay phía dưới thanh tiêu đề trình duyệt và phía trên PNCO - Chấm Công Di Động) */}
+      <div className="bg-white border-b-2 border-[#0f3d64] px-3 sm:px-8 py-2.5">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="font-black text-[11px] sm:text-[15px] uppercase text-[#0f3d64] tracking-tight sm:tracking-wide leading-snug">
+              {displayCompanyInfo.name}
+            </div>
+            <div className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5 leading-snug">
+              Địa chỉ: <strong className="text-slate-900">{displayCompanyInfo.address}</strong>
+            </div>
+            <div className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5 leading-snug">
+              Mã số thuế: <strong className="text-slate-900">{displayCompanyInfo.taxCode}</strong>
+              {displayCompanyInfo.phone ? (
+                <>
+                  {' '}— Điện thoại: <strong className="text-slate-900">{displayCompanyInfo.phone}</strong>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-col items-end justify-center text-right shrink-0">
+            <img
+              src="/assets/aistudio/image_1ca8dbc7.png"
+              alt="PNCO Construction Logo"
+              className="h-9 sm:h-11 w-auto object-contain"
+            />
+          </div>
+        </div>
+      </div>
 
       {/* 1. Header Web App Chấm Công Di Động */}
       <header className="bg-white border-b border-slate-200/80 px-4 sm:px-8 py-3 shadow-2xs sticky top-0 z-30">
