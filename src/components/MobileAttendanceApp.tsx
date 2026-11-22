@@ -1174,18 +1174,23 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         </div>
       )}
 
-      {/* 0. Tên Công ty & Logo chung một hàng (ngay phía trên thanh PNCO - Chấm Công Di Động) */}
-      <div className="bg-white border-b-2 border-[#0f3d64] px-3 sm:px-8 py-2">
+      {/* 0. Tên Công ty, Địa chỉ (mỗi mục đúng 1 dòng) & Logo cân đối ngang hàng */}
+      <div className="bg-white border-b-2 border-[#0f3d64] px-2.5 sm:px-8 py-2">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
-          <div className="font-black text-[9.5px] min-[390px]:text-[10.5px] sm:text-[15px] uppercase text-[#0f3d64] tracking-[-0.025em] sm:tracking-wide leading-none whitespace-nowrap truncate min-w-0">
-            {displayCompanyInfo.name}
+          <div className="min-w-0 flex-1">
+            <div className="font-black text-[9.5px] min-[390px]:text-[10.5px] sm:text-[15px] uppercase text-[#0f3d64] tracking-[-0.025em] sm:tracking-wide leading-[1.5] py-[1px] whitespace-nowrap truncate">
+              {displayCompanyInfo.name}
+            </div>
+            <div className="text-[8px] min-[390px]:text-[8.6px] min-[415px]:text-[9.3px] sm:text-[11.5px] text-slate-700 tracking-[-0.02em] sm:tracking-normal leading-[1.45] whitespace-nowrap truncate">
+              Địa chỉ: <strong className="text-slate-900 font-semibold">{displayCompanyInfo.address}</strong>
+            </div>
           </div>
 
           <div className="flex items-center justify-end shrink-0">
             <img
               src="/assets/aistudio/image_1ca8dbc7.png"
               alt="PNCO Construction Logo"
-              className="h-7 sm:h-10 w-auto object-contain"
+              className="h-8 sm:h-11 w-auto object-contain"
             />
           </div>
         </div>
