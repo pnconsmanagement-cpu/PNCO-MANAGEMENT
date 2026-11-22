@@ -579,11 +579,13 @@ export function generateShareableAttendanceUrl(
     hashPart += `&project=${encodeURIComponent(workerObj.project)}`;
   }
 
-  // Tự động đính kèm cấu hình Supabase nếu có
+  // Tự động đính kèm cấu hình Supabase trực tiếp vào Query Params (?sb_url=...&sb_key=...)
+  // để trình duyệt trong Zalo iOS/Android KHÔNG BAO GIỜ bị cắt mất cấu hình Cloud như khi để ở #hash
   if (options?.includeConfig !== false && isSupabaseConfigured()) {
     const { url, anonKey } = getSupabaseConfig();
     if (url && anonKey) {
-      hashPart += `&sb_url=${encodeURIComponent(url)}&sb_key=${encodeURIComponent(anonKey)}`;
+      params.set('sb_url', url);
+      params.set('sb_key', anonKey);
     }
   }
 

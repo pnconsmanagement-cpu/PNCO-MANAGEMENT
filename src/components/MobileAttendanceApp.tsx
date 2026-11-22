@@ -59,7 +59,7 @@ interface MobileAttendanceAppProps {
     worker: SeasonalWorker,
     year: number,
     month: number
-  ) => Promise<{ cloudSaved: boolean; savedAt: string }>;
+  ) => Promise<{ cloudSaved: boolean; savedAt: string; error?: string }>;
   onSaveData?: () => Promise<void> | void;
   onExitMobileView?: () => void;
 }
@@ -367,12 +367,27 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       return '';
     }
   });
+  const [lastBackupCloudOk, setLastBackupCloudOk] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const code = parsedWorkerInfo.code || initialWorkerCode || '';
+    if (!code) return true;
+    try {
+      const mode = localStorage.getItem(`pncons_mobile_backup_mode_${code}`);
+      return mode !== 'local';
+    } catch {
+      return true;
+    }
+  });
+  const [lastBackupError, setLastBackupError] = useState<string | null>(null);
 
   useEffect(() => {
     const code = currentWorker?.code || selectedWorkerCode;
     if (!code || typeof window === 'undefined') return;
     try {
       setLastBackupTime(localStorage.getItem(`pncons_mobile_backup_at_${code}`) || '');
+      const mode = localStorage.getItem(`pncons_mobile_backup_mode_${code}`);
+      setLastBackupCloudOk(mode !== 'local');
+      setLastBackupError(null);
     } catch {}
   }, [currentWorker?.code, selectedWorkerCode]);
 
@@ -1011,6 +1026,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       } catch {}
 
       let cloudSaved = false;
+      let cloudError: string | undefined;
       const nowStamp = new Date();
       const formattedBackup = `${nowStamp.toLocaleTimeString('vi-VN', {
         hour: '2-digit',
@@ -1022,7 +1038,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
       if (onSaveWorkerAttendance) {
         const res = await onSaveWorkerAttendance(updatedWorker, year, month);
-        cloudSaved = res.cloudSaved;
+        cloudSaved = Boolean(res.cloudSaved);
+        cloudError = res.error;
       } else if (onSaveData && isAdminPreview) {
         await onSaveData();
         cloudSaved = isSupabaseConfigured();
@@ -1061,28 +1078,51 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
               config.standardWorkDays || 26
             );
             const sbRes = await syncSingleEmployeeToSupabase(syncedEmp, periodCode);
-            cloudSaved = sbRes.success;
+            cloudSaved = Boolean(sbRes.success);
+            if (!sbRes.success) cloudError = sbRes.error || sbRes.message;
           } else {
             const sbRes = await syncSingleSeasonalWorkerToSupabase(updatedWorker, periodCode);
-            cloudSaved = sbRes.success;
+            cloudSaved = Boolean(sbRes.success);
+            if (!sbRes.success) cloudError = sbRes.error || sbRes.message;
           }
+        } else {
+          cloudError = 'NO_SUPABASE_CONFIG';
         }
       }
 
-      try {
-        localStorage.setItem(`pncons_mobile_backup_at_${workerCode}`, formattedBackup);
-      } catch {}
-      setLastBackupTime(formattedBackup);
-      hasUnsavedMobileRef.current = false;
-      setHasUnsavedMobileChanges(false);
-
-      showToast(
-        cloudSaved
-          ? `✓ Đã sao lưu Cloud chấm công của ${updatedWorker.fullName} lúc ${formattedBackup}!`
-          : `✓ Đã lưu dữ liệu chấm công của ${updatedWorker.fullName} thành công!`
-      );
-    } catch {
-      showToast('Có lỗi kết nối mạng, dữ liệu đã được lưu tạm trên điện thoại!');
+      if (cloudSaved) {
+        try {
+          localStorage.setItem(`pncons_mobile_backup_at_${workerCode}`, formattedBackup);
+          localStorage.setItem(`pncons_mobile_backup_mode_${workerCode}`, 'cloud');
+        } catch {}
+        setLastBackupTime(formattedBackup);
+        setLastBackupCloudOk(true);
+        setLastBackupError(null);
+        hasUnsavedMobileRef.current = false;
+        setHasUnsavedMobileChanges(false);
+        showToast(
+          `✓ Đã sao lưu Cloud chấm công của ${updatedWorker.fullName} lúc ${formattedBackup}!`
+        );
+      } else {
+        const readableErr =
+          cloudError === 'NO_SUPABASE_CONFIG'
+            ? 'Link chấm công cũ chưa có khóa Cloud — hãy xin Quản lý gửi lại Link chấm công mới nhất!'
+            : cloudError || 'Không thể kết nối máy chủ Cloud, vui lòng nhấn Lưu Data lại!';
+        try {
+          localStorage.setItem(`pncons_mobile_backup_at_${workerCode}`, formattedBackup);
+          localStorage.setItem(`pncons_mobile_backup_mode_${workerCode}`, 'local');
+        } catch {}
+        setLastBackupTime(formattedBackup);
+        setLastBackupCloudOk(false);
+        setLastBackupError(readableErr);
+        hasUnsavedMobileRef.current = true;
+        setHasUnsavedMobileChanges(true);
+        showToast(`⚠ Chưa đồng bộ được lên Web: ${readableErr}`);
+      }
+    } catch (err: any) {
+      setLastBackupCloudOk(false);
+      setLastBackupError(err?.message || 'Lỗi kết nối mạng');
+      showToast('⚠ Có lỗi kết nối mạng, dữ liệu mới chỉ lưu tạm trên điện thoại!');
     } finally {
       setIsSyncing(false);
     }
@@ -1166,7 +1206,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             <h1 className="text-xl sm:text-2xl font-black text-slate-900">Bảng Chấm Công</h1>
           </div>
 
-          {lastBackupTime && !hasUnsavedMobileChanges && (
+          {lastBackupTime && lastBackupCloudOk && !hasUnsavedMobileChanges && (
             <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
               <Cloud className="w-3.5 h-3.5 text-emerald-600" />
               <span>Đã sao lưu Cloud: {lastBackupTime}</span>
@@ -1304,12 +1344,20 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   </span>
                 </button>
 
-                {hasUnsavedMobileChanges ? (
+                {lastBackupError || (lastBackupTime && !lastBackupCloudOk) ? (
+                  <div className="bg-rose-50 border border-rose-300 rounded-xl px-3 py-2 text-center text-[11px] text-rose-800 font-bold flex items-center justify-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                    <span>
+                      {lastBackupError ||
+                        'Chưa đồng bộ được lên Cloud (chỉ lưu tạm trên điện thoại) — Hãy mở lại Link chấm công mới nhất!'}
+                    </span>
+                  </div>
+                ) : hasUnsavedMobileChanges ? (
                   <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-center text-[11px] text-amber-900 font-bold flex items-center justify-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     <span>Bạn vừa chấm công chưa sao lưu — Hãy nhấn Lưu Data!</span>
                   </div>
-                ) : lastBackupTime ? (
+                ) : lastBackupTime && lastBackupCloudOk ? (
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-center text-[11px] text-emerald-800 font-semibold flex items-center justify-center gap-1.5">
                     <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>Đã sao lưu Cloud lúc {lastBackupTime}</span>

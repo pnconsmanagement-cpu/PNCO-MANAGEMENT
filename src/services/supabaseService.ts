@@ -195,14 +195,15 @@ export const autoApplyUrlConfig = (): boolean => {
     let url = '';
     let key = '';
 
-    if (hash && (hash.includes('sb_url=') || hash.includes('supabase_url='))) {
-      const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
-      url = hashParams.get('sb_url') || hashParams.get('supabase_url') || '';
-      key = hashParams.get('sb_key') || hashParams.get('supabase_key') || '';
-    } else if (search && (search.includes('sb_url=') || search.includes('supabase_url='))) {
+    if (search && (search.includes('sb_url=') || search.includes('supabase_url='))) {
       const searchParams = new URLSearchParams(search);
       url = searchParams.get('sb_url') || searchParams.get('supabase_url') || '';
       key = searchParams.get('sb_key') || searchParams.get('supabase_key') || '';
+    }
+    if ((!url || !key) && hash && (hash.includes('sb_url=') || hash.includes('supabase_url='))) {
+      const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
+      url = url || hashParams.get('sb_url') || hashParams.get('supabase_url') || '';
+      key = key || hashParams.get('sb_key') || hashParams.get('supabase_key') || '';
     }
 
     if (url && key && url.startsWith('https://')) {
@@ -261,15 +262,22 @@ export const getShareableConfigUrl = (): string | null => {
  * Lấy cấu hình Supabase (ưu tiên LocalStorage, sau đó đến .env)
  * Tự động loại bỏ dấu gạch chéo cuối URL (trailing slash) để tránh lỗi API
  */
+let memorySupabaseUrl = '';
+let memorySupabaseAnonKey = '';
+
 export const getSupabaseConfig = (): { url: string; anonKey: string } => {
-  const savedUrl = localStorage.getItem('supabase_config_url') || '';
-  const savedKey = localStorage.getItem('supabase_config_anon_key') || '';
+  let savedUrl = '';
+  let savedKey = '';
+  try {
+    savedUrl = localStorage.getItem('supabase_config_url') || '';
+    savedKey = localStorage.getItem('supabase_config_anon_key') || '';
+  } catch {}
   const envUrl = env.VITE_SUPABASE_URL || '';
   const envKey = env.VITE_SUPABASE_ANON_KEY || '';
 
-  const rawUrl = (savedUrl || envUrl).trim();
+  const rawUrl = (savedUrl || memorySupabaseUrl || envUrl).trim();
   const cleanUrl = rawUrl.replace(/\/+$/, '');
-  const cleanKey = (savedKey || envKey).trim();
+  const cleanKey = (savedKey || memorySupabaseAnonKey || envKey).trim();
 
   return {
     url: cleanUrl,
@@ -374,8 +382,12 @@ export const extractSupabaseCredentialsFromAnyText = (
 export const setSupabaseConfig = (url: string, anonKey: string): void => {
   const cleanUrl = url.trim().replace(/^["']+|["']+$/g, '').replace(/\/+$/, '');
   const cleanKey = anonKey.trim().replace(/^["']+|["']+$/g, '');
-  localStorage.setItem('supabase_config_url', cleanUrl);
-  localStorage.setItem('supabase_config_anon_key', cleanKey);
+  memorySupabaseUrl = cleanUrl;
+  memorySupabaseAnonKey = cleanKey;
+  try {
+    localStorage.setItem('supabase_config_url', cleanUrl);
+    localStorage.setItem('supabase_config_anon_key', cleanKey);
+  } catch {}
   teardownSharedRealtimeChannel();
   cachedClient = null; // Reset cached client
   if (typeof window !== 'undefined') {
@@ -2944,6 +2956,16 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
         Number(worker.dailyRate || 0) === 0 &&
         Number(existingWorkerData?.dailyRate || 0) > 0);
 
+    const hasAnyAttendanceDays = Object.values(mergedMonthlyAttendance).some(
+      (mRec: any) =>
+        mRec &&
+        (isValidDailyAttendanceMap(mRec.days) ||
+          Number(mRec.totalWorkDays || 0) > 0 ||
+          Number(mRec.totalOtHours || 0) > 0)
+    );
+    const nowSaveTs = Date.now();
+    const nowSaveIso = new Date(nowSaveTs).toISOString();
+
     const mergedWorker = materializeSeasonalMonthlyAttendance(
       {
         ...(isPlaceholderPayload
@@ -2992,6 +3014,12 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
           worker.overtimeHours !== undefined
             ? Number(worker.overtimeHours || 0)
             : Number(existingWorkerData?.overtimeHours || 0),
+        selectedForAttendance:
+          hasAnyAttendanceDays ||
+          Number(worker.actualWorkDays || 0) > 0 ||
+          Number(worker.overtimeHours || 0) > 0 ||
+          Boolean(worker.selectedForAttendance),
+        updatedAt: nowSaveTs,
         sortOrder,
         monthlyAttendance: mergedMonthlyAttendance,
         periodRecords: mergedPeriodRecords,
@@ -3029,43 +3057,59 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       period_code: String(periodCode || '09/2026'),
       sort_order: sortOrder,
       worker_data: mergedWorker,
-      updated_at: new Date().toISOString(),
+      updated_at: nowSaveIso,
     };
 
-    const { error: upsertErr } = await client.from('seasonal_workers').upsert(payload, {
-      onConflict: 'id',
-    });
+    const minimalPayload = {
+      id: String(canonicalId),
+      code: String(workerCode),
+      name: String(mergedWorker.fullName || 'Công nhân'),
+      trade: String(mergedWorker.trade || ''),
+      project: String(mergedWorker.project || ''),
+      bank_account: String(mergedWorker.bankAccount || ''),
+      bank_name: String(mergedWorker.bankName || ''),
+      daily_rate: Number(mergedWorker.dailyRate || 0),
+      worker_data: mergedWorker,
+      updated_at: nowSaveIso,
+    };
 
-    if (upsertErr) {
-      console.warn('[Supabase Sync] Upsert by ID failed, falling back to update by code:', upsertErr.message);
-      const { error: updateErr } = await client
-        .from('seasonal_workers')
-        .update(payload)
-        .eq('code', workerCode);
-      if (updateErr) {
-        // Fallback tối giản tương thích với mọi phiên bản schema seasonal_workers
-        const minimalPayload = {
-          id: String(canonicalId),
-          code: String(workerCode),
-          name: String(mergedWorker.fullName || 'Công nhân'),
-          trade: String(mergedWorker.trade || ''),
-          project: String(mergedWorker.project || ''),
-          bank_account: String(mergedWorker.bankAccount || ''),
-          bank_name: String(mergedWorker.bankName || ''),
-          daily_rate: Number(mergedWorker.dailyRate || 0),
-          worker_data: mergedWorker,
-          updated_at: new Date().toISOString(),
-        };
-        const { error: minUpsertErr } = await client
+    const ultraMinimalPayload = {
+      id: String(canonicalId),
+      code: String(workerCode),
+      name: String(mergedWorker.fullName || 'Công nhân'),
+      worker_data: mergedWorker,
+      updated_at: nowSaveIso,
+    };
+
+    let workerWriteOk = false;
+    let lastWorkerErr: any = null;
+
+    const attempts: Array<() => Promise<{ error: any }>> = [
+      async () => client.from('seasonal_workers').upsert(payload, { onConflict: 'id' }),
+      async () => client.from('seasonal_workers').upsert(minimalPayload, { onConflict: 'id' }),
+      async () => client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'id' }),
+      async () => client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'code' }),
+      async () => {
+        const res = await client
           .from('seasonal_workers')
-          .upsert(minimalPayload, { onConflict: 'id' });
-        if (minUpsertErr) {
-          await client
-            .from('seasonal_workers')
-            .update({ worker_data: mergedWorker, updated_at: new Date().toISOString() })
-            .eq('code', workerCode);
+          .update({ worker_data: mergedWorker, updated_at: nowSaveIso })
+          .eq('code', workerCode)
+          .select('id');
+        if (res.error) return { error: res.error };
+        if (!Array.isArray(res.data) || res.data.length === 0) {
+          return { error: { message: `Không tìm thấy mã ${workerCode} để cập nhật trên Supabase.` } };
         }
+        return { error: null };
+      },
+    ];
+
+    for (const runAttempt of attempts) {
+      const res = await runAttempt();
+      if (!res.error) {
+        workerWriteOk = true;
+        break;
       }
+      lastWorkerErr = res.error;
     }
 
     // 2. Đồng bộ chi tiết ngày công vào bảng attendance_records trên Supabase bằng 1 lệnh batch upsert duy nhất
@@ -3087,7 +3131,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
             total_work_days: Number(mRec.totalWorkDays || 0),
             total_ot_hours: Number(mRec.totalOtHours || 0),
             attendance_data: mRec.days || {},
-            updated_at: mRec.lastSubmittedAt || new Date().toISOString(),
+            updated_at: mRec.lastSubmittedAt || nowSaveIso,
           });
         }
       });
@@ -3096,7 +3140,15 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       }
     }
 
-    localStorage.setItem('supabase_last_synced_at', new Date().toISOString());
+    if (!workerWriteOk) {
+      const errMsg = lastWorkerErr?.message || 'Không thể ghi dữ liệu chấm công lên Supabase.';
+      console.error('[Supabase Sync] syncSingleSeasonalWorker failed:', errMsg);
+      return { success: false, message: errMsg, error: errMsg };
+    }
+
+    try {
+      localStorage.setItem('supabase_last_synced_at', nowSaveIso);
+    } catch {}
     notifyCloudSyncInstant(['seasonal_workers'], true);
     return { success: true, message: 'Đã lưu công nhân thời vụ lên Supabase.' };
   } catch (e: any) {
@@ -3649,7 +3701,7 @@ export const fetchCloudSyncSignature = async (): Promise<string | null> => {
   if (!client) return null;
 
   try {
-    const [cfgProbe, attProbe] = await Promise.all([
+    const [cfgProbe, attProbe, seaProbe, empProbe] = await Promise.all([
       client
         .from('company_config')
         .select('updated_at')
@@ -3660,12 +3712,26 @@ export const fetchCloudSyncSignature = async (): Promise<string | null> => {
         .select('id, updated_at')
         .order('updated_at', { ascending: false })
         .limit(1),
+      client
+        .from('seasonal_workers')
+        .select('id, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(1),
+      client
+        .from('employees')
+        .select('id, updated_at')
+        .order('updated_at', { ascending: false })
+        .limit(1),
     ]);
-    if (cfgProbe.error && attProbe.error) return null;
+    if (cfgProbe.error && attProbe.error && seaProbe.error && empProbe.error) return null;
     const cfgTs = cfgProbe.data?.updated_at ? String(cfgProbe.data.updated_at) : '';
     const attRow = Array.isArray(attProbe.data) && attProbe.data[0] ? attProbe.data[0] : null;
+    const seaRow = Array.isArray(seaProbe.data) && seaProbe.data[0] ? seaProbe.data[0] : null;
+    const empRow = Array.isArray(empProbe.data) && empProbe.data[0] ? empProbe.data[0] : null;
     const attSig = attRow ? `${attRow.id || ''}:${attRow.updated_at || ''}` : '';
-    return `${cfgTs}|${attSig}`;
+    const seaSig = seaRow ? `${seaRow.id || ''}:${seaRow.updated_at || ''}` : '';
+    const empSig = empRow ? `${empRow.id || ''}:${empRow.updated_at || ''}` : '';
+    return `${cfgTs}|${attSig}|${seaSig}|${empSig}`;
   } catch {
     return null;
   }

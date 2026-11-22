@@ -3870,6 +3870,7 @@ export default function App() {
             );
 
             let cloudSaved = false;
+            let cloudError: string | undefined;
 
             if (matchedPerm) {
               const incomingRec = updatedWorker.monthlyAttendance?.[targetMonthKey];
@@ -3924,9 +3925,12 @@ export default function App() {
                 }),
                 isSupabaseConfigured()
                   ? syncSingleEmployeeToSupabase(empForTargetMonth, targetPeriodCode)
-                  : Promise.resolve({ success: false, message: '' }),
+                  : Promise.resolve({ success: false, message: '', error: 'NO_SUPABASE_CONFIG' }),
               ]);
               cloudSaved = Boolean(sbRes.success);
+              if (!cloudSaved) {
+                cloudError = (sbRes as any).error || sbRes.message || 'NO_SUPABASE_CONFIG';
+              }
             } else {
               const matchedSea = seasonalWorkersRef.current.find(
                 (w) =>
@@ -3943,8 +3947,10 @@ export default function App() {
                   )
                 : updatedWorker;
 
+              const hasSavedDays = Object.keys(incomingDays).length > 0;
               const workerWithStamp: SeasonalWorker = {
                 ...authoritativeWorker,
+                selectedForAttendance: hasSavedDays || Boolean(authoritativeWorker.selectedForAttendance),
                 updatedAt: nowTs,
               };
               const workerForActiveView = syncSeasonalWorkerForMonth(
@@ -3977,9 +3983,12 @@ export default function App() {
                 saveAttendanceToServer(workerWithStamp),
                 isSupabaseConfigured()
                   ? syncSingleSeasonalWorkerToSupabase(workerWithStamp, targetPeriodCode)
-                  : Promise.resolve({ success: false, message: '' }),
+                  : Promise.resolve({ success: false, message: '', error: 'NO_SUPABASE_CONFIG' }),
               ]);
               cloudSaved = Boolean(sbRes.success);
+              if (!cloudSaved) {
+                cloudError = (sbRes as any).error || sbRes.message || 'NO_SUPABASE_CONFIG';
+              }
             }
 
             markSnapshotAsSaved(
@@ -3999,7 +4008,7 @@ export default function App() {
             setLastSyncedText(getLastSyncedTime() || savedAt);
             notifyCrossTab();
             endSyncTask(cloudSaved || !isSupabaseConfigured() ? 'synced' : 'error');
-            return { cloudSaved, savedAt };
+            return { cloudSaved, savedAt, error: cloudError };
           } catch (err) {
             endSyncTask('error');
             throw err;
