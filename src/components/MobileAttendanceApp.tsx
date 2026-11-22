@@ -1174,31 +1174,18 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         </div>
       )}
 
-      {/* 0. Thông tin Công ty & Logo (hiển thị ngay phía dưới thanh tiêu đề trình duyệt và phía trên PNCO - Chấm Công Di Động) */}
-      <div className="bg-white border-b-2 border-[#0f3d64] px-3 sm:px-8 py-2.5">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2.5">
-          <div className="min-w-0 flex-1">
-            <div className="font-black text-[11px] sm:text-[15px] uppercase text-[#0f3d64] tracking-tight sm:tracking-wide leading-snug">
-              {displayCompanyInfo.name}
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5 leading-snug">
-              Địa chỉ: <strong className="text-slate-900">{displayCompanyInfo.address}</strong>
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-700 mt-0.5 leading-snug">
-              Mã số thuế: <strong className="text-slate-900">{displayCompanyInfo.taxCode}</strong>
-              {displayCompanyInfo.phone ? (
-                <>
-                  {' '}— Điện thoại: <strong className="text-slate-900">{displayCompanyInfo.phone}</strong>
-                </>
-              ) : null}
-            </div>
+      {/* 0. Tên Công ty & Logo chung một hàng (ngay phía trên thanh PNCO - Chấm Công Di Động) */}
+      <div className="bg-white border-b-2 border-[#0f3d64] px-3 sm:px-8 py-2">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
+          <div className="font-black text-[9.5px] min-[390px]:text-[10.5px] sm:text-[15px] uppercase text-[#0f3d64] tracking-[-0.025em] sm:tracking-wide leading-none whitespace-nowrap truncate min-w-0">
+            {displayCompanyInfo.name}
           </div>
 
-          <div className="flex flex-col items-end justify-center text-right shrink-0">
+          <div className="flex items-center justify-end shrink-0">
             <img
               src="/assets/aistudio/image_1ca8dbc7.png"
               alt="PNCO Construction Logo"
-              className="h-9 sm:h-11 w-auto object-contain"
+              className="h-7 sm:h-10 w-auto object-contain"
             />
           </div>
         </div>
