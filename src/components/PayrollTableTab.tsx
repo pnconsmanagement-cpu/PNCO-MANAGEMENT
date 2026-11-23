@@ -37,6 +37,7 @@ import {
   Project,
   SeasonalCycleType,
   TeamPaymentVoucher,
+  SalaryAdvance,
 } from '../types';
 import {
   isSupabaseConfigured,
@@ -55,6 +56,8 @@ import {
   recomputeSeasonalWorkerPayroll,
   getTeamWorkerVouchersForMonth,
   buildTeamPeriodRecordFromVouchers,
+  sumWorkerAdvancesForPeriod,
+  sumWorkerAdvancesForTimeRange,
 } from '../data/mockSeasonalWorkers';
 import { MonthYearPicker } from './MonthYearPicker';
 import { SeasonalWorkerReceiptModal } from './SeasonalWorkerReceiptModal';
@@ -77,6 +80,7 @@ interface PayrollTableTabProps {
   seasonalWorkers?: SeasonalWorker[];
   teamWorkers?: TeamWorker[];
   projects?: Project[];
+  salaryAdvances?: SalaryAdvance[];
   config: CompanyConfig;
   onChangeMonthYear: (month: number, year: number) => void;
   onUpdateEmployee: (emp: Employee) => void;
@@ -100,6 +104,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   seasonalWorkers = [],
   teamWorkers = [],
   projects = [],
+  salaryAdvances,
   config,
   onChangeMonthYear,
   onUpdateEmployee,
@@ -201,10 +206,21 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     } catch {}
   };
 
-  // Danh sách các kỳ con (Tuần 1..5 hoặc Đợt 1..2) của tháng hiện tại theo tab chu kỳ đang chọn
+  // Danh sách các kỳ con (Tuần 1..6 hoặc Đợt 1..2) của tháng hiện tại theo tab chu kỳ đang chọn
   const seasonalSubPeriods = useMemo(() => {
     return getPayrollPeriods(currentYear, currentMonth, seasonalCycleTab);
   }, [currentYear, currentMonth, seasonalCycleTab]);
+
+  // Danh sách tuần thực tế của tháng cho Bản lương Nhân viên chính thức (Theo Tuần)
+  const permanentWeeks = useMemo(() => {
+    return getPayrollPeriods(currentYear, currentMonth, '1_WEEK');
+  }, [currentYear, currentMonth]);
+
+  useEffect(() => {
+    if (selectedWeek > permanentWeeks.length) {
+      setSelectedWeek(1);
+    }
+  }, [permanentWeeks.length, selectedWeek]);
 
   // Hệ số tính toán theo chu kỳ (cho nhân viên chính thức / tổ đội)
   const cycleMultiplier = useMemo(() => {
@@ -224,7 +240,13 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   const syncedEmployeesForMonth = useMemo(() => {
     return employees.map((emp) => {
       const synced = syncEmployeeForMonth(emp, currentMonth, currentYear, config.standardWorkDays || 26);
-      const adv = emp.advancePayment || synced.advancePayment || 0;
+      const adv =
+        salaryAdvances !== undefined
+          ? sumWorkerAdvancesForTimeRange(salaryAdvances, 'PERMANENT', emp, {
+              year: currentYear,
+              month: currentMonth,
+            })
+          : emp.advancePayment || synced.advancePayment || 0;
       const totalDeductions = (synced.totalInsurance || 0) + (synced.personalIncomeTax || 0) + adv;
       return {
         ...synced,
@@ -234,7 +256,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
       };
     });
-  }, [employees, currentMonth, currentYear, config.standardWorkDays]);
+  }, [employees, salaryAdvances, currentMonth, currentYear, config.standardWorkDays]);
 
   const syncedSeasonalForMonth = useMemo(() => {
     return seasonalWorkers.map((w) => {
@@ -257,6 +279,11 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       const adv =
         w.payrollCycleType === 'TEAM'
           ? synced.advancePayment ?? w.advancePayment ?? 0
+          : salaryAdvances !== undefined
+          ? sumWorkerAdvancesForTimeRange(salaryAdvances, 'SEASONAL', w, {
+              year: currentYear,
+              month: currentMonth,
+            })
           : w.advancePayment ?? synced.advancePayment ?? 0;
       const recalculated = recomputeSeasonalWorkerPayroll({
         ...synced,
@@ -272,7 +299,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         selectedForAttendance: synced.selectedForAttendance,
       };
     });
-  }, [seasonalWorkers, currentMonth, currentYear]);
+  }, [seasonalWorkers, salaryAdvances, currentMonth, currentYear]);
 
   // Danh sách công nhân thời vụ đang làm việc (ACTIVE)
   const activeSeasonalWorkers = useMemo(() => {
@@ -1274,14 +1301,18 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         ? seasonalSubPeriods.find((p) => p.id === selectedSeasonalSubPeriodId)
         : undefined;
 
-    // Tính toán công & lương cho từng công nhân (theo kỳ con nếu chọn Tuần 1..5 / Đợt 1..2, hoặc tổng hợp tháng)
+    // Tính toán công & lương cho từng công nhân (theo kỳ con nếu chọn Tuần 1..6 / Đợt 1..2, hoặc tổng hợp tháng)
+    // Tạm ứng tuần nào / đợt nào / tháng nào CHỈ trừ đúng trong tuần / đợt / tháng đó (tuyệt đối không kéo qua kỳ sau)
     const computedList = listByCycle.map((w) => {
       const bankAcc = w.bankAccount || '';
       const bankNm = w.bankName || (w.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Vietcombank');
       const payMethod = w.paymentMethod || 'BANK';
       if (subPeriod) {
-        const wSub = getWorkerForPeriod(w, subPeriod);
-        const adv = w.advancePayment || wSub.advancePayment || 0;
+        const wSub = getWorkerForPeriod(w, subPeriod, salaryAdvances);
+        const adv =
+          salaryAdvances !== undefined
+            ? sumWorkerAdvancesForPeriod(salaryAdvances, 'SEASONAL', w, subPeriod)
+            : wSub.advancePayment || 0;
         const totalDed = (wSub.personalIncomeTax || 0) + adv;
         return {
           ...wSub,
@@ -1297,7 +1328,13 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         (w.actualWorkDays || 0) > 0 ||
         (w.overtimeHours || 0) > 0 ||
         (w.payrollCycleType === 'TEAM' && Boolean(w.selectedForAttendance));
-      const adv = w.advancePayment || 0;
+      const adv =
+        salaryAdvances !== undefined
+          ? sumWorkerAdvancesForTimeRange(salaryAdvances, 'SEASONAL', w, {
+              year: currentYear,
+              month: currentMonth,
+            })
+          : w.advancePayment || 0;
       if (!hasParticipated) {
         return {
           ...w,
@@ -1349,6 +1386,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   }, [
     activeSeasonalWorkers,
     seasonalWorkers,
+    salaryAdvances,
     currentMonth,
     currentYear,
     workerCategory,
@@ -1467,8 +1505,32 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         const hasParticipated =
           (emp.actualWorkDays || 0) > 0 || (emp.overtimeHours || 0) > 0 || (emp.paidLeaveDays || 0) > 0;
 
+        // Khấu trừ tạm ứng theo đúng ngày phát sinh thuộc Tuần / Tháng / Quý / Năm đang xem (không kéo sang kỳ khác)
+        let exactPeriodAdvance = Math.round((emp.advancePayment || 0) * mult);
+        if (salaryAdvances !== undefined) {
+          if (periodCycle === 'WEEK') {
+            const targetWeek = permanentWeeks[selectedWeek - 1] || permanentWeeks[0];
+            exactPeriodAdvance = targetWeek
+              ? sumWorkerAdvancesForPeriod(salaryAdvances, 'PERMANENT', emp, targetWeek)
+              : 0;
+          } else if (periodCycle === 'MONTH') {
+            exactPeriodAdvance = sumWorkerAdvancesForTimeRange(salaryAdvances, 'PERMANENT', emp, {
+              year: currentYear,
+              month: currentMonth,
+            });
+          } else if (periodCycle === 'QUARTER') {
+            exactPeriodAdvance = sumWorkerAdvancesForTimeRange(salaryAdvances, 'PERMANENT', emp, {
+              year: currentYear,
+              quarter: selectedQuarter,
+            });
+          } else if (periodCycle === 'YEAR') {
+            exactPeriodAdvance = sumWorkerAdvancesForTimeRange(salaryAdvances, 'PERMANENT', emp, {
+              year: currentYear,
+            });
+          }
+        }
+
         if (!hasParticipated) {
-          const scaledAdvance = Math.round((emp.advancePayment || 0) * mult);
           return {
             ...emp,
             actualWorkDays: 0,
@@ -1479,8 +1541,8 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
             totalIncome: 0,
             totalInsurance: 0,
             personalIncomeTax: 0,
-            advancePayment: scaledAdvance,
-            totalDeductions: scaledAdvance,
+            advancePayment: exactPeriodAdvance,
+            totalDeductions: exactPeriodAdvance,
             netSalary: 0,
           };
         }
@@ -1502,7 +1564,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         const scaledTotalIncome = scaledSalaryByDays + scaledOT + scaledAllowances + yearBonus;
         const scaledInsurance = Math.round((emp.totalInsurance || 0) * mult);
         const scaledTax = Math.round((emp.personalIncomeTax || 0) * mult);
-        const scaledAdvance = Math.round((emp.advancePayment || 0) * mult);
+        const scaledAdvance = exactPeriodAdvance;
         const scaledDeductions = scaledInsurance + scaledTax + scaledAdvance;
         const scaledNet = Math.max(0, scaledTotalIncome - scaledDeductions);
 
@@ -1530,6 +1592,12 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       });
   }, [
     syncedEmployeesForMonth,
+    salaryAdvances,
+    permanentWeeks,
+    selectedWeek,
+    selectedQuarter,
+    currentMonth,
+    currentYear,
     selectedDept,
     searchTerm,
     attendanceOnly,
@@ -2105,7 +2173,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                 {seasonalSubPeriods.map((p) => {
                   const workersInThisSubPeriod = activeSeasonalWorkers.filter((w) => {
                     if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
-                    const wPeriod = getWorkerForPeriod(w, p);
+                    const wPeriod = getWorkerForPeriod(w, p, salaryAdvances);
                     return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
                   }).length;
 
@@ -2226,20 +2294,24 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
           </div>
 
           {periodCycle === 'WEEK' && (
-            <div className="flex items-center gap-1 text-xs">
+            <div className="flex flex-wrap items-center gap-1 text-xs">
               <span className="font-semibold text-slate-600">Chọn tuần:</span>
-              {[1, 2, 3, 4].map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => setSelectedWeek(w)}
-                  className={`w-7 h-7 rounded font-bold text-xs cursor-pointer transition ${
-                    selectedWeek === w ? 'bg-sky-600 text-white shadow-xs' : 'bg-white text-slate-700 border border-slate-300'
-                  }`}
-                >
-                  T{w}
-                </button>
-              ))}
+              {permanentWeeks.map((p, idx) => {
+                const wNum = idx + 1;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.label}
+                    onClick={() => setSelectedWeek(wNum)}
+                    className={`px-2 h-7 rounded font-bold text-xs cursor-pointer transition ${
+                      selectedWeek === wNum ? 'bg-sky-600 text-white shadow-xs' : 'bg-white text-slate-700 border border-slate-300'
+                    }`}
+                  >
+                    T{wNum} ({p.startDate} - {p.endDate})
+                  </button>
+                );
+              })}
             </div>
           )}
 

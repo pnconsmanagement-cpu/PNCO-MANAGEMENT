@@ -43,7 +43,7 @@ import {
   Save,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { SeasonalWorker, CompanyConfig, SeasonalCycleType, PayrollPeriodOption, Project } from '../types';
+import { SeasonalWorker, CompanyConfig, SeasonalCycleType, PayrollPeriodOption, Project, SalaryAdvance } from '../types';
 import { initialProjects } from '../data/mockProjectsAndTeams';
 import { SeasonalWorkerModal } from './SeasonalWorkerModal';
 import { SeasonalWorkerReceiptModal } from './SeasonalWorkerReceiptModal';
@@ -71,6 +71,7 @@ export type SortDirection = 'asc' | 'desc';
 interface SeasonalWorkersTabProps {
   workers: SeasonalWorker[];
   projects?: Project[];
+  salaryAdvances?: SalaryAdvance[];
   config: CompanyConfig;
   onChangeMonthYear?: (month: number, year: number) => void;
   onUpdateWorker: (worker: SeasonalWorker) => void;
@@ -92,6 +93,7 @@ interface SeasonalWorkersTabProps {
 export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
   workers,
   projects: propProjects,
+  salaryAdvances,
   config,
   onChangeMonthYear,
   onUpdateWorker,
@@ -261,8 +263,8 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
   // Nếu kỳ này chưa chấm, actualWorkDays = 0, OT = 0, không tự động mang số ngày công của tuần trước sang!
   const workersInCurrentPeriod = useMemo(() => {
     if (!currentPeriodOption) return workers;
-    return workers.map((w) => getWorkerForPeriod(w, currentPeriodOption));
-  }, [workers, currentPeriodOption]);
+    return workers.map((w) => getWorkerForPeriod(w, currentPeriodOption, salaryAdvances));
+  }, [workers, currentPeriodOption, salaryAdvances]);
 
   // Danh sách Dự án / Công trình tham chiếu trực tiếp từ Bản Dự Án (Tab 3)
   const availableProjects = useMemo<Project[]>(() => {

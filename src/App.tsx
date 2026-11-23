@@ -60,6 +60,7 @@ import {
   recomputeSeasonalWorkerPayroll as recomputeSeasonal,
   syncSeasonalWorkerForMonth,
   ensureSeasonalHistoricalMonths,
+  doesAdvanceBelongToMonth,
 } from './data/mockSeasonalWorkers';
 import { initialProjects, initialTeamWorkers, initialSalaryAdvances } from './data/mockProjectsAndTeams';
 import {
@@ -3155,30 +3156,9 @@ export default function App() {
     setTeamWorkers(list);
   };
 
-  // Helper kiểm tra phiếu tạm ứng thuộc Tháng / Năm đang xét
+  // Helper kiểm tra phiếu tạm ứng thuộc đúng Tháng / Năm đang xét (tuyệt đối không kéo sang tháng khác)
   const doesAdvanceMatchMonthYear = (adv: SalaryAdvance, m: number, y: number): boolean => {
-    const dateStr = (adv.requestDate || adv.paymentDate || '').trim();
-    if (dateStr) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-        const [yy, mm] = dateStr.split('-').map(Number);
-        if (!isNaN(mm) && !isNaN(yy)) return mm === m && yy === y;
-      }
-      const parts = dateStr.split(/[\/\-]/);
-      if (parts.length === 3) {
-        const mm = Number(parts[1]);
-        const yy = Number(parts[2].length === 4 ? parts[2] : parts[0]);
-        if (!isNaN(mm) && !isNaN(yy)) return mm === m && yy === y;
-      }
-    }
-    if (adv.periodKey) {
-      const pParts = adv.periodKey.split(/[\/\-]/);
-      if (pParts.length === 2) {
-        const mm = Number(pParts[0].length === 4 ? pParts[1] : pParts[0]);
-        const yy = Number(pParts[0].length === 4 ? pParts[0] : pParts[1]);
-        if (!isNaN(mm) && !isNaN(yy)) return mm === m && yy === y;
-      }
-    }
-    return true;
+    return doesAdvanceBelongToMonth(adv, m, y);
   };
 
   function generateNextUniqueAdvanceCode(existingList: SalaryAdvance[], yearNum: number): string {
@@ -3738,11 +3718,9 @@ export default function App() {
           (a.workerId === synced.id || a.workerCode === synced.code) &&
           doesAdvanceMatchMonthYear(a, m, y)
       );
-      if (matchingAdvances.length > 0) {
-        const sumAdv = matchingAdvances.reduce((s, a) => s + (Number(a.amount) || 0), 0);
-        return recomputeEmployeePayroll({ ...synced, advancePayment: sumAdv });
-      }
-      return synced;
+      // Tạm ứng tháng nào chỉ trừ trong tháng đó, tuyệt đối không kéo sang tháng khác
+      const sumAdv = matchingAdvances.reduce((s, a) => s + (Number(a.amount) || 0), 0);
+      return recomputeEmployeePayroll({ ...synced, advancePayment: sumAdv });
     });
   }, [employees, salaryAdvances, config.month, config.year, config.standardWorkDays, realDateInfo.realMonth, realDateInfo.realYear]);
 
@@ -3757,14 +3735,14 @@ export default function App() {
           (a.workerId === synced.id || a.workerCode === synced.code) &&
           doesAdvanceMatchMonthYear(a, m, y)
       );
-      const fallbackAdv =
-        isUnmodifiedMockSeasonalWorker(w) && !(y === 2026 && m === 9)
-          ? 0
-          : Number(synced.advancePayment || 0);
+      // Với công nhân thời vụ (1 tuần / 2 tuần / tháng): tạm ứng tháng nào chỉ trừ trong tháng đó (0 nếu tháng này không ứng)
+      // Riêng Tổ đội (TEAM) giữ tạm ứng ghi nhận trực tiếp trên các phiếu đợt chi lương của tháng đó nếu chưa lập phiếu ở Bản Ứng Lương
       const sumAdv =
-        matchingAdvances.length > 0
-          ? matchingAdvances.reduce((s, a) => s + (Number(a.amount) || 0), 0)
-          : fallbackAdv;
+        w.payrollCycleType === 'TEAM'
+          ? matchingAdvances.length > 0
+            ? matchingAdvances.reduce((s, a) => s + (Number(a.amount) || 0), 0)
+            : Number(synced.advancePayment || 0)
+          : matchingAdvances.reduce((s, a) => s + (Number(a.amount) || 0), 0);
       const totalDeductions = (synced.personalIncomeTax || 0) + sumAdv;
       const netSalary = Math.max(0, (synced.totalIncome || 0) - totalDeductions);
       return {
@@ -4415,6 +4393,7 @@ export default function App() {
                       employees={syncedEmployees}
                       seasonalWorkers={syncedSeasonalWorkers}
                       teamWorkers={teamWorkers}
+                      salaryAdvances={salaryAdvances}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
                       onUpdateEmployee={handleUpdateEmployee}
@@ -4588,6 +4567,7 @@ export default function App() {
                     <SeasonalWorkersTab
                       workers={syncedSeasonalWorkers}
                       projects={projects}
+                      salaryAdvances={salaryAdvances}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
                       onUpdateWorker={handleUpdateSeasonalWorker}
@@ -4655,6 +4635,7 @@ export default function App() {
                       seasonalWorkers={syncedSeasonalWorkers}
                       teamWorkers={teamWorkers}
                       projects={projects}
+                      salaryAdvances={salaryAdvances}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
                       onUpdateEmployee={handleUpdateEmployee}
@@ -4741,6 +4722,7 @@ export default function App() {
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
                   teamWorkers={teamWorkers}
+                  salaryAdvances={salaryAdvances}
                   config={config}
                   onChangeMonthYear={handleChangeMonthYear}
                   onUpdateEmployee={handleUpdateEmployee}
@@ -4761,6 +4743,7 @@ export default function App() {
                   seasonalWorkers={syncedSeasonalWorkers}
                   teamWorkers={teamWorkers}
                   projects={projects}
+                  salaryAdvances={salaryAdvances}
                   config={config}
                   onChangeMonthYear={handleChangeMonthYear}
                   onUpdateEmployee={handleUpdateEmployee}

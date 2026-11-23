@@ -5,6 +5,7 @@ import {
   SeasonalPeriodRecord,
   PayrollPeriodOption,
   TeamPaymentVoucher,
+  SalaryAdvance,
 } from '../types';
 
 export type { PayrollPeriodOption, TeamPaymentVoucher };
@@ -238,6 +239,187 @@ export function getPayrollPeriods(
     year,
     month,
   }));
+}
+
+/**
+ * Phân tích ngày tạm ứng từ phiếu SalaryAdvance (hỗ trợ DD/MM/YYYY, D/M/YYYY và YYYY-MM-DD)
+ */
+export function parseSalaryAdvanceDate(
+  adv: SalaryAdvance
+): { year: number; month: number; day: number } | null {
+  const raw = String(adv.requestDate || adv.paymentDate || '').trim();
+  if (!raw) return null;
+
+  const isoMatch = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const year = parseInt(isoMatch[1], 10);
+    const month = parseInt(isoMatch[2], 10);
+    const day = parseInt(isoMatch[3], 10);
+    if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  const dmyMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmyMatch) {
+    const day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10);
+    const year = parseInt(dmyMatch[3], 10);
+    if (year >= 2000 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { year, month, day };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Kiểm tra phiếu tạm ứng có thuộc đúng Tháng / Năm đang xét hay không
+ * (Tạm ứng tháng nào chỉ khấu trừ trong tháng đó, tuyệt đối không kéo sang tháng khác)
+ */
+export function doesAdvanceBelongToMonth(
+  adv: SalaryAdvance,
+  month: number,
+  year: number
+): boolean {
+  if (!adv || adv.status === 'REJECTED') return false;
+  const parsed = parseSalaryAdvanceDate(adv);
+  if (parsed) {
+    return parsed.month === month && parsed.year === year;
+  }
+  if (adv.periodKey) {
+    const cleanKey = String(adv.periodKey).trim();
+    const ymMatch = cleanKey.match(/^(\d{4})-(\d{1,2})/);
+    if (ymMatch) {
+      return Number(ymMatch[1]) === year && Number(ymMatch[2]) === month;
+    }
+    const myMatch = cleanKey.match(/^(\d{1,2})[\/\-](\d{4})$/);
+    if (myMatch) {
+      return Number(myMatch[1]) === month && Number(myMatch[2]) === year;
+    }
+  }
+  return false;
+}
+
+/**
+ * Kiểm tra phiếu tạm ứng có thuộc đúng Kỳ lương cụ thể (Tuần 1..6, Đợt 2 tuần 1..2, hoặc Cả tháng) hay không
+ * - Ứng ngày nào trong tuần/đợt/tháng thì CHỈ xuất hiện trừ tạm ứng trong đúng tuần/đợt/tháng đó
+ * - Không bao giờ kéo sang tuần sau / đợt sau / tháng sau
+ */
+export function doesAdvanceBelongToPeriod(
+  adv: SalaryAdvance,
+  period: PayrollPeriodOption
+): boolean {
+  if (!adv || adv.status === 'REJECTED') return false;
+  const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
+  const pMonth = period.month || parseInt(period.periodKey?.split('-')[1]?.split('_')[0], 10) || 1;
+
+  if (period.cycleType === '1_MONTH' || period.cycleType === 'TEAM') {
+    return doesAdvanceBelongToMonth(adv, pMonth, pYear);
+  }
+
+  const parsed = parseSalaryAdvanceDate(adv);
+  if (parsed) {
+    // Khớp đúng tháng/năm của kỳ để không bị trừ trùng ở các tuần giáp hạt (vd: 26/10-01/11 hoặc 30/11-06/12)
+    if (parsed.year !== pYear || parsed.month !== pMonth) {
+      return false;
+    }
+    const ddMm = `${String(parsed.day).padStart(2, '0')}/${String(parsed.month).padStart(2, '0')}`;
+    if (period.dates && period.dates.length > 0) {
+      return period.dates.includes(ddMm);
+    }
+    return parsed.day >= period.startDay && parsed.day <= period.endDay;
+  }
+
+  if (adv.periodKey && adv.periodKey === period.periodKey) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Tính tổng tiền tạm ứng của 1 nhân sự trong đúng 1 kỳ cụ thể (Tuần / 2 Tuần / Tháng)
+ */
+export function sumWorkerAdvancesForPeriod(
+  advances: SalaryAdvance[],
+  targetType: 'PERMANENT' | 'SEASONAL',
+  worker: { id?: string; code?: string },
+  period: PayrollPeriodOption
+): number {
+  if (!advances || advances.length === 0) return 0;
+  return advances.reduce((sum, adv) => {
+    const typeMatches =
+      targetType === 'PERMANENT'
+        ? adv.targetType === 'PERMANENT'
+        : adv.targetType === 'SEASONAL' || adv.targetType === 'TEAM';
+    if (!typeMatches) return sum;
+    const workerMatches =
+      (worker.id && adv.workerId === worker.id) ||
+      (worker.code && adv.workerCode === worker.code);
+    if (!workerMatches) return sum;
+    if (!doesAdvanceBelongToPeriod(adv, period)) return sum;
+    return sum + Math.max(0, Number(adv.amount) || 0);
+  }, 0);
+}
+
+/**
+ * Tính tổng tiền tạm ứng của 1 nhân sự theo đúng Tháng / Quý / Năm
+ */
+export function sumWorkerAdvancesForTimeRange(
+  advances: SalaryAdvance[],
+  targetType: 'PERMANENT' | 'SEASONAL',
+  worker: { id?: string; code?: string },
+  options: { year: number; month?: number; quarter?: number }
+): number {
+  if (!advances || advances.length === 0) return 0;
+  return advances.reduce((sum, adv) => {
+    if (!adv || adv.status === 'REJECTED') return sum;
+    const typeMatches =
+      targetType === 'PERMANENT'
+        ? adv.targetType === 'PERMANENT'
+        : adv.targetType === 'SEASONAL' || adv.targetType === 'TEAM';
+    if (!typeMatches) return sum;
+    const workerMatches =
+      (worker.id && adv.workerId === worker.id) ||
+      (worker.code && adv.workerCode === worker.code);
+    if (!workerMatches) return sum;
+
+    if (options.month !== undefined) {
+      if (!doesAdvanceBelongToMonth(adv, options.month, options.year)) return sum;
+    } else if (options.quarter !== undefined) {
+      const startM = (options.quarter - 1) * 3 + 1;
+      const endM = startM + 2;
+      const parsed = parseSalaryAdvanceDate(adv);
+      if (parsed) {
+        if (parsed.year !== options.year || parsed.month < startM || parsed.month > endM) return sum;
+      } else {
+        let matchedQ = false;
+        for (let m = startM; m <= endM; m++) {
+          if (doesAdvanceBelongToMonth(adv, m, options.year)) {
+            matchedQ = true;
+            break;
+          }
+        }
+        if (!matchedQ) return sum;
+      }
+    } else {
+      const parsed = parseSalaryAdvanceDate(adv);
+      if (parsed) {
+        if (parsed.year !== options.year) return sum;
+      } else {
+        let matchedY = false;
+        for (let m = 1; m <= 12; m++) {
+          if (doesAdvanceBelongToMonth(adv, m, options.year)) {
+            matchedY = true;
+            break;
+          }
+        }
+        if (!matchedY) return sum;
+      }
+    }
+
+    return sum + Math.max(0, Number(adv.amount) || 0);
+  }, 0);
 }
 
 /**
@@ -1757,13 +1939,23 @@ export function resolveWorkerTimesheetForReceipt(
  * - Nếu chu kỳ đã được chấm và record: Hiển thị lại đúng số công, OT, tạm ứng đã lưu
  * - Nếu chu kỳ chưa chấm: MẶC ĐỊNH SỐ CÔNG = 0, OT = 0, TẠM ỨNG = 0 (bắt buộc người dùng chấm lại, không để sẵn)
  */
-export function getWorkerForPeriod(rawWorker: SeasonalWorker, period: PayrollPeriodOption): SeasonalWorker {
+export function getWorkerForPeriod(
+  rawWorker: SeasonalWorker,
+  period: PayrollPeriodOption,
+  salaryAdvances?: SalaryAdvance[]
+): SeasonalWorker {
   const worker = sanitizeSeasonalWorkerAttendance(rawWorker);
   const pKey = period.periodKey;
   const existingRecord = worker.periodRecords?.[pKey];
   const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
   const pMonth = period.month || parseInt(period.periodKey?.split('-')[1]?.split('_')[0], 10) || 9;
   const monthKey = `${pYear}-${String(pMonth).padStart(2, '0')}`;
+
+  // Tạm ứng chính xác của riêng kỳ này (tuần/2 tuần/tháng), tuyệt đối không kéo tạm ứng từ kỳ khác sang
+  const periodAdvanceFromVouchers =
+    salaryAdvances !== undefined
+      ? sumWorkerAdvancesForPeriod(salaryAdvances, 'SEASONAL', worker, period)
+      : undefined;
 
   // Đồng bộ đơn giá ngày công thống nhất giữa Hồ sơ công nhân, Danh sách nhân viên và Bản lương
   const periodDailyRate = getUnifiedWorkerDailyRate(worker);
@@ -1912,8 +2104,12 @@ export function getWorkerForPeriod(rawWorker: SeasonalWorker, period: PayrollPer
       travelSafetyAllowance: configuredTravel,
       otherBonus: configuredBonus,
       advancePayment:
-        worker.advancePayment !== undefined && worker.advancePayment > 0
-          ? worker.advancePayment
+        periodAdvanceFromVouchers !== undefined
+          ? periodAdvanceFromVouchers
+          : period.cycleType === '1_MONTH'
+          ? worker.advancePayment !== undefined && worker.advancePayment > 0
+            ? worker.advancePayment
+            : existingRecord?.advancePayment || 0
           : existingRecord?.advancePayment || 0,
       hasTaxCommitment: existingRecord?.hasTaxCommitment ?? worker.hasTaxCommitment,
       notes: existingRecord?.notes ?? worker.notes,
@@ -1980,8 +2176,12 @@ export function getWorkerForPeriod(rawWorker: SeasonalWorker, period: PayrollPer
         otherBonus: configuredBonus,
         hasTaxCommitment: existingRecord.hasTaxCommitment ?? worker.hasTaxCommitment,
         advancePayment:
-          worker.advancePayment !== undefined && worker.advancePayment > 0
-            ? worker.advancePayment
+          periodAdvanceFromVouchers !== undefined
+            ? periodAdvanceFromVouchers
+            : period.cycleType === '1_MONTH'
+            ? worker.advancePayment !== undefined && worker.advancePayment > 0
+              ? worker.advancePayment
+              : existingRecord.advancePayment || 0
             : existingRecord.advancePayment || 0,
         weeklyTimesheet: normalizedTimesheet,
         notes: existingRecord.notes ?? worker.notes,
@@ -1989,7 +2189,7 @@ export function getWorkerForPeriod(rawWorker: SeasonalWorker, period: PayrollPer
     }
   }
 
-  // 3. Chu kỳ hoàn toàn chưa được chấm công -> Mặc định 0 công để người dùng chấm lại từ đầu, nhưng vẫn giữ cấu hình Phụ cấp & Thưởng của hồ sơ
+  // 3. Chu kỳ hoàn toàn chưa được chấm công -> Mặc định 0 công để người dùng chấm lại từ đầu, nhưng vẫn giữ cấu hình Phụ cấp & Thưởng của hồ sơ và đúng khoản tạm ứng phát sinh trong chính kỳ này (nếu có)
   const emptySheet = createEmptyTimesheetForPeriod(period);
   return recomputeSeasonalWorkerPayroll({
     ...worker,
@@ -2003,7 +2203,7 @@ export function getWorkerForPeriod(rawWorker: SeasonalWorker, period: PayrollPer
     mealAllowance: configuredMeal,
     travelSafetyAllowance: configuredTravel,
     otherBonus: configuredBonus,
-    advancePayment: 0,
+    advancePayment: periodAdvanceFromVouchers !== undefined ? periodAdvanceFromVouchers : 0,
     weeklyTimesheet: emptySheet,
   });
 }

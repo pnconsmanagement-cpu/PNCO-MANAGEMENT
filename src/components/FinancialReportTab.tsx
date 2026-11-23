@@ -23,8 +23,9 @@ import {
   getPayrollPeriods,
   getWorkerForPeriod,
   syncSeasonalWorkerForMonth,
+  sumWorkerAdvancesForTimeRange,
 } from '../data/mockSeasonalWorkers';
-import { syncEmployeeForMonth } from '../utils/payrollCalculator';
+import { syncEmployeeForMonth, recomputeEmployeePayroll } from '../utils/payrollCalculator';
 
 interface FinancialReportTabProps {
   employees?: Employee[];
@@ -125,12 +126,33 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   // Đồng bộ dữ liệu nhân viên chính thức và công nhân thời vụ theo đúng Tháng/Năm đang lọc
   const syncedEmployeesForSelectedMonth = useMemo(() => {
     const stdDays = config.standardWorkDays || 26;
-    return employees.map((e) => syncEmployeeForMonth(e, selectedMonth, selectedYear, stdDays));
-  }, [employees, selectedMonth, selectedYear, config.standardWorkDays]);
+    return employees.map((e) => {
+      const synced = syncEmployeeForMonth(e, selectedMonth, selectedYear, stdDays);
+      const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, {
+        year: selectedYear,
+        month: selectedMonth,
+      });
+      return recomputeEmployeePayroll({ ...synced, advancePayment: adv });
+    });
+  }, [employees, advances, selectedMonth, selectedYear, config.standardWorkDays]);
 
   const syncedSeasonalForSelectedMonth = useMemo(() => {
-    return seasonalWorkers.map((w) => syncSeasonalWorkerForMonth(w, selectedMonth, selectedYear));
-  }, [seasonalWorkers, selectedMonth, selectedYear]);
+    return seasonalWorkers.map((w) => {
+      const synced = syncSeasonalWorkerForMonth(w, selectedMonth, selectedYear);
+      if (w.payrollCycleType === 'TEAM') return synced;
+      const adv = sumWorkerAdvancesForTimeRange(advances, 'SEASONAL', synced, {
+        year: selectedYear,
+        month: selectedMonth,
+      });
+      const totalDeductions = (synced.personalIncomeTax || 0) + adv;
+      return {
+        ...synced,
+        advancePayment: adv,
+        totalDeductions,
+        netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
+      };
+    });
+  }, [seasonalWorkers, advances, selectedMonth, selectedYear]);
 
   // Hàm kiểm tra khớp bộ lọc dự án
   const matchesProject = (projName?: string) => {
@@ -162,7 +184,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let netSalary = 0;
 
       weeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period);
+        const wPeriod = getWorkerForPeriod(w, period, advances);
         const days = Number(wPeriod.actualWorkDays || 0);
         const ot = Number(wPeriod.overtimeHours || 0);
         if (days > 0 || ot > 0) {
@@ -214,7 +236,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let netSalary = 0;
 
       biWeeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period);
+        const wPeriod = getWorkerForPeriod(w, period, advances);
         const days = Number(wPeriod.actualWorkDays || 0);
         const ot = Number(wPeriod.overtimeHours || 0);
         if (days > 0 || ot > 0) {
@@ -984,7 +1006,21 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     return Array.from({ length: 12 }, (_, idx) => {
       const m = idx + 1;
       const mSeasonal = seasonalWorkers
-        .map((w) => syncSeasonalWorkerForMonth(w, m, selectedYear))
+        .map((w) => {
+          const synced = syncSeasonalWorkerForMonth(w, m, selectedYear);
+          if (w.payrollCycleType === 'TEAM') return synced;
+          const adv = sumWorkerAdvancesForTimeRange(advances, 'SEASONAL', synced, {
+            year: selectedYear,
+            month: m,
+          });
+          const totalDeductions = (synced.personalIncomeTax || 0) + adv;
+          return {
+            ...synced,
+            advancePayment: adv,
+            totalDeductions,
+            netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
+          };
+        })
         .filter(
           (w) =>
             (w.status || 'ACTIVE') === 'ACTIVE' &&
@@ -999,7 +1035,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let weeklyNet = 0;
       mWeeklyPeriods.forEach((period) => {
         mWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period);
+          const wp = getWorkerForPeriod(w, period, advances);
           const d = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (d > 0 || ot > 0) {
@@ -1016,7 +1052,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let biWeeklyNet = 0;
       mBiWeeklyPeriods.forEach((period) => {
         mBiWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period);
+          const wp = getWorkerForPeriod(w, period, advances);
           const d = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (d > 0 || ot > 0) {
@@ -1048,7 +1084,14 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
 
       // 5. Hệ Lương Nhân Viên Chính Thức
       const mPermanent = employees
-        .map((e) => syncEmployeeForMonth(e, m, selectedYear, stdDays))
+        .map((e) => {
+          const synced = syncEmployeeForMonth(e, m, selectedYear, stdDays);
+          const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, {
+            year: selectedYear,
+            month: m,
+          });
+          return recomputeEmployeePayroll({ ...synced, advancePayment: adv });
+        })
         .filter(
           (e) =>
             e.status !== 'RESIGNED' &&
@@ -1078,7 +1121,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
         totalGross: weeklyGross + biWeeklyGross + monthlyGross + teamGross + permanentGross,
       };
     });
-  }, [seasonalWorkers, employees, selectedYear, selectedProjectFilter, config.standardWorkDays]);
+  }, [seasonalWorkers, employees, advances, selectedYear, selectedProjectFilter, config.standardWorkDays]);
 
   return (
     <div className="space-y-4">
