@@ -300,7 +300,11 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
     if (health.connected) {
       const cloudHasData =
         (health.tables.employees?.count || 0) > 0 ||
-        (health.tables.seasonal_workers?.count || 0) > 0;
+        (health.tables.seasonal_workers?.count || 0) > 0 ||
+        (health.tables.team_workers?.count || 0) > 0 ||
+        (health.tables.projects?.count || 0) > 0 ||
+        (health.tables.salary_advances?.count || 0) > 0 ||
+        (health.tables.attendance_records?.count || 0) > 0;
 
       if (cloudHasData) {
         // Cloud đã có dữ liệu -> TỰ ĐỘNG TẢI VỀ MÁY NÀY để đồng bộ Bản Lương & Nhân Sự ngay lập tức!

@@ -41,12 +41,39 @@ if (!fs.existsSync(DATA_DIR)) {
 
 interface StoredData {
   lastUpdated: number;
+  isDefaultSeed?: boolean;
   config: any;
   employees: any[];
   seasonalWorkers: any[];
   projects?: any[];
   teamWorkers?: any[];
   salaryAdvances?: any[];
+}
+
+const DEFAULT_EMP_CODES = new Set(initialEmployees.map((e: any) => String(e.code || '')));
+const DEFAULT_SEA_CODES = new Set(initialSeasonalWorkers.map((w: any) => String(w.code || '')));
+
+function looksLikeDefaultSeedData(payload: any): boolean {
+  if (!payload || typeof payload !== 'object') return true;
+  if (payload.isDefaultSeed === true) return true;
+  const hasSupabase = Boolean(payload.config?.supabaseUrl && payload.config?.supabaseAnonKey);
+  if (hasSupabase) return false;
+  if (
+    (Array.isArray(payload.projects) && payload.projects.length > 0) ||
+    (Array.isArray(payload.teamWorkers) && payload.teamWorkers.length > 0) ||
+    (Array.isArray(payload.salaryAdvances) && payload.salaryAdvances.length > 0)
+  ) {
+    return false;
+  }
+  const emps = Array.isArray(payload.employees) ? payload.employees : [];
+  const seas = Array.isArray(payload.seasonalWorkers) ? payload.seasonalWorkers : [];
+  const empMatchesDefault =
+    emps.length === initialEmployees.length &&
+    emps.every((e: any) => DEFAULT_EMP_CODES.has(String(e?.code || '')));
+  const seaMatchesDefault =
+    seas.length === initialSeasonalWorkers.length &&
+    seas.every((w: any) => DEFAULT_SEA_CODES.has(String(w?.code || '')));
+  return empMatchesDefault && seaMatchesDefault;
 }
 
 function sanitizeSeasonalList(list: any[]): any[] {
@@ -87,8 +114,10 @@ function readStorage(): StoredData {
           !isLegacy19 && Array.isArray(parsed.employees) && parsed.employees.length > 0
             ? parsed.employees.map((e: any) => (e ? sanitizeEmployeeMonthlyAttendance(e) : e))
             : initialEmployees;
+        const isSeedFile = parsed.isDefaultSeed === true || Number(parsed.lastUpdated || 0) <= 0 || looksLikeDefaultSeedData(parsed);
         const result: StoredData = {
-          lastUpdated: isLegacy19 ? Date.now() : Number(parsed.lastUpdated) || Date.now(),
+          lastUpdated: isSeedFile ? 0 : (isLegacy19 ? Date.now() : Number(parsed.lastUpdated) || 0),
+          isDefaultSeed: isSeedFile,
           config: parsed.config || initialCompanyConfig,
           employees: cleanedEmployees,
           seasonalWorkers: Array.isArray(parsed.seasonalWorkers) ? cleanedSeasonal : initialSeasonalWorkers,
@@ -97,7 +126,7 @@ function readStorage(): StoredData {
           ...(Array.isArray(parsed.salaryAdvances) ? { salaryAdvances: parsed.salaryAdvances } : {}),
         };
         memoryStorageCache = result;
-        if (isLegacy19) {
+        if (isLegacy19 || (isSeedFile && (parsed.lastUpdated !== 0 || parsed.isDefaultSeed !== true))) {
           writeStorage(result);
         }
         return result;
@@ -107,7 +136,8 @@ function readStorage(): StoredData {
     console.error('Error reading payroll_storage.json:', err);
   }
   const defaultData: StoredData = {
-    lastUpdated: Date.now(),
+    lastUpdated: 0,
+    isDefaultSeed: true,
     config: initialCompanyConfig,
     employees: initialEmployees,
     seasonalWorkers: initialSeasonalWorkers,
@@ -140,7 +170,10 @@ app.get('/api/server-info', (req, res) => {
 // Ultra-fast lightweight version check (~30 bytes, <1ms)
 app.get('/api/sync-version', (req, res) => {
   const data = readStorage();
-  res.json({ lastUpdated: data.lastUpdated });
+  res.json({
+    lastUpdated: data.isDefaultSeed ? 0 : data.lastUpdated,
+    isDefaultSeed: Boolean(data.isDefaultSeed),
+  });
 });
 
 // Full state sync (GET)
@@ -156,6 +189,7 @@ app.post('/api/supabase-config', (req, res) => {
   if (supabaseUrl && supabaseAnonKey && String(supabaseUrl).startsWith('https://')) {
     const updated: StoredData = {
       ...current,
+      isDefaultSeed: false,
       lastUpdated: Date.now(),
       config: {
         ...(current.config || {}),
@@ -172,7 +206,7 @@ app.post('/api/supabase-config', (req, res) => {
     delete nextCfg.supabaseAnonKey;
     const updated: StoredData = {
       ...current,
-      lastUpdated: Date.now(),
+      lastUpdated: current.isDefaultSeed ? 0 : Date.now(),
       config: nextCfg,
     };
     writeStorage(updated);
@@ -204,8 +238,18 @@ app.post('/api/sync', (req, res) => {
     employees.length > 0 &&
     !isLegacy19MockEmployeeList(employees);
 
+  // Never let an unmodified default mock payload mark the server storage as real user data
+  if (looksLikeDefaultSeedData(req.body)) {
+    return res.json({
+      success: true,
+      lastUpdated: current.isDefaultSeed ? 0 : current.lastUpdated,
+      skippedDefaultOverwrite: true,
+    });
+  }
+
   const updated: StoredData = {
     lastUpdated: Date.now(),
+    isDefaultSeed: false,
     config: mergedConfig,
     employees: incomingEmpsValid ? employees : current.employees,
     seasonalWorkers: seasonalWorkers !== undefined ? sanitizeSeasonalList(seasonalWorkers) : current.seasonalWorkers,
@@ -432,6 +476,7 @@ app.post('/api/attendance/mark', (req, res) => {
 
   current.seasonalWorkers = workers;
   current.employees = employees;
+  current.isDefaultSeed = false;
   current.lastUpdated = Date.now();
   writeStorage(current);
 
@@ -481,6 +526,7 @@ app.post('/api/seasonal-workers/update', (req, res) => {
   }
 
   current.seasonalWorkers = workers;
+  current.isDefaultSeed = false;
   current.lastUpdated = Date.now();
   writeStorage(current);
 

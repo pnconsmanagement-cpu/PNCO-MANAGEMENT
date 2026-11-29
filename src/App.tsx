@@ -25,6 +25,7 @@ import {
   isSupabaseConfigured,
   getSupabaseConfig,
   setSupabaseConfig,
+  checkSupabaseConnection,
   loadCompanyConfigFromSupabase,
   loadEmployeesFromSupabase,
   loadSeasonalWorkersFromSupabase,
@@ -100,6 +101,7 @@ autoApplyUrlConfig();
 
 const DEFAULT_MOCK_TIMESTAMP = '2026-09-01T00:00:00.000Z';
 const INITIAL_SEASONAL_CODES = new Set(initialSeasonalWorkers.map((w) => w.code));
+const INITIAL_EMPLOYEE_CODES = new Set(initialEmployees.map((e) => e.code));
 
 function isUnmodifiedMockSeasonalWorker(w: SeasonalWorker): boolean {
   if (!INITIAL_SEASONAL_CODES.has(w.code)) return false;
@@ -113,7 +115,57 @@ function isUnmodifiedMockSeasonalWorker(w: SeasonalWorker): boolean {
       return false;
     }
   }
+  const pRecs = w.periodRecords || {};
+  for (const pr of Object.values(pRecs)) {
+    if (pr && ((pr as any).updatedAt || (Array.isArray(pr.teamVouchers) && pr.teamVouchers.length > 0))) {
+      return false;
+    }
+  }
   return true;
+}
+
+function isServerDataDefaultMock(serverData: any): boolean {
+  if (!serverData || typeof serverData !== 'object') return true;
+  if (serverData.isDefaultSeed === true || Number(serverData.lastUpdated || 0) <= 0) return true;
+  const hasSb = Boolean(serverData.config?.supabaseUrl && serverData.config?.supabaseAnonKey);
+  if (hasSb) return false;
+  if (
+    (Array.isArray(serverData.projects) && serverData.projects.length > 0) ||
+    (Array.isArray(serverData.teamWorkers) && serverData.teamWorkers.length > 0) ||
+    (Array.isArray(serverData.salaryAdvances) && serverData.salaryAdvances.length > 0)
+  ) {
+    return false;
+  }
+  const emps = Array.isArray(serverData.employees) ? serverData.employees : [];
+  const seas = Array.isArray(serverData.seasonalWorkers) ? serverData.seasonalWorkers : [];
+  const empIsDefault =
+    emps.length === initialEmployees.length &&
+    emps.every((e: any) => INITIAL_EMPLOYEE_CODES.has(String(e?.code || '')));
+  const seaIsDefault =
+    seas.length === initialSeasonalWorkers.length &&
+    seas.every((w: any) => isUnmodifiedMockSeasonalWorker(w));
+  return empIsDefault && seaIsDefault;
+}
+
+function isOnlyDefaultMockWorkspace(
+  emps: Employee[],
+  seas: SeasonalWorker[],
+  advs: SalaryAdvance[]
+): boolean {
+  if (Array.isArray(advs) && advs.some((a) => !String(a.id || '').startsWith('ADV-INIT-'))) {
+    return false;
+  }
+  const empIsDefault =
+    emps.length === initialEmployees.length &&
+    emps.every(
+      (e) =>
+        INITIAL_EMPLOYEE_CODES.has(String(e.code || '')) &&
+        !Object.values(e.monthlyAttendance || {}).some((rec) => isGenuineUserEmployeeAttendance(rec))
+    );
+  const seaIsDefault =
+    seas.length === initialSeasonalWorkers.length &&
+    seas.every((w) => isUnmodifiedMockSeasonalWorker(w));
+  return empIsDefault && seaIsDefault;
 }
 
 function buildPayrollRecordsForSync(
@@ -1996,6 +2048,18 @@ export default function App() {
       setCloudSyncStatus('synced');
       setLastSyncedText(getLastSyncedTime());
 
+      // Đồng bộ ngược dữ liệu thật từ Cloud vào cache backend local (chạy nền, không chặn UI) để chống reset mock khi server khởi động lại
+      if ((cloudEmp && cloudEmp.length > 0) || (cloudSea && cloudSea.length > 0)) {
+        saveAllToServer(
+          appliedCfg,
+          appliedEmp,
+          appliedSea,
+          effectiveProjs,
+          effectiveTeams,
+          effectiveAdvs
+        ).catch(() => {});
+      }
+
       if (pendingTeamToRetry.length > 0 && isSupabaseConfigured()) {
         void syncTeamBatchWorkersToSupabase(pendingTeamToRetry, curPeriod)
           .then((retryRes) => {
@@ -2026,8 +2090,11 @@ export default function App() {
     }
   };
 
-  // Áp dụng gói dữ liệu từ Máy chủ Backend khi chưa cấu hình Supabase
+  // Áp dụng gói dữ liệu từ Máy chủ Backend khi chưa cấu hình Supabase (TUYỆT ĐỐI KHÔNG lấy dữ liệu mẫu mặc định ghi đè dữ liệu thật)
   const applyAuthoritativeServerData = (serverData: any) => {
+    if (isServerDataDefaultMock(serverData)) {
+      return;
+    }
     const curM = activeMonthRef.current;
     const curY = activeYearRef.current;
     const curMStr = curM < 10 ? `0${curM}` : `${curM}`;
@@ -2107,7 +2174,7 @@ export default function App() {
         const serverData = await fetchServerData();
         if (!isMounted || hasUnsavedChangesRef.current) return;
 
-        if (serverData && serverData.lastUpdated > 0) {
+        if (serverData && !isServerDataDefaultMock(serverData) && serverData.lastUpdated > 0) {
           const nextCfg = mergeRemoteConfigPreservingPeriod(configRef.current, serverData.config);
 
           // Nếu trình duyệt thứ 2 chưa có khóa Supabase nhưng Server đã lưu khóa từ trình duyệt chính -> Tự động kết nối & kéo toàn bộ dữ liệu từ Supabase Cloud!
@@ -2127,6 +2194,22 @@ export default function App() {
           applyAuthoritativeServerData(serverData);
         } else if (isSupabaseConfigured()) {
           await reloadLatestFromCloud();
+        } else if (
+          !isOnlyDefaultMockWorkspace(
+            employeesRef.current,
+            seasonalWorkersRef.current,
+            salaryAdvancesRef.current
+          )
+        ) {
+          // Server vừa khởi động lại về dữ liệu mẫu mặc định, còn trình duyệt vẫn đang giữ dữ liệu thật -> Khôi phục lại lên server local thay vì ghi đè!
+          saveAllToServer(
+            configRef.current,
+            employeesRef.current,
+            seasonalWorkersRef.current,
+            projectsRef.current,
+            teamWorkersRef.current,
+            salaryAdvancesRef.current
+          ).catch(() => {});
         }
       } catch (err) {
         console.warn('Initial server load error:', err);
@@ -2139,6 +2222,7 @@ export default function App() {
     // Lắng nghe cập nhật từ trình duyệt / thiết bị khác ĐÃ NHẤN LƯU DATA (CHỈ ĐỌC khi máy này không có thay đổi chưa lưu)
     const unsubscribe = subscribeToSync((serverData) => {
       if (!isMounted || hasUnsavedChangesRef.current) return;
+      if (isServerDataDefaultMock(serverData)) return;
       if (isSyncingRef.current || activeSyncCountRef.current > 0 || isUserEditingOrTyping() || isInWriteCooldown()) {
         return;
       }
@@ -2180,7 +2264,7 @@ export default function App() {
           reloadLatestFromCloud({ silent: true });
         } else {
           const sData = await fetchServerData();
-          if (sData && !hasUnsavedChangesRef.current) {
+          if (sData && !isServerDataDefaultMock(sData) && !hasUnsavedChangesRef.current) {
             applyAuthoritativeServerData(sData);
           }
         }
@@ -2824,6 +2908,26 @@ export default function App() {
 
       const supabaseDeltaPromise = (async () => {
         if (!isSupabaseConfigured()) return;
+
+        // CHỐNG GHI ĐÈ MẤT DỮ LIỆU CLOUD: Nếu trình duyệt đang chỉ mở dữ liệu mẫu mặc định và chưa từng tải từ Cloud -> Kéo dữ liệu thật từ Cloud về thay vì đẩy mẫu lên!
+        if (
+          !prevCloud.initialized &&
+          isOnlyDefaultMockWorkspace(latestEmps, latestSeas, latestAdvances)
+        ) {
+          const health = await checkSupabaseConnection();
+          const cloudHasRealData =
+            health.connected &&
+            ((health.tables.employees?.count || 0) > 0 ||
+              (health.tables.seasonal_workers?.count || 0) > 0 ||
+              (health.tables.projects?.count || 0) > 0 ||
+              (health.tables.salary_advances?.count || 0) > 0);
+          if (cloudHasRealData) {
+            await reloadLatestFromCloud();
+            cloudSyncErrorMsg =
+              'Phát hiện dữ liệu thật trên Supabase Cloud — hệ thống đã tự động khôi phục dữ liệu Cloud về thay vì ghi đè dữ liệu mẫu.';
+            return;
+          }
+        }
 
         // Xử lý xóa chờ sẵn song song nếu có
         const deleteTasks: Promise<any>[] = [];
@@ -4228,6 +4332,27 @@ export default function App() {
         {/* Right Main Content Area */}
         <main className="flex-1 min-w-0 bg-slate-100 p-3 sm:p-5 flex flex-col overflow-x-hidden">
           <div className="w-full mx-auto flex-1 flex flex-col">
+            {!isSupabaseConfigured() &&
+              isOnlyDefaultMockWorkspace(employees, seasonalWorkers, salaryAdvances) && (
+                <div className="no-print mb-3 px-4 py-3 bg-amber-50 border border-amber-300 rounded-xl shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs sm:text-sm text-amber-950 leading-relaxed">
+                    <div className="font-bold">
+                      Trình duyệt này chưa kết nối Supabase Cloud (đang hiển thị dữ liệu mẫu mặc định)
+                    </div>
+                    <div className="text-xs text-amber-900 mt-0.5">
+                      Dữ liệu thật của bạn trên Supabase Cloud vẫn an toàn. Nhấn nút bên phải để dán <strong>Link Máy 2</strong>, nhập <strong>Supabase URL &amp; Anon Key</strong> hoặc <strong>Nhập File Backup (.json)</strong> để khôi phục ngay lập tức.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsSupabaseOpen(true)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    Khôi phục dữ liệu từ Cloud
+                  </button>
+                </div>
+              )}
+
             {/* Top Navigation Bar: Tab 1 và Tab 2 nổi bật */}
             <div className="no-print">
               <NavigationTabs

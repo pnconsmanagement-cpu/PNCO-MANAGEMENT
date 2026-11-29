@@ -2,6 +2,7 @@ import { CompanyConfig, Employee, SeasonalWorker, Project, TeamWorker, SalaryAdv
 
 export interface ServerSyncData {
   lastUpdated: number;
+  isDefaultSeed?: boolean;
   config: CompanyConfig | null;
   employees: Employee[];
   seasonalWorkers: SeasonalWorker[];
@@ -50,7 +51,7 @@ export async function fetchServerData(updateLocalTimestamp: boolean = true): Pro
     if (!res.ok) return null;
     const data = await res.json();
     if (data && typeof data.lastUpdated === 'number') {
-      if (data.lastUpdated > 0 && (updateLocalTimestamp || lastSyncedTimestamp === 0)) {
+      if (!data.isDefaultSeed && data.lastUpdated > 0 && (updateLocalTimestamp || lastSyncedTimestamp === 0)) {
         lastSyncedTimestamp = data.lastUpdated;
         lastSyncTimeString = new Date(data.lastUpdated).toLocaleTimeString('vi-VN', {
           hour: '2-digit',
@@ -204,8 +205,13 @@ function startPolling() {
       });
       if (verRes.ok) {
         const verJson = await verRes.json();
-        if (verJson && typeof verJson.lastUpdated === 'number' && verJson.lastUpdated <= prevTs) {
-          return; // Không có thay đổi -> không tải gói 250KB
+        if (
+          verJson &&
+          (verJson.isDefaultSeed ||
+            (typeof verJson.lastUpdated === 'number' && verJson.lastUpdated <= prevTs) ||
+            Number(verJson.lastUpdated || 0) <= 0)
+        ) {
+          return; // Không có thay đổi thật (hoặc chỉ là dữ liệu mẫu mặc định) -> bỏ qua
         }
       }
     } catch {
@@ -213,7 +219,7 @@ function startPolling() {
     }
 
     const serverData = await fetchServerData(false);
-    if (serverData && serverData.lastUpdated > 0) {
+    if (serverData && !serverData.isDefaultSeed && serverData.lastUpdated > 0) {
       if (serverData.lastUpdated > prevTs) {
         lastSyncedTimestamp = serverData.lastUpdated;
         lastSyncTimeString = new Date(serverData.lastUpdated).toLocaleTimeString('vi-VN', {
