@@ -95,7 +95,6 @@ function formatIsoToDmy(iso?: string): string {
 export function generateNextTeamBatchCode(allSeasonalWorkers: SeasonalWorker[]): string {
   let maxNum = 0;
   allSeasonalWorkers.forEach((w) => {
-    if (w.payrollCycleType !== 'TEAM') return;
     const pRecs = w.periodRecords || {};
     Object.values(pRecs).forEach((rec) => {
       if (rec && Array.isArray(rec.teamVouchers)) {
@@ -436,13 +435,12 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
       const nowTs = Date.now();
       const updatedTeamWorkers: SeasonalWorker[] = [];
 
-      // Chỉ duyệt qua các công nhân thuộc nhóm TỔ ĐỘI (payrollCycleType === 'TEAM')
+      // Duyệt qua các công nhân trong danh sách Tổ Đội (kèm các công nhân đã chuyển chu kỳ nhưng có trong kỳ lương đang sửa)
       teamWorkersList.forEach((tWorker) => {
         const wKey = tWorker.id || tWorker.code;
         const baseWorker =
           allSeasonalWorkers.find(
-            (sw) =>
-              sw.payrollCycleType === 'TEAM' && (sw.id === tWorker.id || sw.code === tWorker.code)
+            (sw) => sw.id === tWorker.id || sw.code === tWorker.code
           ) || tWorker;
 
         const existingVouchers = getTeamWorkerVouchersForMonth(
@@ -508,14 +506,15 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
             nextVouchers = existingVouchers.filter((v) => !isVoucherInEditedGroup(v));
           }
 
+          const preservedCycle = baseWorker.payrollCycleType || 'TEAM';
           const rebuilt = buildTeamPeriodRecordFromVouchers(
-            { ...baseWorker, payrollCycleType: 'TEAM' },
+            { ...baseWorker, payrollCycleType: preservedCycle },
             targetPeriod,
             nextVouchers
           );
           updatedTeamWorkers.push({
             ...rebuilt,
-            payrollCycleType: 'TEAM',
+            payrollCycleType: preservedCycle,
             updatedAt: nowTs,
           });
         } else {
@@ -561,14 +560,15 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
                 },
               ];
 
+          const preservedCycle = baseWorker.payrollCycleType || 'TEAM';
           const rebuilt = buildTeamPeriodRecordFromVouchers(
-            { ...baseWorker, payrollCycleType: 'TEAM' },
+            { ...baseWorker, payrollCycleType: preservedCycle },
             targetPeriod,
             nextVouchers
           );
           updatedTeamWorkers.push({
             ...rebuilt,
-            payrollCycleType: 'TEAM',
+            payrollCycleType: preservedCycle,
             updatedAt: nowTs,
           });
         }

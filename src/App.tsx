@@ -61,6 +61,8 @@ import {
   syncSeasonalWorkerForMonth,
   ensureSeasonalHistoricalMonths,
   doesAdvanceBelongToMonth,
+  getTeamWorkerVouchersForMonth,
+  archiveTeamVouchersInPeriodRecords,
 } from './data/mockSeasonalWorkers';
 import { initialProjects, initialTeamWorkers, initialSalaryAdvances } from './data/mockProjectsAndTeams';
 import {
@@ -156,55 +158,61 @@ function buildPayrollRecordsForSync(
       payrollData: e,
     })),
     ...seas.flatMap((rawW): PayrollRecord[] => {
-      const w = syncSeasonalWorkerForMonth(rawW, cfg.month || 11, cfg.year || 2026);
-      // RIÊNG NHÓM TỔ ĐỘI (TEAM): Ghi chi tiết từng Kỳ Lương (KL 0001, KL 0002...) và từng công nhân vào bảng payroll_records trên Database
-      if (w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers) && w.teamVouchers.length > 0) {
-        return w.teamVouchers.map((v, idx): PayrollRecord => {
-          const batchTag = String(v.batchCode || v.id || idx + 1).replace(/\s+/g, '');
-          const sal = Number(v.salaryByDays || 0);
-          const bonus = Number(v.otherBonus || 0);
-          const inc = Number(v.totalIncome ?? sal + bonus);
-          const tax = Number(v.personalIncomeTax || 0);
-          const adv = Number(v.advancePayment || 0);
-          const ded = Number(v.totalDeductions ?? tax + adv);
-          const net = Number(v.netSalary ?? Math.max(0, inc - ded));
-          return {
-            id: `PR-TEAMKL-${periodTag}-${w.code || w.id}-${batchTag}_${idx + 1}`,
-            periodType: 'MONTH',
-            periodCode: v.batchCode ? `${v.batchCode} (${periodCode})` : periodCode,
-            workerType: 'TEAM',
-            workerId: w.id,
-            workerCode: w.code,
-            workerName: w.fullName,
-            departmentOrProject: v.project || w.project || w.trade,
-            standardWorkDays: 1,
-            actualWorkDays: 1,
-            baseSalaryOrRate: sal,
-            salaryByDays: sal,
-            overtimeHours: 0,
-            overtimePay: 0,
-            allowances: 0,
-            bonuses: bonus,
-            totalIncome: inc,
-            taxDeduction: tax,
-            advancePayment: adv,
-            totalDeductions: ded,
-            netSalary: net,
-            bankAccount: w.bankAccount,
-            bankName: w.bankName,
-            notes: v.batchCode
-              ? `Kỳ lương Tổ Đội ${v.batchCode} • Ngày chi: ${v.paymentDate || ''}`
-              : `Đợt ${idx + 1} • Ngày chi: ${v.paymentDate || ''}`,
-            payrollData: {
-              ...w,
-              activeVoucher: v,
-              batchCode: v.batchCode,
-            },
-          };
-        });
-      }
+      const m = cfg.month || 11;
+      const y = cfg.year || 2026;
+      const w = syncSeasonalWorkerForMonth(rawW, m, y);
+      const teamVouchersForMonth = getTeamWorkerVouchersForMonth(w, m, y);
+      const teamVoucherRecords: PayrollRecord[] =
+        teamVouchersForMonth.length > 0
+          ? teamVouchersForMonth.map((v, idx): PayrollRecord => {
+              const batchTag = String(v.batchCode || v.id || idx + 1).replace(/\s+/g, '');
+              const sal = Number(v.salaryByDays || 0);
+              const bonus = Number(v.otherBonus || 0);
+              const inc = Number(v.totalIncome ?? sal + bonus);
+              const tax = Number(v.personalIncomeTax || 0);
+              const adv = Number(v.advancePayment || 0);
+              const ded = Number(v.totalDeductions ?? tax + adv);
+              const net = Number(v.netSalary ?? Math.max(0, inc - ded));
+              return {
+                id: `PR-TEAMKL-${periodTag}-${w.code || w.id}-${batchTag}_${idx + 1}`,
+                periodType: 'MONTH',
+                periodCode: v.batchCode ? `${v.batchCode} (${periodCode})` : periodCode,
+                workerType: 'TEAM',
+                workerId: w.id,
+                workerCode: w.code,
+                workerName: w.fullName,
+                departmentOrProject: v.project || w.project || w.trade,
+                standardWorkDays: 1,
+                actualWorkDays: 1,
+                baseSalaryOrRate: sal,
+                salaryByDays: sal,
+                overtimeHours: 0,
+                overtimePay: 0,
+                allowances: 0,
+                bonuses: bonus,
+                totalIncome: inc,
+                taxDeduction: tax,
+                advancePayment: adv,
+                totalDeductions: ded,
+                netSalary: net,
+                bankAccount: w.bankAccount,
+                bankName: w.bankName,
+                notes: v.batchCode
+                  ? `Kỳ lương Tổ Đội ${v.batchCode} • Ngày chi: ${v.paymentDate || ''}`
+                  : `Đợt ${idx + 1} • Ngày chi: ${v.paymentDate || ''}`,
+                payrollData: {
+                  ...w,
+                  activeVoucher: v,
+                  batchCode: v.batchCode,
+                },
+              };
+            })
+          : [];
 
       if (w.payrollCycleType === 'TEAM') {
+        if (teamVoucherRecords.length > 0) {
+          return teamVoucherRecords;
+        }
         // Công nhân Tổ Đội chưa có kỳ lương nào trong tháng này -> không tạo dòng rác 0đ trong payroll_records
         if ((w.netSalary || 0) <= 0 && (w.salaryByDays || 0) <= 0 && (w.advancePayment || 0) <= 0) {
           return [];
@@ -212,6 +220,7 @@ function buildPayrollRecordsForSync(
       }
 
       return [
+        ...teamVoucherRecords,
         {
           id: `PR-SEA-${periodTag}-${w.code || w.id}`,
           periodType: 'MONTH',
@@ -2310,10 +2319,13 @@ export default function App() {
       next = [...prev];
       const effectiveCycleType =
         recalculated.payrollCycleType || next[idx].payrollCycleType || '1_MONTH';
-      const mergedRecords = {
-        ...(next[idx].periodRecords || {}),
-        ...(recalculated.periodRecords || {}),
-      };
+      const mergedRecords = archiveTeamVouchersInPeriodRecords(
+        {
+          ...archiveTeamVouchersInPeriodRecords(next[idx].periodRecords, next[idx]),
+          ...archiveTeamVouchersInPeriodRecords(recalculated.periodRecords, recalculated),
+        },
+        recalculated
+      );
       if (
         effectiveCycleType !== 'TEAM' &&
         typeof recalculated.dailyRate === 'number' &&
@@ -2322,7 +2334,7 @@ export default function App() {
         Object.keys(mergedRecords).forEach((k) => {
           if (mergedRecords[k]) {
             const r = mergedRecords[k];
-            if (r.cycleType === 'TEAM') return;
+            if (k.endsWith('_TEAM') || r.cycleType === 'TEAM') return;
             const sByDays = Math.round(recalculated.dailyRate * Number(r.actualWorkDays || 0));
             const otPay = Math.round((recalculated.dailyRate / 8) * Number(r.overtimeHours || 0) * 1.5);
             const totInc =
@@ -3469,15 +3481,31 @@ export default function App() {
     });
 
     const nextList = seasonalWorkersRef.current.map((existing) => {
-      // Tuyệt đối chỉ tác động công nhân thuộc danh sách Tổ Đội ('TEAM')
-      if (existing.payrollCycleType !== 'TEAM') {
-        return existing;
-      }
       const matched =
         (existing.id ? updatesById.get(String(existing.id)) : undefined) ||
         (existing.code ? updatesByCode.get(String(existing.code)) : undefined);
       if (!matched) {
         return existing;
+      }
+      // Nếu công nhân đã chuyển sang chu kỳ khác (1_WEEK / 2_WEEKS / 1_MONTH):
+      // Chỉ cập nhật kho YYYY-MM_TEAM trong periodRecords, giữ nguyên 100% payrollCycleType, đơn giá ngày và chấm công hiện tại!
+      if (existing.payrollCycleType !== 'TEAM') {
+        const mergedPeriods = archiveTeamVouchersInPeriodRecords(
+          {
+            ...(existing.periodRecords || {}),
+            ...(matched.periodRecords || {}),
+          },
+          existing
+        );
+        return syncSeasonalWorkerForMonth(
+          {
+            ...existing,
+            periodRecords: mergedPeriods,
+            updatedAt: nowTs,
+          },
+          curM,
+          curY
+        );
       }
       const mergedWorker: SeasonalWorker = {
         ...existing,
@@ -3490,10 +3518,13 @@ export default function App() {
           ...(existing.monthlyAttendance || {}),
           ...(matched.monthlyAttendance || {}),
         },
-        periodRecords: {
-          ...(existing.periodRecords || {}),
-          ...(matched.periodRecords || {}),
-        },
+        periodRecords: archiveTeamVouchersInPeriodRecords(
+          {
+            ...(existing.periodRecords || {}),
+            ...(matched.periodRecords || {}),
+          },
+          matched
+        ),
         updatedAt: nowTs,
       };
       return syncSeasonalWorkerForMonth(mergedWorker, curM, curY);
@@ -3530,14 +3561,32 @@ export default function App() {
 
     const mergedChangedTeamWorkers: SeasonalWorker[] = [];
     const nextList = seasonalWorkersRef.current.map((existing) => {
-      if (existing.payrollCycleType !== 'TEAM') {
-        return existing;
-      }
       const matched =
         (existing.id ? updatesById.get(String(existing.id)) : undefined) ||
         (existing.code ? updatesByCode.get(String(existing.code)) : undefined);
       if (!matched) {
         return existing;
+      }
+      // Nếu công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng: bảo toàn chu kỳ hiện tại & chấm công, chỉ cập nhật kho *_TEAM!
+      if (existing.payrollCycleType !== 'TEAM') {
+        const mergedPeriods = archiveTeamVouchersInPeriodRecords(
+          {
+            ...(existing.periodRecords || {}),
+            ...(matched.periodRecords || {}),
+          },
+          existing
+        );
+        const syncedNonTeam = syncSeasonalWorkerForMonth(
+          {
+            ...existing,
+            periodRecords: mergedPeriods,
+            updatedAt: nowTs,
+          },
+          curM,
+          curY
+        );
+        mergedChangedTeamWorkers.push(syncedNonTeam);
+        return syncedNonTeam;
       }
       const mergedWorker: SeasonalWorker = {
         ...existing,
@@ -3551,10 +3600,13 @@ export default function App() {
           ...(existing.monthlyAttendance || {}),
           ...(matched.monthlyAttendance || {}),
         },
-        periodRecords: {
-          ...(existing.periodRecords || {}),
-          ...(matched.periodRecords || {}),
-        },
+        periodRecords: archiveTeamVouchersInPeriodRecords(
+          {
+            ...(existing.periodRecords || {}),
+            ...(matched.periodRecords || {}),
+          },
+          matched
+        ),
         updatedAt: nowTs,
       };
       const syncedWorker = syncSeasonalWorkerForMonth(mergedWorker, curM, curY);

@@ -24,6 +24,7 @@ import {
   getWorkerForPeriod,
   syncSeasonalWorkerForMonth,
   sumWorkerAdvancesForTimeRange,
+  getTeamWorkerVouchersForMonth,
 } from '../data/mockSeasonalWorkers';
 import { syncEmployeeForMonth, recomputeEmployeePayroll } from '../utils/payrollCalculator';
 
@@ -314,14 +315,9 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       netSalary: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.netSalary || 0), 0),
     };
 
-    // 4. HỆ LƯƠNG TỔ ĐỘI (Bản Lương Tổ Đội — hỗ trợ nhiều đợt chi lương / nhiều dự án trong cùng tháng)
-    const rawSeasonalTeams = syncedSeasonalForSelectedMonth.filter(
-      (w) =>
-        (w.status || 'ACTIVE') === 'ACTIVE' &&
-        w.payrollCycleType === 'TEAM' &&
-        (Boolean(w.selectedForAttendance) ||
-          Number(w.actualWorkDays || 0) > 0 ||
-          Number(w.totalIncome || 0) > 0)
+    // 4. HỆ LƯƠNG TỔ ĐỘI (Bản Lương Tổ Đội — bảo lưu cả dữ liệu Tổ Đội cũ của công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng)
+    const activeSeasonalForTeamCheck = syncedSeasonalForSelectedMonth.filter(
+      (w) => (w.status || 'ACTIVE') === 'ACTIVE'
     );
     let teamWorkerCount = 0;
     let teamVoucherOrderCount = 0;
@@ -332,9 +328,17 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     let teamDeductions = 0;
     let teamNetSalary = 0;
 
-    rawSeasonalTeams.forEach((w) => {
-      if (Array.isArray(w.teamVouchers) && w.teamVouchers.length > 0) {
-        const matchedVouchers = w.teamVouchers.filter((v) =>
+    activeSeasonalForTeamCheck.forEach((w) => {
+      const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
+      const effectiveVouchers =
+        archivedVouchers.length > 0
+          ? archivedVouchers
+          : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
+          ? w.teamVouchers
+          : [];
+
+      if (effectiveVouchers.length > 0) {
+        const matchedVouchers = effectiveVouchers.filter((v) =>
           matchesProject(v.project || w.project)
         );
         if (matchedVouchers.length > 0) {
@@ -353,7 +357,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
             teamNetSalary += net;
           });
         }
-      } else if (matchesProject(w.project)) {
+      } else if (
+        w.payrollCycleType === 'TEAM' &&
+        (Boolean(w.selectedForAttendance) ||
+          Number(w.actualWorkDays || 0) > 0 ||
+          Number(w.totalIncome || 0) > 0) &&
+        matchesProject(w.project)
+      ) {
         teamWorkerCount += 1;
         teamVoucherOrderCount += 1;
         teamSalaryByDays += Number(w.salaryByDays || 0);
@@ -632,11 +642,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
             (t) => t.project && t.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())
           );
 
-    const seasonalTeamActive = syncedSeasonalForSelectedMonth.filter(
-      (w) =>
-        (w.status || 'ACTIVE') === 'ACTIVE' &&
-        w.payrollCycleType === 'TEAM' &&
-        (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0)
+    const seasonalTeamCandidates = syncedSeasonalForSelectedMonth.filter(
+      (w) => (w.status || 'ACTIVE') === 'ACTIVE'
     );
 
     let seaTeamCount = 0;
@@ -647,12 +654,20 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     let seaTeamAdv = 0;
     let seaTeamNet = 0;
 
-    seasonalTeamActive.forEach((w) => {
-      if (Array.isArray(w.teamVouchers) && w.teamVouchers.length > 0) {
+    seasonalTeamCandidates.forEach((w) => {
+      const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
+      const effectiveVouchers =
+        archivedVouchers.length > 0
+          ? archivedVouchers
+          : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
+          ? w.teamVouchers
+          : [];
+
+      if (effectiveVouchers.length > 0) {
         const matchedVouchers =
           selectedProjectFilter === 'ALL'
-            ? w.teamVouchers
-            : w.teamVouchers.filter(
+            ? effectiveVouchers
+            : effectiveVouchers.filter(
                 (v) =>
                   (v.project || w.project || '')
                     .toLowerCase()
@@ -674,8 +689,10 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           });
         }
       } else if (
-        selectedProjectFilter === 'ALL' ||
-        (w.project && w.project.toLowerCase().includes(selectedProjectFilter.toLowerCase()))
+        w.payrollCycleType === 'TEAM' &&
+        (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0) &&
+        (selectedProjectFilter === 'ALL' ||
+          (w.project && w.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())))
       ) {
         seaTeamCount += 1;
         seaTeamBase += w.salaryByDays || 0;
@@ -714,7 +731,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       advanceTotal,
       netTotal,
     };
-  }, [teamWorkers, syncedSeasonalForSelectedMonth, selectedProjectFilter]);
+  }, [teamWorkers, syncedSeasonalForSelectedMonth, selectedProjectFilter, selectedMonth, selectedYear]);
 
   // Hệ số nhân theo chu kỳ thời gian (Tháng: 1x, Quý: 3x, Năm: 12x)
   const multiplier = useMemo(() => {
@@ -760,21 +777,27 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       );
       let seaTeamProjectIncome = 0;
       syncedSeasonalForSelectedMonth.forEach((w) => {
-        if (
-          w.payrollCycleType !== 'TEAM' ||
-          !(Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0)
-        ) {
-          return;
-        }
-        if (Array.isArray(w.teamVouchers) && w.teamVouchers.length > 0) {
-          w.teamVouchers.forEach((v) => {
+        const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
+        const effectiveVouchers =
+          archivedVouchers.length > 0
+            ? archivedVouchers
+            : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
+            ? w.teamVouchers
+            : [];
+
+        if (effectiveVouchers.length > 0) {
+          effectiveVouchers.forEach((v) => {
             if (matchProj(v.project || w.project)) {
               seaTeamProjectIncome += Number(
                 v.totalIncome ?? (v.salaryByDays || 0) + (v.otherBonus || 0)
               );
             }
           });
-        } else if (matchProj(w.project)) {
+        } else if (
+          w.payrollCycleType === 'TEAM' &&
+          (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0) &&
+          matchProj(w.project)
+        ) {
           seaTeamProjectIncome += w.totalIncome || 0;
         }
       });
@@ -800,7 +823,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
         remainingBudget: Math.max(0, p.laborBudget - actualCost),
       };
     });
-  }, [projects, syncedSeasonalForSelectedMonth, teamWorkers, multiplier]);
+  }, [projects, syncedSeasonalForSelectedMonth, teamWorkers, multiplier, selectedMonth, selectedYear]);
 
   // Xuất file Excel Báo Cáo Tài Chính (kèm Sheet Thống Kê Lương Tuần / 2 Tuần / Tháng)
   const handleExportExcel = () => {
@@ -1071,16 +1094,30 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       const monthlyGross = mMonthlyWorkers.reduce((s, w) => s + Number(w.totalIncome || 0), 0);
       const monthlyNet = mMonthlyWorkers.reduce((s, w) => s + Number(w.netSalary || 0), 0);
 
-      // 4. Hệ Lương Tổ Đội
-      const mTeamWorkers = mSeasonal.filter(
-        (w) =>
+      // 4. Hệ Lương Tổ Đội (bao gồm cả lịch sử Tổ Đội của công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng)
+      let teamGross = 0;
+      let teamNet = 0;
+      mSeasonal.forEach((w) => {
+        const archivedVouchers = getTeamWorkerVouchersForMonth(w, m, selectedYear);
+        if (archivedVouchers.length > 0) {
+          archivedVouchers.forEach((v) => {
+            const sal = Number(v.salaryByDays || 0);
+            const bon = Number(v.otherBonus || 0);
+            const inc = Number(v.totalIncome ?? sal + bon);
+            const ded = Number(v.totalDeductions ?? (v.personalIncomeTax || 0) + (v.advancePayment || 0));
+            teamGross += inc;
+            teamNet += Number(v.netSalary ?? Math.max(0, inc - ded));
+          });
+        } else if (
           w.payrollCycleType === 'TEAM' &&
           (Boolean(w.selectedForAttendance) ||
             Number(w.actualWorkDays || 0) > 0 ||
             Number(w.totalIncome || 0) > 0)
-      );
-      const teamGross = mTeamWorkers.reduce((s, w) => s + Number(w.totalIncome || 0), 0);
-      const teamNet = mTeamWorkers.reduce((s, w) => s + Number(w.netSalary || 0), 0);
+        ) {
+          teamGross += Number(w.totalIncome || 0);
+          teamNet += Number(w.netSalary || 0);
+        }
+      });
 
       // 5. Hệ Lương Nhân Viên Chính Thức
       const mPermanent = employees

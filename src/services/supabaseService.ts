@@ -12,6 +12,8 @@ import {
 import {
   sanitizeSeasonalWorkerAttendance,
   isPhantomAutoSeasonalRecord,
+  archiveTeamVouchersInPeriodRecords,
+  isTeamPeriodKey,
 } from '../data/mockSeasonalWorkers';
 import {
   buildMonthlyAttendanceRecord,
@@ -1302,10 +1304,18 @@ export const syncSeasonalWorkersToSupabase = async (
         }
       });
 
+      const archivedExistingPeriods = archiveTeamVouchersInPeriodRecords(
+        cleanedExisting?.periodRecords,
+        cleanedExisting
+      );
+      const archivedLocalPeriods = archiveTeamVouchersInPeriodRecords(
+        cleanedLocal.periodRecords,
+        cleanedLocal
+      );
       const mergedPeriodRecords: Record<string, any> = {
-        ...(cleanedExisting?.periodRecords || {}),
+        ...archivedExistingPeriods,
       };
-      Object.entries(cleanedLocal.periodRecords || {}).forEach(([pKey, locPRec]: [string, any]) => {
+      Object.entries(archivedLocalPeriods).forEach(([pKey, locPRec]: [string, any]) => {
         if (!locPRec) return;
         const exPRec = mergedPeriodRecords[pKey];
         const stampedLocalPRec = {
@@ -1550,7 +1560,12 @@ export const syncTeamBatchWorkersToSupabase = async (
   if (!client) {
     return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.', error: 'Chưa cấu hình Supabase Client.' };
   }
-  const targetWorkers = (teamWorkers || []).filter((w) => w && w.payrollCycleType === 'TEAM');
+  const targetWorkers = (teamWorkers || []).filter((w) => {
+    if (!w) return false;
+    if (w.payrollCycleType === 'TEAM') return true;
+    const pRecs = w.periodRecords || {};
+    return Object.keys(pRecs).some((k) => isTeamPeriodKey(k));
+  });
   if (targetWorkers.length === 0) {
     return { success: true, count: 0, message: 'Không có công nhân Tổ Đội nào thay đổi.' };
   }
@@ -1607,12 +1622,16 @@ export const syncTeamBatchWorkersToSupabase = async (
       usedIds.add(canonicalId);
 
       const sortOrder = typeof w.sortOrder === 'number' ? w.sortOrder : idx + 1;
+      const effectiveCycle = w.payrollCycleType || 'TEAM';
+      const isCurrentlyTeam = effectiveCycle === 'TEAM';
+      const effectiveDailyRate = isCurrentlyTeam ? 0 : Number(w.dailyRate || 0);
       const cleanedWorker: SeasonalWorker = {
         ...w,
         id: canonicalId,
         code: workerCode,
-        payrollCycleType: 'TEAM',
-        dailyRate: 0,
+        payrollCycleType: effectiveCycle,
+        dailyRate: effectiveDailyRate,
+        periodRecords: archiveTeamVouchersInPeriodRecords(w.periodRecords, w),
         sortOrder,
         updatedAt: Math.max(Number(w.updatedAt || 0), nowTs),
       };
@@ -1629,19 +1648,19 @@ export const syncTeamBatchWorkersToSupabase = async (
         id_card: String(cleanedWorker.idCard || ''),
         bank_account: String(cleanedWorker.bankAccount || ''),
         bank_name: String(cleanedWorker.bankName || ''),
-        daily_rate: 0,
+        daily_rate: effectiveDailyRate,
         actual_work_days: Number(cleanedWorker.actualWorkDays || 0),
-        overtime_hours: 0,
-        overtime_pay: 0,
-        meal_allowance: 0,
-        travel_safety_allowance: 0,
+        overtime_hours: isCurrentlyTeam ? 0 : Number(cleanedWorker.overtimeHours || 0),
+        overtime_pay: isCurrentlyTeam ? 0 : Number(cleanedWorker.overtimePay || 0),
+        meal_allowance: isCurrentlyTeam ? 0 : Number(cleanedWorker.mealAllowance || 0),
+        travel_safety_allowance: isCurrentlyTeam ? 0 : Number(cleanedWorker.travelSafetyAllowance || 0),
         other_bonus: Number(cleanedWorker.otherBonus || 0),
         total_income: Number(cleanedWorker.totalIncome || 0),
         advance_payment: Number(cleanedWorker.advancePayment || 0),
         personal_income_tax: Number(cleanedWorker.personalIncomeTax || 0),
         total_deductions: Number(cleanedWorker.totalDeductions || 0),
         payment_method: String(cleanedWorker.paymentMethod || 'BANK'),
-        payroll_cycle_type: 'TEAM',
+        payroll_cycle_type: effectiveCycle,
         status: String(cleanedWorker.status || 'ACTIVE'),
         net_salary: Number(cleanedWorker.netSalary || 0),
         period_code: String(periodCode || '11/2026'),
@@ -1662,7 +1681,7 @@ export const syncTeamBatchWorkersToSupabase = async (
           project: p.project,
           bank_account: p.bank_account,
           bank_name: p.bank_name,
-          daily_rate: 0,
+          daily_rate: p.daily_rate,
           worker_data: p.worker_data,
           updated_at: p.updated_at,
         }));
@@ -2837,10 +2856,13 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       }
     });
 
-    const mergedPeriodRecords: Record<string, any> = {
-      ...(cleanedExisting?.periodRecords || {}),
-      ...(cleanedLocal.periodRecords || {}),
-    };
+    const mergedPeriodRecords: Record<string, any> = archiveTeamVouchersInPeriodRecords(
+      {
+        ...archiveTeamVouchersInPeriodRecords(cleanedExisting?.periodRecords, cleanedExisting),
+        ...archiveTeamVouchersInPeriodRecords(cleanedLocal.periodRecords, cleanedLocal),
+      },
+      worker
+    );
     const effectiveDailyRate =
       worker.payrollCycleType === 'TEAM'
         ? 0
@@ -2848,7 +2870,10 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     Object.keys(mergedPeriodRecords).forEach((k) => {
       const r = mergedPeriodRecords[k];
       if (!r) return;
-      const isTeamRec = worker.payrollCycleType === 'TEAM' || r.cycleType === 'TEAM';
+      const isTeamRec =
+        isTeamPeriodKey(k) ||
+        r.cycleType === 'TEAM' ||
+        (worker.payrollCycleType === 'TEAM' && k.endsWith('_MONTH'));
       if (isTeamRec && Array.isArray(r.teamVouchers)) {
         const vouchers = r.teamVouchers;
         const hasV = vouchers.length > 0;

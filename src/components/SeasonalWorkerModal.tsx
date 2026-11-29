@@ -38,6 +38,8 @@ import {
   createTimesheetForPeriod,
   createEmptyTimesheetForPeriod,
   getTeamWorkerVouchersForMonth,
+  archiveTeamVouchersInPeriodRecords,
+  getAllArchivedTeamVouchersSummary,
 } from '../data/mockSeasonalWorkers';
 import { initialProjects } from '../data/mockProjectsAndTeams';
 import { formatNumberOnly } from '../utils/numberToVietnameseWords';
@@ -443,8 +445,11 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     });
   };
 
-  // Đổi Chu kỳ: 1 tuần vs 2 tuần vs Lương Tháng vs Tổ Đội
+  // Đổi Chu kỳ: 1 tuần vs 2 tuần vs Lương Tháng vs Tổ Đội (tự động bảo lưu 100% lịch sử Lương Tổ Đội trong kho YYYY-MM_TEAM)
   const handleCycleChange = (newCycle: SeasonalCycleType) => {
+    const prevCycle = cycleType;
+    if (newCycle === prevCycle) return;
+
     setCycleType(newCycle);
     if (newCycle === 'TEAM') {
       setAttendanceMode('MANUAL');
@@ -453,19 +458,106 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     const firstPeriod = newPeriods[0];
     setSelectedPeriodId(firstPeriod.id);
 
-    // Chuyển chu kỳ: Nạp bản ghi của kỳ mới (hoặc reset 0 công nếu chưa có; Tổ Đội luôn dailyRate = 0)
+    // Luôn bảo lưu toàn bộ lịch sử kỳ lương Tổ Đội (teamVouchers) vào kho riêng YYYY-MM_TEAM trước khi chuyển đổi chu kỳ
+    const archivedRecords = archiveTeamVouchersInPeriodRecords(
+      {
+        ...(worker?.periodRecords || {}),
+        ...(form.periodRecords || {}),
+      },
+      form
+    );
+
+    // TRƯỜNG HỢP 1: Chuyển TỪ TỔ ĐỘI -> Lương 1 Tuần / 2 Tuần / Lương Tháng
+    // Tuyệt đối KHÔNG gọi recordWorkerPeriod đè lên kỳ Tổ Đội cũ và không mang actualWorkDays = 1 của Tổ Đội sang kỳ mới!
+    if (prevCycle === 'TEAM' && newCycle !== 'TEAM') {
+      const preparedWorker: SeasonalWorker = {
+        ...form,
+        payrollCycleType: newCycle,
+        dailyRate: form.dailyRate > 0 ? form.dailyRate : 0,
+        periodRecords: archivedRecords,
+      };
+      const newPeriodState = getWorkerForPeriod(preparedWorker, firstPeriod);
+      const hasExistingNonTeamWork =
+        (newPeriodState.actualWorkDays || 0) > 0 || (newPeriodState.overtimeHours || 0) > 0;
+      const safeRate =
+        newPeriodState.dailyRate > 0 ? newPeriodState.dailyRate : form.dailyRate > 0 ? form.dailyRate : 0;
+
+      setForm(
+        recomputeSeasonalWorkerPayroll({
+          ...newPeriodState,
+          payrollCycleType: newCycle,
+          dailyRate: safeRate,
+          actualWorkDays: hasExistingNonTeamWork ? newPeriodState.actualWorkDays : 0,
+          overtimeHours: hasExistingNonTeamWork ? newPeriodState.overtimeHours : 0,
+          salaryByDays: hasExistingNonTeamWork ? newPeriodState.salaryByDays : 0,
+          mealAllowance: hasExistingNonTeamWork ? newPeriodState.mealAllowance : 0,
+          travelSafetyAllowance: hasExistingNonTeamWork ? newPeriodState.travelSafetyAllowance : 0,
+          otherBonus: hasExistingNonTeamWork ? newPeriodState.otherBonus : 0,
+          advancePayment: hasExistingNonTeamWork ? newPeriodState.advancePayment : 0,
+          periodRecords: archivedRecords,
+        })
+      );
+      setTimesheet(
+        hasExistingNonTeamWork && newPeriodState.weeklyTimesheet
+          ? newPeriodState.weeklyTimesheet
+          : createEmptyTimesheetForPeriod(firstPeriod)
+      );
+      return;
+    }
+
+    // TRƯỜNG HỢP 2: Chuyển TỪ Lương Tuần / 2 Tuần / Tháng -> TỔ ĐỘI
+    // Lưu giữ nguyên bản ghi chấm công của chu kỳ cũ trước khi chuyển sang chế độ Tổ Đội (dailyRate = 0)
+    if (prevCycle !== 'TEAM' && newCycle === 'TEAM') {
+      const workerWithSavedPrev = recordWorkerPeriod(
+        { ...form, payrollCycleType: prevCycle, periodRecords: archivedRecords },
+        activePeriod,
+        {
+          payrollCycleType: prevCycle,
+          project: form.project,
+          dailyRate: form.dailyRate,
+          actualWorkDays: form.actualWorkDays,
+          overtimeHours: form.overtimeHours,
+          weeklyTimesheet: timesheet,
+          mealAllowance: form.mealAllowance,
+          travelSafetyAllowance: form.travelSafetyAllowance,
+          otherBonus: form.otherBonus,
+          advancePayment: form.advancePayment,
+          selectedForAttendance: form.selectedForAttendance,
+        }
+      );
+      const teamState = getWorkerForPeriod(
+        {
+          ...workerWithSavedPrev,
+          payrollCycleType: 'TEAM',
+          dailyRate: 0,
+          periodRecords: archiveTeamVouchersInPeriodRecords(workerWithSavedPrev.periodRecords, workerWithSavedPrev),
+        },
+        firstPeriod
+      );
+      setForm(
+        recomputeSeasonalWorkerPayroll({
+          ...teamState,
+          dailyRate: 0,
+          payrollCycleType: 'TEAM',
+        })
+      );
+      setTimesheet(teamState.weeklyTimesheet || createEmptyTimesheetForPeriod(firstPeriod));
+      return;
+    }
+
+    // TRƯỜNG HỢP 3: Chuyển đổi giữa Lương 1 Tuần <-> 2 Tuần <-> Lương Tháng (vẫn bảo lưu mọi kho *_TEAM)
     const workerWithSavedCurrent = recordWorkerPeriod(
-      { ...form, payrollCycleType: newCycle, dailyRate: newCycle === 'TEAM' ? 0 : form.dailyRate },
+      { ...form, payrollCycleType: newCycle, periodRecords: archivedRecords },
       activePeriod,
       {
         payrollCycleType: newCycle,
         project: form.project,
-        dailyRate: newCycle === 'TEAM' ? 0 : form.dailyRate,
-        actualWorkDays: newCycle === 'TEAM' ? 0 : form.actualWorkDays,
-        overtimeHours: newCycle === 'TEAM' ? 0 : form.overtimeHours,
+        dailyRate: form.dailyRate,
+        actualWorkDays: form.actualWorkDays,
+        overtimeHours: form.overtimeHours,
         weeklyTimesheet: timesheet,
-        mealAllowance: newCycle === 'TEAM' ? 0 : form.mealAllowance,
-        travelSafetyAllowance: newCycle === 'TEAM' ? 0 : form.travelSafetyAllowance,
+        mealAllowance: form.mealAllowance,
+        travelSafetyAllowance: form.travelSafetyAllowance,
         otherBonus: form.otherBonus,
         advancePayment: form.advancePayment,
         selectedForAttendance: form.selectedForAttendance,
@@ -476,7 +568,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     setForm(
       recomputeSeasonalWorkerPayroll({
         ...newPeriodState,
-        dailyRate: newCycle === 'TEAM' ? 0 : newPeriodState.dailyRate || form.dailyRate,
+        dailyRate: newPeriodState.dailyRate || form.dailyRate,
         payrollCycleType: newCycle,
       })
     );
@@ -756,10 +848,20 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     const cleanedBankName = (form.bankName || '').trim() || (form.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Vietcombank');
     const cleanedPaymentMethod = form.paymentMethod || 'BANK';
 
+    // Bảo lưu toàn bộ lịch sử Kỳ Lương Tổ Đội (kho YYYY-MM_TEAM) từ cả hồ sơ gốc lẫn form hiện tại
+    const preservedPeriodRecords = archiveTeamVouchersInPeriodRecords(
+      {
+        ...(worker?.periodRecords || {}),
+        ...(form.periodRecords || {}),
+      },
+      form
+    );
+
     const finalWorker = recordWorkerPeriod(
       {
         ...(worker || {}),
         ...form,
+        periodRecords: preservedPeriodRecords,
         dailyRate: cycleType === 'TEAM' ? 0 : form.dailyRate,
         bankAccount: cleanedBankAccount,
         bankName: cleanedBankName,
@@ -1261,6 +1363,37 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* THÔNG BÁO BẢO LƯU LỊCH SỬ LƯƠNG TỔ ĐỘI KHI CHUYỂN SANG LƯƠNG TUẦN / 2 TUẦN / THÁNG */}
+            {cycleType !== 'TEAM' && (() => {
+              const archivedSummary = getAllArchivedTeamVouchersSummary({
+                ...form,
+                periodRecords: {
+                  ...(worker?.periodRecords || {}),
+                  ...(form.periodRecords || {}),
+                },
+              });
+              if (archivedSummary.totalOrders <= 0) return null;
+              return (
+                <div className="bg-purple-50 border border-purple-300 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-xs">
+                  <CheckCircle2 className="w-4 h-4 text-purple-700 shrink-0 mt-0.5" />
+                  <div className="text-purple-950 leading-relaxed">
+                    <span className="font-black">Đang bảo lưu an toàn lịch sử Lương Tổ Đội:</span>{' '}
+                    <strong>{archivedSummary.totalOrders} kỳ lương Tổ Đội</strong>{' '}
+                    (tổng thực lĩnh{' '}
+                    <strong className="font-mono text-emerald-700">
+                      {formatNumberOnly(archivedSummary.totalNet)} đ
+                    </strong>
+                    {archivedSummary.months.length > 0
+                      ? ` • Tháng ${archivedSummary.months.join(', ')}`
+                      : ''}
+                    ). Dữ liệu Tổ Đội cũ vẫn giữ nguyên vẹn tại{' '}
+                    <strong>Tab Bản Lương Tổ Đội</strong> &{' '}
+                    <strong>Báo Cáo Tài Chính</strong> — bạn chỉ cần nhập <strong>Đơn giá ngày</strong> và chấm công chu kỳ mới mà không lo mất data cũ.
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* GIAO DIỆN RIÊNG CHO NHÓM TỔ ĐỘI (KHÔNG ĐƠN GIÁ NGÀY, KHÔNG CHẤM CÔNG — LƯƠNG THEO TỪNG KỲ) */}
             {cycleType === 'TEAM' && (

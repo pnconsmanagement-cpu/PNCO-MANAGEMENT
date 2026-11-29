@@ -794,32 +794,50 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     () => activeSeasonalWorkers.filter((w) => (w.payrollCycleType || '1_MONTH') === 'TEAM'),
     [activeSeasonalWorkers]
   );
+
+  // Bao gồm cả công nhân Tổ Đội hiện tại LẪN công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng nhưng vẫn có kỳ lương Tổ Đội cũ trong tháng này
+  const allWorkersWithTeamDataInMonth = useMemo(
+    () =>
+      activeSeasonalWorkers.filter((w) => {
+        if ((w.payrollCycleType || '1_MONTH') === 'TEAM') return true;
+        const baseW = findTeamBaseWorker(w) || w;
+        return getTeamWorkerVouchersForMonth(baseW, currentMonth, currentYear).length > 0;
+      }),
+    [activeSeasonalWorkers, seasonalWorkers, currentMonth, currentYear]
+  );
+
   const teamSeasonalWorkersCount = useMemo(
     () =>
-      allTeamSeasonalWorkers.filter(
-        (w) =>
-          Boolean(w.selectedForAttendance) ||
-          (w.actualWorkDays || 0) > 0 ||
-          (w.overtimeHours || 0) > 0 ||
-          (w.advancePayment || 0) > 0
-      ).length,
-    [allTeamSeasonalWorkers]
+      allWorkersWithTeamDataInMonth.filter((w) => {
+        const baseW = findTeamBaseWorker(w) || w;
+        const hasVouchers =
+          getTeamWorkerVouchersForMonth(baseW, currentMonth, currentYear).length > 0;
+        if (hasVouchers) return true;
+        return (
+          (w.payrollCycleType || '1_MONTH') === 'TEAM' &&
+          (Boolean(w.selectedForAttendance) ||
+            (w.actualWorkDays || 0) > 0 ||
+            (w.overtimeHours || 0) > 0 ||
+            (w.advancePayment || 0) > 0)
+        );
+      }).length,
+    [allWorkersWithTeamDataInMonth, seasonalWorkers, currentMonth, currentYear]
   );
 
   const totalTeamOrdersCount = useMemo(() => {
-    return allTeamSeasonalWorkers.reduce((sum, w) => {
+    return allWorkersWithTeamDataInMonth.reduce((sum, w) => {
       const baseW = findTeamBaseWorker(w) || w;
       const vouchers = getTeamWorkerVouchersForMonth(baseW, currentMonth, currentYear);
       return sum + vouchers.length;
     }, 0);
-  }, [allTeamSeasonalWorkers, seasonalWorkers, currentMonth, currentYear]);
+  }, [allWorkersWithTeamDataInMonth, seasonalWorkers, currentMonth, currentYear]);
 
-  // Tổng hợp danh sách Thống Kê Các Kỳ Lương Tổ Đội theo ngày trong tháng đang xem
+  // Tổng hợp danh sách Thống Kê Các Kỳ Lương Tổ Đội theo ngày trong tháng đang xem (bảo toàn cả công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng)
   const teamPayrollPeriodGroups = useMemo<TeamPayrollPeriodGroup[]>(() => {
     const groupMap = new Map<string, TeamPayrollPeriodGroup>();
     const defaultIso = getDefaultVoucherDate(currentMonth, currentYear);
 
-    allTeamSeasonalWorkers.forEach((w) => {
+    allWorkersWithTeamDataInMonth.forEach((w) => {
       const baseW = findTeamBaseWorker(w) || w;
       const bankAcc = w.bankAccount || baseW.bankAccount || '';
       const bankNm =
@@ -913,7 +931,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       }
       return a.displayCode.localeCompare(b.displayCode, 'vi', { numeric: true });
     });
-  }, [allTeamSeasonalWorkers, seasonalWorkers, currentMonth, currentYear]);
+  }, [allWorkersWithTeamDataInMonth, seasonalWorkers, currentMonth, currentYear]);
 
   // Lọc bảng Thống kê Kỳ Lương theo ô tìm kiếm (tìm theo ngày kỳ lương, mã kỳ, dự án hoặc tên/mã công nhân có trong kỳ)
   const filteredTeamPeriodGroups = useMemo(() => {
@@ -1049,20 +1067,21 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     const nowTs = Date.now();
     const updatedWorkers: SeasonalWorker[] = [];
 
-    allTeamSeasonalWorkers.forEach((w) => {
+    allWorkersWithTeamDataInMonth.forEach((w) => {
       const baseW = findTeamBaseWorker(w) || w;
       const vouchers = getTeamWorkerVouchersForMonth(baseW, currentMonth, currentYear);
       const hasTarget = vouchers.some((v) => group.voucherIds.has(v.id));
       if (!hasTarget) return;
       const remaining = vouchers.filter((v) => !group.voucherIds.has(v.id));
+      const preservedCycle = baseW.payrollCycleType || 'TEAM';
       const rebuilt = buildTeamPeriodRecordFromVouchers(
-        { ...baseW, payrollCycleType: 'TEAM' },
+        { ...baseW, payrollCycleType: preservedCycle },
         mPeriod,
         remaining
       );
       updatedWorkers.push({
         ...rebuilt,
-        payrollCycleType: 'TEAM',
+        payrollCycleType: preservedCycle,
         updatedAt: nowTs,
       });
     });
@@ -1117,14 +1136,15 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     const mPeriod = getPayrollPeriods(currentYear, currentMonth, 'TEAM')[0];
     const vouchers = getTeamWorkerVouchersForMonth(baseW, currentMonth, currentYear);
     const remaining = vouchers.filter((v) => v.id !== row.voucherId);
+    const preservedCycle = baseW.payrollCycleType || 'TEAM';
     const rebuilt = buildTeamPeriodRecordFromVouchers(
-      { ...baseW, payrollCycleType: 'TEAM' },
+      { ...baseW, payrollCycleType: preservedCycle },
       mPeriod,
       remaining
     );
     const updatedWorker: SeasonalWorker = {
       ...rebuilt,
-      payrollCycleType: 'TEAM',
+      payrollCycleType: preservedCycle,
       updatedAt: Date.now(),
     };
 
@@ -1209,10 +1229,10 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         ? activeSeasonalWorkers.filter((w) => (w.payrollCycleType || '1_MONTH') === seasonalCycleTab)
         : activeSeasonalWorkers;
 
-    // RIÊNG TAB BẢN LƯƠNG TỔ ĐỘI: Tách mỗi đợt chi lương (TeamPaymentVoucher) thành 1 dòng lệnh độc lập để 1 người nhận lương nhiều lần trong tháng hiển thị đầy đủ từng đợt!
+    // RIÊNG TAB BẢN LƯƠNG TỔ ĐỘI: Tách mỗi đợt chi lương (TeamPaymentVoucher) thành 1 dòng lệnh độc lập (bao gồm cả công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng nhưng có lịch sử Tổ Đội trong tháng)
     if (workerCategory === 'SEASONAL' && seasonalCycleTab === 'TEAM') {
       const expandedRows: SeasonalWorker[] = [];
-      listByCycle.forEach((w) => {
+      allWorkersWithTeamDataInMonth.forEach((w) => {
         const bankAcc = w.bankAccount || '';
         const bankNm = w.bankName || (w.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Vietcombank');
         const payMethod = w.paymentMethod || 'BANK';
@@ -1249,7 +1269,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
               teamVouchers: vouchers,
             });
           });
-        } else {
+        } else if ((w.payrollCycleType || '1_MONTH') === 'TEAM') {
           const adv = w.advancePayment || 0;
           expandedRows.push({
             ...w,
@@ -1385,6 +1405,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     });
   }, [
     activeSeasonalWorkers,
+    allWorkersWithTeamDataInMonth,
     seasonalWorkers,
     salaryAdvances,
     currentMonth,
@@ -4695,7 +4716,22 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                           className="p-2 border-r border-slate-200 font-bold text-slate-900 cursor-pointer hover:text-purple-800"
                           title="Nhấn để cập nhật Số tài khoản ngân hàng"
                         >
-                          {row.worker.fullName}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{row.worker.fullName}</span>
+                            {row.worker.payrollCycleType && row.worker.payrollCycleType !== 'TEAM' && (
+                              <span
+                                className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-200 text-[9px] font-bold"
+                                title="Công nhân này đã chuyển chu kỳ lương mới — dữ liệu Tổ Đội cũ vẫn được bảo lưu nguyên vẹn"
+                              >
+                                Đã chuyển:{' '}
+                                {row.worker.payrollCycleType === '1_WEEK'
+                                  ? 'Lương 1 Tuần'
+                                  : row.worker.payrollCycleType === '2_WEEKS'
+                                  ? 'Lương 2 Tuần'
+                                  : 'Lương Tháng'}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="p-2 border-r border-slate-200 text-slate-700">{row.worker.trade}</td>
                         <td className="p-2 border-r border-slate-200 text-center">
@@ -4841,7 +4877,22 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
           setIsTeamBatchModalOpen(false);
           setEditingTeamPeriodGroup(null);
         }}
-        teamWorkersList={allTeamSeasonalWorkers}
+        teamWorkersList={
+          editingTeamPeriodGroup
+            ? [
+                ...allTeamSeasonalWorkers,
+                ...editingTeamPeriodGroup.rows
+                  .map((r) => findTeamBaseWorker(r.worker) || r.worker)
+                  .filter(
+                    (rw, idx, arr) =>
+                      !allTeamSeasonalWorkers.some(
+                        (tw) => tw.id === rw.id || tw.code === rw.code
+                      ) &&
+                      arr.findIndex((x) => x.id === rw.id || x.code === rw.code) === idx
+                  ),
+              ]
+            : allTeamSeasonalWorkers
+        }
         allSeasonalWorkers={seasonalWorkers}
         projects={projects}
         availableProjectNames={availableProjectNames}

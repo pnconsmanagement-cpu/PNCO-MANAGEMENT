@@ -630,15 +630,117 @@ export function extractTeamPeriodVouchers(
   ];
 }
 
+export function getTeamHistoryPeriodKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}_TEAM`;
+}
+
+export function isTeamPeriodKey(periodKey?: string): boolean {
+  return Boolean(periodKey && periodKey.endsWith('_TEAM'));
+}
+
+export function archiveTeamVouchersInPeriodRecords(
+  records: Record<string, SeasonalPeriodRecord> | undefined,
+  fallbackWorker?: Partial<SeasonalWorker>
+): Record<string, SeasonalPeriodRecord> {
+  if (!records) return {};
+  const result: Record<string, SeasonalPeriodRecord> = { ...records };
+  Object.entries(records).forEach(([key, rec]) => {
+    if (!rec) return;
+    const match = key.match(/^(\d{4}-\d{2})_MONTH$/);
+    if (!match) return;
+    const isLegacyTeamRec =
+      rec.cycleType === 'TEAM' ||
+      (Array.isArray(rec.teamVouchers) && rec.teamVouchers.length > 0);
+    if (!isLegacyTeamRec) return;
+
+    const teamKey = `${match[1]}_TEAM`;
+    const legacyVouchers = extractTeamPeriodVouchers(rec, fallbackWorker);
+    const existingTeamRec = result[teamKey];
+    const existingTeamVouchers = existingTeamRec
+      ? extractTeamPeriodVouchers(existingTeamRec, fallbackWorker)
+      : [];
+
+    if (!existingTeamRec && legacyVouchers.length > 0) {
+      result[teamKey] = {
+        ...rec,
+        periodKey: teamKey,
+        cycleType: 'TEAM',
+        dailyRate: 0,
+        teamVouchers: legacyVouchers,
+      };
+    } else if (
+      existingTeamRec &&
+      existingTeamVouchers.length === 0 &&
+      legacyVouchers.length > 0 &&
+      !Array.isArray(existingTeamRec.teamVouchers)
+    ) {
+      result[teamKey] = {
+        ...existingTeamRec,
+        ...rec,
+        periodKey: teamKey,
+        cycleType: 'TEAM',
+        dailyRate: 0,
+        teamVouchers: legacyVouchers,
+      };
+    }
+  });
+  return result;
+}
+
 export function getTeamWorkerVouchersForMonth(
   worker: SeasonalWorker | undefined,
   month: number,
   year: number
 ): TeamPaymentVoucher[] {
   if (!worker) return [];
+  const teamKey = getTeamHistoryPeriodKey(year, month);
+  const teamRec = worker.periodRecords?.[teamKey];
+  if (teamRec !== undefined) {
+    return extractTeamPeriodVouchers(teamRec, worker);
+  }
   const monthKey = `${year}-${String(month).padStart(2, '0')}_MONTH`;
   const rec = worker.periodRecords?.[monthKey];
-  return extractTeamPeriodVouchers(rec, worker);
+  if (
+    rec &&
+    (rec.cycleType === 'TEAM' ||
+      (Array.isArray(rec.teamVouchers) && rec.teamVouchers.length > 0))
+  ) {
+    return extractTeamPeriodVouchers(rec, worker);
+  }
+  return [];
+}
+
+export function getAllArchivedTeamVouchersSummary(worker: SeasonalWorker | undefined): {
+  totalOrders: number;
+  totalNet: number;
+  months: string[];
+} {
+  if (!worker?.periodRecords) {
+    return { totalOrders: 0, totalNet: 0, months: [] };
+  }
+  const archived = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
+  const seenMonths = new Set<string>();
+  let totalOrders = 0;
+  let totalNet = 0;
+
+  Object.entries(archived).forEach(([key, rec]) => {
+    const teamMatch = key.match(/^(\d{4})-(\d{2})_TEAM$/);
+    if (!teamMatch || !rec) return;
+    const vouchers = extractTeamPeriodVouchers(rec, worker);
+    if (vouchers.length > 0) {
+      seenMonths.add(`${teamMatch[2]}/${teamMatch[1]}`);
+      totalOrders += vouchers.length;
+      vouchers.forEach((v) => {
+        totalNet += Number(v.netSalary || 0);
+      });
+    }
+  });
+
+  return {
+    totalOrders,
+    totalNet,
+    months: Array.from(seenMonths),
+  };
 }
 
 export function buildTeamPeriodRecordFromVouchers(
@@ -647,7 +749,11 @@ export function buildTeamPeriodRecordFromVouchers(
   rawVouchers: Partial<TeamPaymentVoucher>[]
 ): SeasonalWorker {
   const worker = sanitizeSeasonalWorkerAttendance(rawWorker);
-  const pKey = period.periodKey;
+  const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
+  const pMonth = period.month || parseInt(period.periodKey?.split('-')[1]?.split('_')[0], 10) || 11;
+  const teamKey = getTeamHistoryPeriodKey(pYear, pMonth);
+  const monthKey = `${pYear}-${String(pMonth).padStart(2, '0')}_MONTH`;
+  const pKey = period.periodKey || monthKey;
   const emptySheet = createEmptyTimesheetForPeriod(period);
   const normalizedVouchers = rawVouchers.map((v, idx) =>
     normalizeSingleTeamVoucher(v, worker, idx + 1)
@@ -665,8 +771,8 @@ export function buildTeamPeriodRecordFromVouchers(
     : undefined;
   const nowTs = Date.now();
 
-  const periodRecord: SeasonalPeriodRecord = {
-    periodKey: pKey,
+  const teamPeriodRecord: SeasonalPeriodRecord = {
+    periodKey: teamKey,
     periodLabel: period.label,
     cycleType: 'TEAM',
     isRecorded: hasVouchers,
@@ -690,6 +796,40 @@ export function buildTeamPeriodRecordFromVouchers(
     notes: latestVoucher?.notes ?? worker.notes,
     teamVouchers: normalizedVouchers,
     updatedAt: nowTs,
+  };
+
+  const nextPeriodRecords: Record<string, SeasonalPeriodRecord> = {
+    ...archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker),
+    [teamKey]: teamPeriodRecord,
+  };
+
+  // Nếu công nhân đã chuyển sang chu kỳ khác (1_WEEK / 2_WEEKS / 1_MONTH) và chỉ đang cập nhật kỳ lương Tổ Đội cũ:
+  // Bảo toàn 100% payrollCycleType, đơn giá ngày, chấm công và bản ghi chu kỳ hiện tại — chỉ ghi kho YYYY-MM_TEAM!
+  const isCurrentlyTeam = (worker.payrollCycleType || 'TEAM') === 'TEAM';
+  if (!isCurrentlyTeam) {
+    const legacyMonthRec = nextPeriodRecords[monthKey];
+    if (
+      legacyMonthRec &&
+      (legacyMonthRec.cycleType === 'TEAM' ||
+        (Array.isArray(legacyMonthRec.teamVouchers) && legacyMonthRec.teamVouchers.length > 0))
+    ) {
+      if (legacyMonthRec.cycleType === 'TEAM') {
+        delete nextPeriodRecords[monthKey];
+      } else {
+        const { teamVouchers: _removed, ...restMonthRec } = legacyMonthRec;
+        nextPeriodRecords[monthKey] = restMonthRec;
+      }
+    }
+    return {
+      ...worker,
+      periodRecords: nextPeriodRecords,
+      updatedAt: nowTs,
+    };
+  }
+
+  nextPeriodRecords[monthKey] = {
+    ...teamPeriodRecord,
+    periodKey: monthKey,
   };
 
   return {
@@ -716,10 +856,7 @@ export function buildTeamPeriodRecordFromVouchers(
     currentWeekLabel: period.label,
     weeklyTimesheet: emptySheet,
     teamVouchers: normalizedVouchers,
-    periodRecords: {
-      ...(worker.periodRecords || {}),
-      [pKey]: periodRecord,
-    },
+    periodRecords: nextPeriodRecords,
     updatedAt: nowTs,
   };
 }
@@ -982,7 +1119,7 @@ export function sanitizeLegacySeasonalAllowances(worker: SeasonalWorker): Season
   const cleanedRecords: Record<string, SeasonalPeriodRecord> = {};
   Object.entries(pRecs).forEach(([k, r]) => {
     if (!r) return;
-    if (r.cycleType === 'TEAM') {
+    if (isTeamPeriodKey(k) || r.cycleType === 'TEAM') {
       cleanedRecords[k] = r;
       return;
     }
@@ -1025,11 +1162,16 @@ function syncPeriodRecordsDailyRate(
   }
 ): Record<string, SeasonalPeriodRecord> {
   if (!records) return {};
+  const archivedRecords = archiveTeamVouchersInPeriodRecords(records);
   const result: Record<string, SeasonalPeriodRecord> = {};
-  Object.keys(records).forEach((key) => {
-    const rec = records[key];
+  Object.keys(archivedRecords).forEach((key) => {
+    const rec = archivedRecords[key];
     if (!rec) return;
-    if (rec.cycleType === 'TEAM' || isTeamWorker) {
+    const isTeamRec =
+      isTeamPeriodKey(key) ||
+      rec.cycleType === 'TEAM' ||
+      (isTeamWorker && key.endsWith('_MONTH'));
+    if (isTeamRec) {
       if (Array.isArray(rec.teamVouchers)) {
         const vouchers = rec.teamVouchers.map((v, idx) =>
           normalizeSingleTeamVoucher(v, { hasTaxCommitment: rec.hasTaxCommitment ?? true }, idx + 1)
@@ -1375,12 +1517,14 @@ export function syncSeasonalWorkerForMonth(
   const monthRec = worker.monthlyAttendance?.[monthKey];
   const effectiveRate = getUnifiedWorkerDailyRate(worker);
 
-  // Xử lý riêng cho nhân sự thuộc nhóm Tổ Đội (TEAM): Không lấy từ bảng chấm công 31 ngày mà lấy trực tiếp từ bản ghi lương tháng (periodRecords[monthPeriodKey]) và danh sách các đợt chi (teamVouchers)
+  // Xử lý riêng cho nhân sự thuộc nhóm Tổ Đội (TEAM): Không lấy từ bảng chấm công 31 ngày mà lấy trực tiếp từ kho YYYY-MM_TEAM (hoặc bản ghi cũ YYYY-MM_MONTH)
   if (worker.payrollCycleType === 'TEAM') {
-    const teamRec = worker.periodRecords?.[monthPeriodKey];
+    const archivedRecords = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
+    const teamPeriodKey = getTeamHistoryPeriodKey(year, month);
+    const teamRec = archivedRecords[teamPeriodKey] || archivedRecords[monthPeriodKey];
     const mPeriodOption = getMonthlyPeriodForMonth(year, month)[0];
     const emptySheet = createEmptyTimesheetForPeriod(mPeriodOption);
-    const vouchers = extractTeamPeriodVouchers(teamRec, worker);
+    const vouchers = getTeamWorkerVouchersForMonth({ ...worker, periodRecords: archivedRecords }, month, year);
 
     if (vouchers.length > 0) {
       const sumSalary = vouchers.reduce((s, v) => s + (v.salaryByDays || 0), 0);
@@ -1409,7 +1553,7 @@ export function syncSeasonalWorkerForMonth(
         notes: latestVoucher.notes ?? teamRec?.notes ?? worker.notes,
         selectedForAttendance: true,
         teamVouchers: vouchers,
-        periodRecords: worker.periodRecords,
+        periodRecords: archivedRecords,
       });
     }
     return recomputeSeasonalWorkerPayroll({
@@ -1430,7 +1574,7 @@ export function syncSeasonalWorkerForMonth(
       advancePayment: 0,
       selectedForAttendance: false,
       teamVouchers: [],
-      periodRecords: worker.periodRecords,
+      periodRecords: archivedRecords,
     });
   }
 
@@ -1439,8 +1583,10 @@ export function syncSeasonalWorkerForMonth(
     travelSafetyAllowance: Math.max(0, Number(worker.travelSafetyAllowance || 0)),
     otherBonus: Math.max(0, Number(worker.otherBonus || 0)),
   };
+  // Tự động bảo lưu mọi dữ liệu Tổ Đội cũ sang YYYY-MM_TEAM trước khi đồng bộ chu kỳ 1_WEEK / 2_WEEKS / 1_MONTH
+  const archivedNonTeamRecords = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
   const syncedRecords = syncPeriodRecordsDailyRate(
-    worker.periodRecords,
+    archivedNonTeamRecords,
     effectiveRate,
     false,
     configuredAllowances
@@ -1960,10 +2106,13 @@ export function getWorkerForPeriod(
   // Đồng bộ đơn giá ngày công thống nhất giữa Hồ sơ công nhân, Danh sách nhân viên và Bản lương
   const periodDailyRate = getUnifiedWorkerDailyRate(worker);
 
-  // Nếu là nhân sự Tổ Đội (TEAM): Lấy trực tiếp từ bản ghi kỳ thanh toán & danh sách các đợt nhận (teamVouchers)
+  // Nếu là nhân sự Tổ Đội (TEAM): Lấy trực tiếp từ kho YYYY-MM_TEAM (hoặc bản ghi cũ YYYY-MM_MONTH) & danh sách các đợt nhận (teamVouchers)
   if (worker.payrollCycleType === 'TEAM') {
     const emptySheet = createEmptyTimesheetForPeriod(period);
-    const vouchers = extractTeamPeriodVouchers(existingRecord, worker);
+    const archivedRecords = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
+    const teamKey = getTeamHistoryPeriodKey(pYear, pMonth);
+    const teamRecord = archivedRecords[teamKey] || existingRecord;
+    const vouchers = getTeamWorkerVouchersForMonth({ ...worker, periodRecords: archivedRecords }, pMonth, pYear);
     if (vouchers.length > 0) {
       const sumSalary = vouchers.reduce((s, v) => s + (v.salaryByDays || 0), 0);
       const sumBonus = vouchers.reduce((s, v) => s + (v.otherBonus || 0), 0);
@@ -1972,8 +2121,8 @@ export function getWorkerForPeriod(
       return {
         ...recomputeSeasonalWorkerPayroll({
           ...worker,
-          project: latestVoucher.project || existingRecord?.project || worker.project,
-          paymentDate: latestVoucher.paymentDate || existingRecord?.paymentDate || worker.paymentDate,
+          project: latestVoucher.project || teamRecord?.project || worker.project,
+          paymentDate: latestVoucher.paymentDate || teamRecord?.paymentDate || worker.paymentDate,
           dailyRate: 0,
           salaryByDays: sumSalary,
           currentPeriodKey: pKey,
@@ -1985,11 +2134,12 @@ export function getWorkerForPeriod(
           mealAllowance: 0,
           travelSafetyAllowance: 0,
           otherBonus: sumBonus,
-          hasTaxCommitment: existingRecord?.hasTaxCommitment ?? worker.hasTaxCommitment,
+          hasTaxCommitment: teamRecord?.hasTaxCommitment ?? worker.hasTaxCommitment,
           advancePayment: sumAdvance,
-          weeklyTimesheet: existingRecord?.weeklyTimesheet || emptySheet,
-          notes: latestVoucher.notes ?? existingRecord?.notes ?? worker.notes,
+          weeklyTimesheet: teamRecord?.weeklyTimesheet || emptySheet,
+          notes: latestVoucher.notes ?? teamRecord?.notes ?? worker.notes,
           teamVouchers: vouchers,
+          periodRecords: archivedRecords,
         }),
         selectedForAttendance: true,
       };
@@ -2010,6 +2160,7 @@ export function getWorkerForPeriod(
         advancePayment: 0,
         weeklyTimesheet: emptySheet,
         teamVouchers: [],
+        periodRecords: archivedRecords,
       }),
       selectedForAttendance: false,
     };
@@ -2269,13 +2420,17 @@ export function recordWorkerPeriod(
 
   // RIÊNG NHÓM TỔ ĐỘI ('TEAM'): Không dùng đơn giá ngày công (dailyRate = 0), bảo toàn tuyệt đối các kỳ lương Tổ Đội (teamVouchers) đã lập
   if (declaredCycle === 'TEAM') {
+    const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
+    const pMonth = period.month || parseInt(period.periodKey?.split('-')[1]?.split('_')[0], 10) || 11;
+    const archivedRecords = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
     const baseTeamWorker: SeasonalWorker = {
       ...worker,
       ...patch,
       dailyRate: 0,
       payrollCycleType: 'TEAM',
+      periodRecords: archivedRecords,
     };
-    const existingVouchers = extractTeamPeriodVouchers(existingPeriodRec, baseTeamWorker);
+    const existingVouchers = getTeamWorkerVouchersForMonth(baseTeamWorker, pMonth, pYear);
     const updatedVouchers = existingVouchers.map((v, idx) =>
       normalizeSingleTeamVoucher(
         {
@@ -2362,9 +2517,11 @@ export function recordWorkerPeriod(
     otherBonus: Math.max(0, Number(patch.otherBonus ?? worker.otherBonus ?? 0)),
   };
 
+  // Bảo lưu mọi bản ghi Tổ Đội cũ sang YYYY-MM_TEAM trước khi ghi kỳ Lương Tuần / 2 Tuần / Tháng
+  const archivedBeforeWrite = archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker);
   const periodRecords = syncPeriodRecordsDailyRate(
     {
-      ...(worker.periodRecords || {}),
+      ...archivedBeforeWrite,
       [pKey]: periodRecord,
     },
     effectivePeriodDailyRate,
@@ -2372,13 +2529,18 @@ export function recordWorkerPeriod(
     configuredAllowances
   );
 
-  // Nếu người dùng xóa trắng kỳ Cả Tháng về 0 công, đồng bộ xóa luôn các kỳ tuần/đợt của tháng đó để không bị phục hồi lại công cũ
+  // Nếu người dùng xóa trắng kỳ Cả Tháng về 0 công, đồng bộ xóa luôn các kỳ tuần/đợt của tháng đó (tuyệt đối KHÔNG xóa kho *_TEAM!)
   if (!isPeriodParticipating && period.cycleType === '1_MONTH') {
     const pYear = period.year || 2026;
     const pMonth = period.month || 9;
     const mPrefix = `${pYear}-${String(pMonth).padStart(2, '0')}_`;
     Object.keys(periodRecords).forEach((key) => {
-      if (key.startsWith(mPrefix) && key !== pKey) {
+      if (
+        key.startsWith(mPrefix) &&
+        key !== pKey &&
+        !isTeamPeriodKey(key) &&
+        periodRecords[key]?.cycleType !== 'TEAM'
+      ) {
         periodRecords[key] = {
           ...periodRecords[key],
           isRecorded: false,
