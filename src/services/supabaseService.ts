@@ -8,12 +8,19 @@ import {
   SalaryAdvance,
   PayrollRecord,
   AttendanceRecord,
+  TeamPaymentVoucher,
+  MonthlyAttendanceRecord,
+  SeasonalCycleType,
 } from '../types';
 import {
+  initialSeasonalWorkers,
   sanitizeSeasonalWorkerAttendance,
   isPhantomAutoSeasonalRecord,
   archiveTeamVouchersInPeriodRecords,
   isTeamPeriodKey,
+  getTeamHistoryPeriodKey,
+  buildTeamPeriodRecordFromVouchers,
+  syncSeasonalWorkerForMonth,
 } from '../data/mockSeasonalWorkers';
 import {
   buildMonthlyAttendanceRecord,
@@ -1225,6 +1232,30 @@ export const syncSeasonalWorkersToSupabase = async (
       }
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup existing seasonal_workers warning:', lookupErr);
+    }
+
+    // CHỐNG XÓA DỮ LIỆU THẬT TRÊN CLOUD: Nếu danh sách gửi lên chỉ là 12 công nhân mẫu mặc định trong khi bảng seasonal_workers trên Supabase đang có dữ liệu thật -> Chặn tuyệt đối!
+    if (isDefaultMockSeasonalWorkerList(workers) && existingById.size > 0) {
+      let cloudHasNonMock = existingById.size > initialSeasonalWorkers.length;
+      if (!cloudHasNonMock) {
+        existingById.forEach((row: any) => {
+          const rName = row?.worker_data?.fullName || row?.name || '';
+          const rProj = row?.worker_data?.project || row?.project || '';
+          const rCode = row?.code || row?.worker_data?.code || '';
+          if (rName && !isDefaultMockSeasonalIdentity(rCode, rName, rProj)) {
+            cloudHasNonMock = true;
+          }
+        });
+      }
+      if (cloudHasNonMock) {
+        console.warn('[Supabase Sync] Blocked overwriting real seasonal_workers on Cloud with 12 default mock workers.');
+        return {
+          success: false,
+          count: 0,
+          message: 'Đã chặn ghi đè 12 công nhân mẫu lên dữ liệu thật trên Supabase Cloud.',
+          error: 'Đã chặn ghi đè 12 công nhân mẫu lên dữ liệu thật trên Supabase Cloud.',
+        };
+      }
     }
 
     const materializedWorkers: SeasonalWorker[] = [];
@@ -3761,6 +3792,503 @@ export const fetchCloudSyncSignature = async (): Promise<string | null> => {
     return null;
   }
 };
+
+const MOCK_SEASONAL_IDENTITY_MAP = new Map<string, { nameNorm: string; projNorm: string }>(
+  initialSeasonalWorkers.map((w) => [
+    String(w.code || '').trim().toUpperCase(),
+    {
+      nameNorm: normalizeEmpName(w.fullName || ''),
+      projNorm: normalizeEmpName(w.project || ''),
+    },
+  ])
+);
+
+const MOCK_SEASONAL_NAMES = new Set(
+  initialSeasonalWorkers.map((w) => normalizeEmpName(w.fullName || '')).filter(Boolean)
+);
+
+const MOCK_SEASONAL_PROJECTS = new Set(
+  initialSeasonalWorkers.map((w) => normalizeEmpName(w.project || '')).filter(Boolean)
+);
+
+export const isDefaultMockSeasonalIdentity = (
+  code?: string,
+  fullName?: string,
+  project?: string
+): boolean => {
+  const normName = normalizeEmpName(fullName || '');
+  if (!normName) return false;
+  const normCode = String(code || '').trim().toUpperCase();
+  const matched = MOCK_SEASONAL_IDENTITY_MAP.get(normCode);
+  if (matched && matched.nameNorm === normName) {
+    return true;
+  }
+  if (MOCK_SEASONAL_NAMES.has(normName)) {
+    const normProj = normalizeEmpName(project || '');
+    if (!normProj || MOCK_SEASONAL_PROJECTS.has(normProj)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const isDefaultMockSeasonalWorkerList = (workers: SeasonalWorker[]): boolean => {
+  if (!Array.isArray(workers) || workers.length === 0) return false;
+  if (workers.length > initialSeasonalWorkers.length) return false;
+  return workers.every((w) =>
+    isDefaultMockSeasonalIdentity(w?.code, w?.fullName, w?.project)
+  );
+};
+
+export interface SupabaseHistoryRecoveryScan {
+  connected: boolean;
+  supabaseUrl: string;
+  currentSeasonalIsMock: boolean;
+  recoverableSeasonalWorkers: SeasonalWorker[];
+  sourceCounts: {
+    realSeasonalInTable: number;
+    payrollRecords: number;
+    attendanceRecords: number;
+    salaryAdvances: number;
+  };
+  tableCounts: {
+    seasonal_workers: number;
+    employees: number;
+    payroll_records: number;
+    attendance_records: number;
+    salary_advances: number;
+    projects: number;
+  };
+  error?: string;
+}
+
+/**
+ * Quét toàn bộ bảng lịch sử trên Supabase Cloud (seasonal_workers, payroll_records, attendance_records, salary_advances, projects)
+ * để phát hiện và tái tạo nguyên vẹn danh sách công nhân thật, đơn giá, ngân hàng, chấm công chi tiết từng ngày
+ * và các kỳ lương Tổ Đội (KL 000X) trong trường hợp bảng seasonal_workers bị ghi đè bởi 12 công nhân mẫu.
+ */
+export const scanRecoverableSupabaseHistory = async (
+  activeMonth: number,
+  activeYear: number
+): Promise<SupabaseHistoryRecoveryScan> => {
+  const { url } = getSupabaseConfig();
+  const emptyResult: SupabaseHistoryRecoveryScan = {
+    connected: false,
+    supabaseUrl: url,
+    currentSeasonalIsMock: false,
+    recoverableSeasonalWorkers: [],
+    sourceCounts: {
+      realSeasonalInTable: 0,
+      payrollRecords: 0,
+      attendanceRecords: 0,
+      salaryAdvances: 0,
+    },
+    tableCounts: {
+      seasonal_workers: 0,
+      employees: 0,
+      payroll_records: 0,
+      attendance_records: 0,
+      salary_advances: 0,
+      projects: 0,
+    },
+  };
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ...emptyResult, error: 'Chưa cấu hình kết nối Supabase.' };
+  }
+
+  try {
+    const [seaRes, empRes, prRes, attRes, advRes, projRes] = await Promise.all([
+      client.from('seasonal_workers').select('*'),
+      client.from('employees').select('id, code, name'),
+      client.from('payroll_records').select('*'),
+      client.from('attendance_records').select('*'),
+      client.from('salary_advances').select('*'),
+      client.from('projects').select('id, code, name'),
+    ]);
+
+    const seaRows = Array.isArray(seaRes.data) ? seaRes.data : [];
+    const empRows = Array.isArray(empRes.data) ? empRes.data : [];
+    const prRows = Array.isArray(prRes.data) ? prRes.data : [];
+    const attRows = Array.isArray(attRes.data) ? attRes.data : [];
+    const advRows = Array.isArray(advRes.data) ? advRes.data : [];
+    const projRows = Array.isArray(projRes.data) ? projRes.data : [];
+
+    const tableCounts = {
+      seasonal_workers: seaRows.length,
+      employees: empRows.length,
+      payroll_records: prRows.length,
+      attendance_records: attRows.length,
+      salary_advances: advRows.length,
+      projects: projRows.length,
+    };
+
+    // Chuẩn hóa khóa mã công nhân để gộp trùng (vd: "PNC - TV59" -> "PNC-TV59")
+    const normalizeWorkerKey = (rawCode?: string, rawName?: string): string => {
+      const compact = String(rawCode || '')
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, '');
+      if (compact) return compact;
+      return `NAME:${normalizeEmpName(rawName || '')}`;
+    };
+
+    const isPermanentCode = (code: string): boolean => {
+      const c = String(code || '').trim().toUpperCase();
+      return /^PNC0\d{2,}/.test(c) && !c.includes('TV');
+    };
+
+    // 1. Kiểm tra các dòng đang có trong seasonal_workers
+    const realSeaRows: SeasonalWorker[] = [];
+    seaRows.forEach((item: any) => {
+      const w = (item.worker_data || {}) as SeasonalWorker;
+      const code = String(item.code || w.code || '').trim();
+      const name = String(w.fullName || item.name || '').trim();
+      const project = String(w.project || item.project || '').trim();
+      if (!code && !name) return;
+      if (isDefaultMockSeasonalIdentity(code, name, project)) return;
+      realSeaRows.push({
+        ...w,
+        id: String(item.id || w.id || code),
+        code,
+        fullName: name || code,
+        project,
+      });
+    });
+
+    const currentSeasonalIsMock =
+      seaRows.length > 0 && realSeaRows.length === 0;
+
+    // 2. Bắt đầu map tái tạo từ tất cả nguồn dữ liệu thật
+    const workerMap = new Map<string, SeasonalWorker>();
+    const teamVouchersByWorkerAndMonth = new Map<string, Map<string, TeamPaymentVoucher[]>>();
+
+    const ensureEntry = (
+      rawCode: string,
+      rawName: string,
+      rawId?: string,
+      rawProject?: string
+    ): SeasonalWorker => {
+      const key = normalizeWorkerKey(rawCode, rawName);
+      let existing = workerMap.get(key);
+      if (!existing) {
+        const displayCode = String(rawCode || '').trim() || `PNC-TV${workerMap.size + 1}`;
+        existing = {
+          id: String(rawId || displayCode),
+          code: displayCode,
+          fullName: String(rawName || displayCode).trim(),
+          trade: 'Thợ cơ điện',
+          skillLevel: 'Thợ chính',
+          project: String(rawProject || '').trim() || 'Coherent Vsip 3',
+          teamName: 'Đội Thi công',
+          teamLeader: '',
+          joinDate: '',
+          phone: '',
+          idCard: '',
+          bankAccount: '',
+          bankName: 'Vietcombank',
+          paymentMethod: 'BANK',
+          payrollCycleType: '1_WEEK',
+          dailyRate: 0,
+          actualWorkDays: 0,
+          overtimeHours: 0,
+          overtimePay: 0,
+          salaryByDays: 0,
+          mealAllowance: 0,
+          travelSafetyAllowance: 0,
+          otherBonus: 0,
+          totalIncome: 0,
+          hasTaxCommitment: true,
+          personalIncomeTax: 0,
+          advancePayment: 0,
+          totalDeductions: 0,
+          netSalary: 0,
+          status: 'ACTIVE',
+          selectedForAttendance: false,
+          monthlyAttendance: {},
+          periodRecords: {},
+          updatedAt: Date.now(),
+        };
+        workerMap.set(key, existing);
+      } else {
+        if (rawName && (!existing.fullName || existing.fullName === existing.code)) {
+          existing.fullName = rawName.trim();
+        }
+        if (rawProject && (!existing.project || MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(existing.project)))) {
+          existing.project = rawProject.trim();
+        }
+      }
+      return existing;
+    };
+
+    // Đưa các dòng thật (nếu còn trong seasonal_workers) vào trước
+    realSeaRows.forEach((w) => {
+      const key = normalizeWorkerKey(w.code, w.fullName);
+      workerMap.set(key, {
+        ...w,
+        monthlyAttendance: { ...(w.monthlyAttendance || {}) },
+        periodRecords: { ...(w.periodRecords || {}) },
+      });
+    });
+
+    // 3. Tái tạo từ bảng payroll_records (sắp xếp cũ -> mới để bản ghi mới nhất ưu tiên)
+    let matchedPayrollCount = 0;
+    const sortedPr = [...prRows].sort((a: any, b: any) => {
+      const ta = a?.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const tb = b?.updated_at ? new Date(b.updated_at).getTime() : 0;
+      return ta - tb;
+    });
+
+    sortedPr.forEach((row: any) => {
+      const pData = (row.payroll_data || {}) as any;
+      const wType = String(row.worker_type || pData.workerType || '').toUpperCase();
+      const wCode = String(row.worker_code || pData.workerCode || '').trim();
+      const wName = String(row.worker_name || pData.workerName || '').trim();
+      const proj = String(row.department_or_project || pData.departmentOrProject || '').trim();
+      if (!wCode && !wName) return;
+      if (wType === 'PERMANENT' || isPermanentCode(wCode)) return;
+      if (isDefaultMockSeasonalIdentity(wCode, wName, proj)) return;
+      // Bỏ qua các dòng TeamWorker tổng hợp dạng PNC-TDxx nếu không phải công nhân thời vụ
+      if (/^PNC-TD\d+/i.test(wCode)) return;
+
+      matchedPayrollCount += 1;
+      const entry = ensureEntry(wCode, wName, String(row.worker_id || pData.workerId || wCode), proj);
+      if (wName) entry.fullName = wName;
+      if (proj && !MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(proj))) {
+        entry.project = proj;
+      }
+
+      const bankAcc = String(row.bank_account || pData.bankAccount || '').trim();
+      const bankName = String(row.bank_name || pData.bankName || '').trim();
+      const payMethod = String(row.payment_method || pData.paymentMethod || '').toUpperCase();
+      if (bankAcc) entry.bankAccount = bankAcc;
+      if (bankName) entry.bankName = bankName;
+      if (payMethod === 'CASH' || payMethod === 'BANK') {
+        entry.paymentMethod = payMethod as 'BANK' | 'CASH';
+      }
+
+      const rowId = String(row.id || '');
+      const isTeamKl = rowId.startsWith('PR-TEAMKL-') || wType === 'TEAM';
+      const baseRate = Number(row.base_salary_or_rate ?? pData.baseSalaryOrRate ?? 0);
+
+      if (!isTeamKl && baseRate > 0) {
+        entry.dailyRate = baseRate;
+        if (entry.payrollCycleType === 'TEAM') {
+          entry.payrollCycleType = '1_WEEK';
+        }
+      }
+
+      if (isTeamKl) {
+        if (!entry.dailyRate || entry.dailyRate <= 0) {
+          entry.payrollCycleType = 'TEAM';
+        }
+        const periodCodeStr = String(row.period_code || pData.periodCode || '');
+        const pm = periodCodeStr.match(/^(\d{1,2})\/(\d{4})$/);
+        const mNum = pm ? Number(pm[1]) : activeMonth;
+        const yNum = pm ? Number(pm[2]) : activeYear;
+        const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+        const wKey = normalizeWorkerKey(entry.code, entry.fullName);
+        if (!teamVouchersByWorkerAndMonth.has(wKey)) {
+          teamVouchersByWorkerAndMonth.set(wKey, new Map());
+        }
+        const mMap = teamVouchersByWorkerAndMonth.get(wKey)!;
+        const list = mMap.get(monthKey) || [];
+        const notesStr = String(row.notes || pData.notes || '');
+        const klMatch = notesStr.match(/KL\s*\d{3,4}/i);
+        const batchCode = klMatch ? klMatch[0].toUpperCase().replace(/\s+/, ' ') : `KL ${String(list.length + 1).padStart(4, '0')}`;
+        const salAmt = Number(row.salary_by_days ?? pData.salaryByDays ?? row.total_income ?? 0);
+        const bonAmt = Number(row.bonuses ?? pData.bonuses ?? 0);
+        const advAmt = Number(row.advance_payment ?? pData.advancePayment ?? 0);
+        const taxAmt = Number(row.tax_deduction ?? pData.taxDeduction ?? 0);
+        const totInc = salAmt + bonAmt;
+        const netSal = Math.max(0, Number(row.net_salary ?? pData.netSalary ?? totInc - taxAmt - advAmt));
+        if (salAmt > 0 || bonAmt > 0 || netSal > 0) {
+          const vId = rowId || `TVOUCHER-REC-${monthKey}-${list.length + 1}`;
+          if (!list.some((v) => v.id === vId)) {
+            list.push({
+              id: vId,
+              batchCode,
+              orderIndex: list.length + 1,
+              paymentDate: `${yNum}-${String(mNum).padStart(2, '0')}-28`,
+              project: proj || entry.project || 'Coherent Vsip 3',
+              salaryByDays: salAmt,
+              otherBonus: bonAmt,
+              advancePayment: advAmt,
+              hasTaxCommitment: taxAmt <= 0,
+              personalIncomeTax: taxAmt,
+              totalIncome: totInc,
+              totalDeductions: taxAmt + advAmt,
+              netSalary: netSal,
+              notes: notesStr,
+              updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now(),
+            });
+            mMap.set(monthKey, list);
+          }
+        }
+      }
+    });
+
+    // 4. Tái tạo toàn bộ chấm công chi tiết từng ngày từ attendance_records
+    let matchedAttCount = 0;
+    const sortedAtt = [...attRows].sort((a: any, b: any) => {
+      const ta = a?.updated_at ? new Date(a.updated_at).getTime() : 0;
+      const tb = b?.updated_at ? new Date(b.updated_at).getTime() : 0;
+      return ta - tb;
+    });
+
+    sortedAtt.forEach((att: any) => {
+      const wType = String(att.worker_type || 'SEASONAL').toUpperCase();
+      const wCode = String(att.worker_code || '').trim();
+      const wName = String(att.worker_name || '').trim();
+      const proj = String(att.project_code || '').trim();
+      if (!wCode && !wName) return;
+      if (wType === 'PERMANENT' || isPermanentCode(wCode)) return;
+      if (isDefaultMockSeasonalIdentity(wCode, wName, proj)) return;
+      if (isPhantomAutoSeasonalRecord(att)) return;
+
+      matchedAttCount += 1;
+      const entry = ensureEntry(wCode, wName || wCode, wCode, proj);
+      if (wName && (!entry.fullName || entry.fullName === entry.code)) {
+        entry.fullName = wName;
+      }
+      if (proj && !MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(proj))) {
+        entry.project = proj;
+      }
+
+      const mNum = Number(att.month);
+      const yNum = Number(att.year);
+      if (mNum >= 1 && mNum <= 12 && yNum >= 2020) {
+        const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+        const hasDays = isValidDailyAttendanceMap(att.attendance_data);
+        if (hasDays) {
+          if (!entry.monthlyAttendance) entry.monthlyAttendance = {};
+          const existingM = entry.monthlyAttendance[monthKey];
+          const existingDaysCount = existingM?.days ? Object.keys(existingM.days).length : 0;
+          const incomingDaysCount = Object.keys(att.attendance_data || {}).length;
+          if (!existingM || incomingDaysCount >= existingDaysCount) {
+            const rec: MonthlyAttendanceRecord = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: Number(att.total_work_days || 0),
+              totalOtHours: Number(att.total_ot_hours || 0),
+              days: att.attendance_data,
+              lastSubmittedAt: att.updated_at || new Date().toISOString(),
+              submittedBy: 'WORKER',
+            };
+            entry.monthlyAttendance[monthKey] = rec;
+            if (entry.payrollCycleType === 'TEAM') {
+              entry.payrollCycleType = '1_WEEK';
+            }
+          }
+        }
+      }
+    });
+
+    // 5. Bổ sung công nhân chỉ xuất hiện trong salary_advances
+    let matchedAdvCount = 0;
+    advRows.forEach((adv: any) => {
+      const targetType = String(adv.target_type || '').toUpperCase();
+      const wCode = String(adv.worker_code || '').trim();
+      const wName = String(adv.worker_name || '').trim();
+      const proj = String(adv.department_or_project || '').trim();
+      if (!wCode && !wName) return;
+      if (targetType === 'PERMANENT' || isPermanentCode(wCode)) return;
+      if (isDefaultMockSeasonalIdentity(wCode, wName, proj)) return;
+      matchedAdvCount += 1;
+      const entry = ensureEntry(wCode, wName || wCode, String(adv.worker_id || wCode), proj);
+      if (wName && (!entry.fullName || entry.fullName === entry.code)) {
+        entry.fullName = wName;
+      }
+      if (proj && !MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(proj))) {
+        entry.project = proj;
+      }
+    });
+
+    // 6. Gắn lại toàn bộ Team Vouchers vào kho YYYY-MM_TEAM & đồng bộ công/lương theo tháng hiện hành
+    const recoveredList: SeasonalWorker[] = [];
+    workerMap.forEach((worker, wKey) => {
+      const mMap = teamVouchersByWorkerAndMonth.get(wKey);
+      let workingWorker: SeasonalWorker = {
+        ...worker,
+        periodRecords: archiveTeamVouchersInPeriodRecords(worker.periodRecords, worker),
+      };
+      if (mMap) {
+        mMap.forEach((vouchers, monthKey) => {
+          const [yStr, mStr] = monthKey.split('-');
+          const yVal = Number(yStr) || activeYear;
+          const mVal = Number(mStr) || activeMonth;
+          const teamKey = getTeamHistoryPeriodKey(yVal, mVal);
+          const existingTeamRec = workingWorker.periodRecords?.[teamKey];
+          const mergedVouchers: TeamPaymentVoucher[] = [
+            ...(Array.isArray(existingTeamRec?.teamVouchers) ? existingTeamRec.teamVouchers : []),
+          ];
+          vouchers.forEach((v) => {
+            if (!mergedVouchers.some((ev) => ev.id === v.id)) {
+              mergedVouchers.push(v);
+            }
+          });
+          workingWorker = buildTeamPeriodRecordFromVouchers(
+            workingWorker,
+            {
+              id: 'M1',
+              periodKey: teamKey,
+              cycleType: 'TEAM',
+              label: `Lương Tổ Đội Tháng ${String(mVal).padStart(2, '0')}/${yVal}`,
+              shortLabel: 'Tổ Đội',
+              startDay: 1,
+              endDay: 30,
+              dates: [],
+              maxStandardDays: 26,
+              year: yVal,
+              month: mVal,
+            },
+            mergedVouchers
+          );
+        });
+      }
+      const hydrated = syncSeasonalWorkerForMonth(
+        {
+          ...workingWorker,
+          payrollCycleType: (worker.payrollCycleType || '1_WEEK') as SeasonalCycleType,
+          periodRecords: archiveTeamVouchersInPeriodRecords(workingWorker.periodRecords, workingWorker),
+          updatedAt: Date.now(),
+        },
+        activeMonth,
+        activeYear
+      );
+      recoveredList.push(hydrated);
+    });
+
+    recoveredList.sort((a, b) =>
+      (a.code || '').localeCompare(b.code || '', undefined, { numeric: true, sensitivity: 'base' })
+    );
+    recoveredList.forEach((w, i) => {
+      w.sortOrder = i + 1;
+    });
+
+    return {
+      connected: true,
+      supabaseUrl: url,
+      currentSeasonalIsMock,
+      recoverableSeasonalWorkers: recoveredList,
+      sourceCounts: {
+        realSeasonalInTable: realSeaRows.length,
+        payrollRecords: matchedPayrollCount,
+        attendanceRecords: matchedAttCount,
+        salaryAdvances: matchedAdvCount,
+      },
+      tableCounts,
+    };
+  } catch (err: any) {
+    return {
+      ...emptyResult,
+      error: err?.message || String(err),
+    };
+  }
+};
+
 
 
 

@@ -54,6 +54,9 @@ import {
   getLastSyncedTime,
   isValidDailyAttendanceMap,
   materializeSeasonalMonthlyAttendance,
+  scanRecoverableSupabaseHistory,
+  isDefaultMockSeasonalWorkerList,
+  SupabaseHistoryRecoveryScan,
 } from './services/supabaseService';
 import { initialCompanyConfig, initialEmployees } from './data/mockPayrollData';
 import {
@@ -152,6 +155,9 @@ function isOnlyDefaultMockWorkspace(
   seas: SeasonalWorker[],
   advs: SalaryAdvance[]
 ): boolean {
+  if (isDefaultMockSeasonalWorkerList(seas)) {
+    return true;
+  }
   if (Array.isArray(advs) && advs.some((a) => !String(a.id || '').startsWith('ADV-INIT-'))) {
     return false;
   }
@@ -959,6 +965,10 @@ export default function App() {
   const [activeMobileWorkerCode, setActiveMobileWorkerCode] = useState<string | undefined>(
     () => initialAttendanceCheck.workerCode
   );
+  const [historyRecoveryScan, setHistoryRecoveryScan] = useState<SupabaseHistoryRecoveryScan | null>(null);
+  const [isScanningRecovery, setIsScanningRecovery] = useState<boolean>(false);
+  const [recoveryBannerMsg, setRecoveryBannerMsg] = useState<string | null>(null);
+  const autoRecoveryAttemptedRef = useRef<boolean>(false);
 
   // Lắng nghe thay đổi URL (popstate & hashchange) để tự động chuyển sang chế độ chấm công khi có param
   useEffect(() => {
@@ -1940,8 +1950,13 @@ export default function App() {
             )
           : latestEmployees;
 
+      const cloudSeaIsOnlyDefaultMock =
+        Boolean(cloudSea && cloudSea.length > 0 && isDefaultMockSeasonalWorkerList(cloudSea));
+      const localSeaHasRealWorkers =
+        latestSeasonal.length > 0 && !isDefaultMockSeasonalWorkerList(latestSeasonal);
+
       let appliedSea =
-        cloudSea && cloudSea.length > 0
+        cloudSea && cloudSea.length > 0 && !(cloudSeaIsOnlyDefaultMock && localSeaHasRealWorkers)
           ? formatAuthoritativeSeasonalFromRemote(cloudSea, curM, curY)
           : latestSeasonal;
 
@@ -2248,12 +2263,98 @@ export default function App() {
 
   // KHỞI ĐỘNG KHI VỪA CẬP NHẬT CẤU HÌNH SUPABASE: Tự động kéo dữ liệu mới nhất về (CHỈ ĐỌC, KHÔNG TỰ ĐỘNG GHI)
   useEffect(() => {
+    autoRecoveryAttemptedRef.current = false;
     if (!isSupabaseConfigured()) return;
     syncSupabaseCredentialsToServer();
     if (!hasUnsavedChangesRef.current) {
       reloadLatestFromCloud();
     }
   }, [supabaseConfigVersion]);
+
+  // HÀM QUÉT & KHÔI PHỤC TỰ ĐỘNG CÔNG NHÂN THẬT TỪ CÁC BẢNG LỊCH SỬ TRÊN SUPABASE (payroll_records, attendance_records, salary_advances)
+  const handleRecoverFromSupabaseHistory = async (options?: { persistToCloud?: boolean }) => {
+    if (!isSupabaseConfigured() || isScanningRecovery) return;
+    setIsScanningRecovery(true);
+    try {
+      const curM = activeMonthRef.current;
+      const curY = activeYearRef.current;
+      const scan = await scanRecoverableSupabaseHistory(curM, curY);
+      setHistoryRecoveryScan(scan);
+
+      if (scan.connected && scan.recoverableSeasonalWorkers.length > 0) {
+        const recovered = formatAuthoritativeSeasonalFromRemote(
+          scan.recoverableSeasonalWorkers,
+          curM,
+          curY
+        );
+        if (recovered.length > 0) {
+          removeDeletedKeys(
+            DELETED_SEA_STORAGE_KEY,
+            recovered.flatMap((w) => [w.id, w.code])
+          );
+          seasonalWorkersRef.current = recovered;
+          setSeasonalWorkers(recovered);
+          localStorage.setItem('payroll_seasonal_workers', JSON.stringify(recovered));
+
+          const reconciledAdvs = reconcileWorkerAdvancesIntoList(
+            salaryAdvancesRef.current,
+            employeesRef.current,
+            recovered
+          );
+          salaryAdvancesRef.current = reconciledAdvs;
+          setSalaryAdvances(reconciledAdvs);
+          localStorage.setItem('payroll_salary_advances', JSON.stringify(reconciledAdvs));
+
+          if (options?.persistToCloud !== false) {
+            const syncRes = await syncSeasonalWorkersToSupabase(
+              recovered,
+              periodCodeRef.current
+            );
+            if (syncRes.success) {
+              markSnapshotAsSaved(
+                configRef.current,
+                employeesRef.current,
+                recovered,
+                reconciledAdvs
+              );
+              saveAllToServer(
+                configRef.current,
+                employeesRef.current,
+                recovered,
+                projectsRef.current,
+                teamWorkersRef.current,
+                reconciledAdvs
+              ).catch(() => {});
+              setRecoveryBannerMsg(
+                `✓ Đã tự động khôi phục ${recovered.length} công nhân thật (từ ${scan.sourceCounts.payrollRecords} dòng bảng lương, ${scan.sourceCounts.attendanceRecords} bản chấm công & ${scan.sourceCounts.salaryAdvances} phiếu ứng trên Supabase) và đồng bộ lại an toàn lên Cloud!`
+              );
+            } else {
+              setRecoveryBannerMsg(
+                `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. Hãy nhấn nút "Lưu Data" để lưu vĩnh viễn lên Supabase Cloud!`
+              );
+            }
+          } else {
+            setRecoveryBannerMsg(
+              `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. Hãy nhấn nút "Lưu Data" để lưu lên Cloud!`
+            );
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('History recovery scan failed:', err);
+    } finally {
+      setIsScanningRecovery(false);
+    }
+  };
+
+  // TỰ ĐỘNG QUÉT KHÔI PHỤC NẾU ĐÃ KẾT NỐI SUPABASE NHƯNG DANH SÁCH THỜI VỤ CHỈ HIỆN 12 CÔNG NHÂN MẪU
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    if (autoRecoveryAttemptedRef.current) return;
+    if (!isDefaultMockSeasonalWorkerList(seasonalWorkers)) return;
+    autoRecoveryAttemptedRef.current = true;
+    void handleRecoverFromSupabaseHistory({ persistToCloud: true });
+  }, [seasonalWorkers, supabaseConfigVersion]);
 
   // 1. Lắng nghe BroadcastChannel khi tab khác ĐÃ NHẤN LƯU DATA (bỏ qua nếu tab này đang có dữ liệu chưa lưu)
   useEffect(() => {
@@ -4332,26 +4433,75 @@ export default function App() {
         {/* Right Main Content Area */}
         <main className="flex-1 min-w-0 bg-slate-100 p-3 sm:p-5 flex flex-col overflow-x-hidden">
           <div className="w-full mx-auto flex-1 flex flex-col">
-            {!isSupabaseConfigured() &&
-              isOnlyDefaultMockWorkspace(employees, seasonalWorkers, salaryAdvances) && (
-                <div className="no-print mb-3 px-4 py-3 bg-amber-50 border border-amber-300 rounded-xl shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="text-xs sm:text-sm text-amber-950 leading-relaxed">
-                    <div className="font-bold">
-                      Trình duyệt này chưa kết nối Supabase Cloud (đang hiển thị dữ liệu mẫu mặc định)
-                    </div>
-                    <div className="text-xs text-amber-900 mt-0.5">
-                      Dữ liệu thật của bạn trên Supabase Cloud vẫn an toàn. Nhấn nút bên phải để dán <strong>Link Máy 2</strong>, nhập <strong>Supabase URL &amp; Anon Key</strong> hoặc <strong>Nhập File Backup (.json)</strong> để khôi phục ngay lập tức.
-                    </div>
+            {recoveryBannerMsg && (
+              <div className="no-print mb-3 px-4 py-3 bg-emerald-50 border border-emerald-400 rounded-xl shadow-xs flex items-center justify-between gap-3">
+                <div className="text-xs sm:text-sm font-bold text-emerald-950">
+                  {recoveryBannerMsg}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRecoveryBannerMsg(null)}
+                  className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {isDefaultMockSeasonalWorkerList(seasonalWorkers) && (
+              <div className="no-print mb-3 px-4 py-3 bg-amber-50 border border-amber-400 rounded-xl shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="text-xs sm:text-sm text-amber-950 leading-relaxed space-y-1">
+                  <div className="font-bold">
+                    {isSupabaseConfigured()
+                      ? 'Đang hiển thị 12 công nhân mẫu mặc định (bảng seasonal_workers trên Supabase hiện chỉ có 12 thợ mẫu)'
+                      : 'Trình duyệt này chưa kết nối Supabase Cloud (đang hiển thị 12 công nhân mẫu mặc định)'}
                   </div>
+                  {isSupabaseConfigured() ? (
+                    <div className="text-xs text-amber-900">
+                      {isScanningRecovery ? (
+                        <span>Đang quét các bảng lịch sử (payroll_records, attendance_records, salary_advances) trên Supabase để tìm và khôi phục công nhân thật...</span>
+                      ) : historyRecoveryScan ? (
+                        <span>
+                          Kết nối hiện tại: <strong className="font-mono">{historyRecoveryScan.supabaseUrl}</strong> • Đang có trên Cloud:{' '}
+                          <strong>{historyRecoveryScan.tableCounts.seasonal_workers}</strong> thời vụ,{' '}
+                          <strong>{historyRecoveryScan.tableCounts.payroll_records}</strong> dòng bảng lương,{' '}
+                          <strong>{historyRecoveryScan.tableCounts.attendance_records}</strong> bản chấm công,{' '}
+                          <strong>{historyRecoveryScan.tableCounts.salary_advances}</strong> phiếu ứng,{' '}
+                          <strong>{historyRecoveryScan.tableCounts.projects}</strong> dự án.
+                          {historyRecoveryScan.recoverableSeasonalWorkers.length === 0 &&
+                            ' (Không tìm thấy bản ghi thợ thật nào trong các bảng của dự án Supabase này — hãy kiểm tra đúng Project URL hoặc khôi phục bản sao lưu trong Supabase Dashboard / File .json).'}
+                        </span>
+                      ) : (
+                        <span>Bấm nút bên phải để quét toàn bộ lịch sử bảng lương &amp; chấm công trên Supabase và khôi phục lại danh sách công nhân thật.</span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-amber-900">
+                      Dữ liệu thật của bạn trên Supabase Cloud vẫn an toàn. Nhấn nút bên phải để dán <strong>Link Máy 2</strong>, nhập <strong>Supabase URL &amp; Anon Key</strong> hoặc <strong>Nhập File Backup (.json)</strong>.
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isSupabaseConfigured() && (
+                    <button
+                      type="button"
+                      disabled={isScanningRecovery}
+                      onClick={() => void handleRecoverFromSupabaseHistory({ persistToCloud: true })}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {isScanningRecovery ? 'Đang quét lịch sử...' : 'Quét & Khôi phục từ lịch sử Cloud'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setIsSupabaseOpen(true)}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer shrink-0 whitespace-nowrap"
+                    className="px-3.5 py-2 bg-[#0f3d64] hover:bg-[#174877] text-white rounded-lg text-xs font-bold shadow-xs transition cursor-pointer whitespace-nowrap"
                   >
-                    Khôi phục dữ liệu từ Cloud
+                    {isSupabaseConfigured() ? 'Quản lý Supabase / Nhập Backup' : 'Khôi phục dữ liệu từ Cloud'}
                   </button>
                 </div>
-              )}
+              </div>
+            )}
 
             {/* Top Navigation Bar: Tab 1 và Tab 2 nổi bật */}
             <div className="no-print">

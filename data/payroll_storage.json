@@ -1,5 +1,6 @@
 {
-  "lastUpdated": 1793714782015,
+  "lastUpdated": 0,
+  "isDefaultSeed": true,
   "config": {
     "name": "CÔNG TY TNHH XÂY DỰNG- CƠ ĐIỆN PHÚC NGUYÊN",
     "address": "226/22/18 Đường Số 8, KP3, Linh Xuân, Tp. Hồ Chí Minh",
@@ -17,58 +18,7 @@
     {
       "id": "1",
       "code": "PNC0001",
-      "fullName": "Admin",
-      "title": "Giám đốc điều hành",
-      "department": "Ban Lãnh đạo",
-      "joinDate": "15/01/2019",
-      "email": "pncons.management@gmail.com",
-      "phone": "0903 888 999",
-      "bankAccount": "1903456789012",
-      "bankName": "Techcombank",
-      "dependents": 2,
-      "standardWorkDays": 26,
-      "actualWorkDays": 30,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 0,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 45000000,
-      "salaryByActualDays": 51923077,
-      "responsibilityAllowance": 5000000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 2000000,
-      "kpiBonus": 5000000,
-      "overtimePay": 0,
-      "otherIncome": 0,
-      "totalIncome": 64703077,
-      "insuranceSalary": 29800000,
-      "socialInsurance": 2384000,
-      "healthInsurance": 447000,
-      "unemploymentInsurance": 298000,
-      "totalInsurance": 3129000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 3129000,
-      "netSalary": 61574077,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Không xác định thời hạn",
-      "contractDuration": "Vô thời hạn",
-      "contractStartDate": "15/01/2019",
-      "contractEndDate": "",
-      "contractNumber": "HĐLĐ-PNC0001/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0001_Admin",
-      "contractFileName": "HDLD_PNC0001_Admin.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "2",
-      "code": "PNC0002",
+      "sortOrder": 1,
       "fullName": "Nguyễn Thanh Thúy",
       "title": "Kế toán trưởng",
       "department": "Kế toán",
@@ -79,48 +29,248 @@
       "bankName": "Vietcombank",
       "dependents": 1,
       "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 18000000,
-      "salaryByActualDays": 20769231,
-      "responsibilityAllowance": 2000000,
+      "baseSalary": 10000000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1000000,
-      "kpiBonus": 2000000,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 26549231,
-      "insuranceSalary": 18000000,
-      "socialInsurance": 1440000,
-      "healthInsurance": 270000,
-      "unemploymentInsurance": 180000,
-      "totalInsurance": 1890000,
+      "totalIncome": 0,
+      "insuranceSalary": 7000000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1890000,
-      "netSalary": 24659231,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Không xác định thời hạn",
       "contractDuration": "Vô thời hạn",
       "contractStartDate": "01/04/2020",
       "contractEndDate": "",
       "contractNumber": "HĐLĐ-PNC0002/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0002_Nguy%E1%BB%85n%20Thanh%20Th%C3%BAy",
-      "contractFileName": "HDLD_PNC0002_Nguyễn_Thanh_Thúy.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 27,
+          "totalOtHours": 0,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "31": {
+              "day": 31,
+              "dateStr": "31/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
-      "id": "3",
-      "code": "PNC0003",
+      "id": "2",
+      "code": "PNC0002",
+      "sortOrder": 2,
       "fullName": "Trần Anh Minh",
       "title": "Chỉ huy trưởng công trình",
       "department": "Kỹ thuật - Giám sát",
@@ -131,48 +281,248 @@
       "bankName": "MBBank",
       "dependents": 1,
       "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 22000000,
-      "salaryByActualDays": 25384615,
-      "responsibilityAllowance": 3000000,
-      "projectAllowance": 2000000,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1500000,
-      "kpiBonus": 3000000,
+      "baseSalary": 20000000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
+      "projectAllowance": 0,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 35664615,
-      "insuranceSalary": 20000000,
-      "socialInsurance": 1600000,
-      "healthInsurance": 300000,
-      "unemploymentInsurance": 200000,
-      "totalInsurance": 2100000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 2100000,
-      "netSalary": 33564615,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (36 tháng)",
       "contractDuration": "36 tháng",
-      "contractStartDate": "10/08/2020",
+      "contractStartDate": "10/08/2024",
       "contractEndDate": "10/08/2027",
       "contractNumber": "HĐLĐ-PNC0003/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0003_Tr%E1%BA%A7n%20Anh%20Minh",
-      "contractFileName": "HDLD_PNC0003_Trần_Anh_Minh.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 27,
+          "totalOtHours": 0,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "31": {
+              "day": 31,
+              "dateStr": "31/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
-      "id": "4",
-      "code": "PNC0004",
+      "id": "3",
+      "code": "PNC0003",
+      "sortOrder": 3,
       "fullName": "Hán Văn Quang",
       "title": "Kỹ sư giám sát M&E",
       "department": "Kỹ thuật - Giám sát",
@@ -183,48 +533,269 @@
       "bankName": "Techcombank",
       "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 4,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
-      "unpaidLeaveDays": 1,
-      "overtimeHours": 18,
+      "unpaidLeaveDays": 0,
+      "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 17000000,
-      "salaryByActualDays": 2615385,
-      "responsibilityAllowance": 1000000,
+      "baseSalary": 11500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1000000,
-      "kpiBonus": 1500000,
-      "overtimePay": 2206731,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
+      "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 9102116,
-      "insuranceSalary": 14000000,
-      "socialInsurance": 1120000,
-      "healthInsurance": 210000,
-      "unemploymentInsurance": 140000,
-      "totalInsurance": 1470000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1470000,
-      "netSalary": 7632116,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "15/03/2021",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
       "contractNumber": "HĐLĐ-PNC0004/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0004_H%C3%A1n%20V%C4%83n%20Quang",
-      "contractFileName": "HDLD_PNC0004_Hán_Văn_Quang.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 27,
+          "totalOtHours": 90,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "4": {
+              "day": 4,
+              "dateStr": "04/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "11": {
+              "day": 11,
+              "dateStr": "11/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "18": {
+              "day": 18,
+              "dateStr": "18/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "31": {
+              "day": 31,
+              "dateStr": "31/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "5",
       "code": "PNC0005",
+      "sortOrder": 4,
       "fullName": "Trần Tấn Đạt",
       "title": "Kỹ sư giám sát hiện trường",
       "department": "Kỹ thuật - Giám sát",
@@ -233,50 +804,49 @@
       "phone": "0982 567 890",
       "bankAccount": "0711000284918",
       "bankName": "Vietcombank",
-      "dependents": 1,
+      "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 4,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
-      "overtimeHours": 8,
+      "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 16500000,
-      "salaryByActualDays": 2538462,
-      "responsibilityAllowance": 1000000,
+      "baseSalary": 12500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1000000,
-      "kpiBonus": 1200000,
-      "overtimePay": 951923,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
+      "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 7470385,
-      "insuranceSalary": 14000000,
-      "socialInsurance": 1120000,
-      "healthInsurance": 210000,
-      "unemploymentInsurance": 140000,
-      "totalInsurance": 1470000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1470000,
-      "netSalary": 6000385,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "01/06/2021",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
       "contractNumber": "HĐLĐ-PNC0005/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0005_Tr%E1%BA%A7n%20T%E1%BA%A5n%20%C4%90%E1%BA%A1t",
-      "contractFileName": "HDLD_PNC0005_Trần_Tấn_Đạt.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {}
     },
     {
       "id": "6",
       "code": "PNC0006",
+      "sortOrder": 5,
       "fullName": "Hán Kiều Duy Phôn",
       "title": "Kỹ sư cơ điện",
       "department": "Kỹ thuật - Giám sát",
@@ -287,48 +857,255 @@
       "bankName": "BIDV",
       "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 16000000,
-      "salaryByActualDays": 18461538,
-      "responsibilityAllowance": 1000000,
+      "baseSalary": 11500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 22041538,
-      "insuranceSalary": 13500000,
-      "socialInsurance": 1080000,
-      "healthInsurance": 202500,
-      "unemploymentInsurance": 135000,
-      "totalInsurance": 1417500,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1417500,
-      "netSalary": 20624038,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "12/10/2021",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
       "contractNumber": "HĐLĐ-PNC0006/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0006_H%C3%A1n%20Ki%E1%BB%81u%20Duy%20Ph%C3%B4n",
-      "contractFileName": "HDLD_PNC0006_Hán_Kiều_Duy_Phôn.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 26,
+          "totalOtHours": 38,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "4": {
+              "day": 4,
+              "dateStr": "04/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "11": {
+              "day": 11,
+              "dateStr": "11/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 2
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "7",
       "code": "PNC0007",
+      "sortOrder": 6,
       "fullName": "Lê Đình Ngọc",
       "title": "Kỹ sư giám sát thi công",
       "department": "Kỹ thuật - Giám sát",
@@ -339,100 +1116,262 @@
       "bankName": "BIDV",
       "dependents": 1,
       "standardWorkDays": 26,
-      "actualWorkDays": 4,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 1,
-      "overtimeHours": 19,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 17000000,
-      "salaryByActualDays": 2615385,
-      "responsibilityAllowance": 1000000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1000000,
-      "kpiBonus": 1500000,
-      "overtimePay": 2329327,
-      "otherIncome": 0,
-      "totalIncome": 9224712,
-      "insuranceSalary": 14000000,
-      "socialInsurance": 1120000,
-      "healthInsurance": 210000,
-      "unemploymentInsurance": 140000,
-      "totalInsurance": 1470000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1470000,
-      "netSalary": 7754712,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
-      "contractDuration": "24 tháng",
-      "contractStartDate": "01/02/2022",
-      "contractEndDate": "15/03/2027",
-      "contractNumber": "HĐLĐ-PNC0007/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0007_L%C3%AA%20%C4%90%C3%ACnh%20Ng%E1%BB%8Dc",
-      "contractFileName": "HDLD_PNC0007_Lê_Đình_Ngọc.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "8",
-      "code": "PNC0008",
-      "fullName": "Đặng Tấn Phiếu",
-      "title": "Kỹ sư kỹ thuật",
-      "department": "Kỹ thuật - Giám sát",
-      "joinDate": "15/05/2022",
-      "email": "phieu.dang@pncons.vn",
-      "phone": "0908 890 123",
-      "bankAccount": "1903948271625",
-      "bankName": "Techcombank",
-      "dependents": 0,
-      "standardWorkDays": 26,
-      "actualWorkDays": 27,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
-      "overtimeHours": 38,
+      "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
       "baseSalary": 11500000,
-      "salaryByActualDays": 11942308,
-      "responsibilityAllowance": 800000,
-      "projectAllowance": 1500000,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 3151442,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
+      "projectAllowance": 0,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
+      "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 19973750,
-      "insuranceSalary": 7000000,
-      "socialInsurance": 560000,
-      "healthInsurance": 105000,
-      "unemploymentInsurance": 70000,
-      "totalInsurance": 735000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 735000,
-      "netSalary": 19238750,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "15/05/2022",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
-      "contractNumber": "HĐLĐ-PNC0008/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0008_%C4%90%E1%BA%B7ng%20T%E1%BA%A5n%20Phi%E1%BA%BFu",
-      "contractFileName": "HDLD_PNC0008_Đặng_Tấn_Phiếu.pdf",
-      "contractAddendums": []
+      "contractNumber": "HĐLĐ-PNC0007/PNC",
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 26,
+          "totalOtHours": 100,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "4": {
+              "day": 4,
+              "dateStr": "04/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "11": {
+              "day": 11,
+              "dateStr": "11/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "18": {
+              "day": 18,
+              "dateStr": "18/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "9",
       "code": "PNC0009",
+      "sortOrder": 7,
       "fullName": "Trần Ngọc Hoàng Huy",
       "title": "Kỹ sư giám sát cơ điện",
       "department": "Kỹ thuật - Giám sát",
@@ -443,48 +1382,255 @@
       "bankName": "Vietcombank",
       "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 4,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
-      "unpaidLeaveDays": 1,
-      "overtimeHours": 17,
+      "unpaidLeaveDays": 0,
+      "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 16500000,
-      "salaryByActualDays": 2538462,
-      "responsibilityAllowance": 1000000,
+      "baseSalary": 10500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1000000,
-      "kpiBonus": 1200000,
-      "overtimePay": 2022837,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
+      "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 8541299,
-      "insuranceSalary": 14000000,
-      "socialInsurance": 1120000,
-      "healthInsurance": 210000,
-      "unemploymentInsurance": 140000,
-      "totalInsurance": 1470000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1470000,
-      "netSalary": 7071299,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "01/08/2022",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
       "contractNumber": "HĐLĐ-PNC0009/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0009_Tr%E1%BA%A7n%20Ng%E1%BB%8Dc%20Ho%C3%A0ng%20Huy",
-      "contractFileName": "HDLD_PNC0009_Trần_Ngọc_Hoàng_Huy.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 24.5,
+          "totalOtHours": 71,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "4": {
+              "day": 4,
+              "dateStr": "04/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "11": {
+              "day": 11,
+              "dateStr": "11/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "18": {
+              "day": 18,
+              "dateStr": "18/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 2
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 0.5,
+              "statusType": "HALF",
+              "otHours": 0
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "10",
       "code": "PNC0010",
+      "sortOrder": 8,
       "fullName": "Hồ Phan Thanh Long",
       "title": "Kỹ sư cơ điện",
       "department": "Kỹ thuật - Giám sát",
@@ -495,48 +1641,299 @@
       "bankName": "VietinBank",
       "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 16000000,
-      "salaryByActualDays": 18461538,
-      "responsibilityAllowance": 800000,
+      "baseSalary": 10500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 21841538,
-      "insuranceSalary": 13500000,
-      "socialInsurance": 1080000,
-      "healthInsurance": 202500,
-      "unemploymentInsurance": 135000,
-      "totalInsurance": 1417500,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1417500,
-      "netSalary": 20424038,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (24 tháng)",
       "contractDuration": "24 tháng",
-      "contractStartDate": "10/11/2022",
+      "contractStartDate": "15/03/2025",
       "contractEndDate": "15/03/2027",
       "contractNumber": "HĐLĐ-PNC0010/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0010_H%E1%BB%93%20Phan%20Thanh%20Long",
-      "contractFileName": "HDLD_PNC0010_Hồ_Phan_Thanh_Long.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {}
+    },
+    {
+      "id": "12",
+      "code": "PNC0012",
+      "sortOrder": 9,
+      "fullName": "ĐÀNG TẤN PHIẾU",
+      "title": "Nhân viên",
+      "department": "Kỹ thuật - Giám sát",
+      "joinDate": "5/11/2026",
+      "email": "",
+      "phone": "",
+      "bankAccount": "",
+      "bankName": "Techcombank",
+      "dependents": 0,
+      "standardWorkDays": 26,
+      "actualWorkDays": 0,
+      "paidLeaveDays": 0,
+      "unpaidLeaveDays": 0,
+      "overtimeHours": 0,
+      "salaryType": "MONTHLY",
+      "dailyRate": 0,
+      "baseSalary": 11500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
+      "projectAllowance": 0,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
+      "overtimePay": 0,
+      "otherIncome": 0,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
+      "unionFee": 0,
+      "taxExemptIncome": 0,
+      "taxableIncome": 0,
+      "personalIncomeTax": 0,
+      "advancePayment": 0,
+      "totalDeductions": 0,
+      "netSalary": 0,
+      "status": "ACTIVE",
+      "selectedForAttendance": false,
+      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
+      "contractDuration": "12 tháng",
+      "contractStartDate": "05/11/2026",
+      "contractEndDate": "31/12/2026",
+      "contractNumber": "HĐLĐ-PNC0012/PNC",
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 24,
+          "totalOtHours": 73,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "4": {
+              "day": 4,
+              "dateStr": "04/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "11": {
+              "day": 11,
+              "dateStr": "11/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "18": {
+              "day": 18,
+              "dateStr": "18/10/2026",
+              "workUnits": 0,
+              "statusType": "ABSENT",
+              "otHours": 0
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "11",
       "code": "PNC0011",
+      "sortOrder": 10,
       "fullName": "Nguyễn Tấn Việt",
       "title": "Đội trưởng thi công",
       "department": "Kỹ thuật thi công",
@@ -545,388 +1942,276 @@
       "phone": "0905 123 789",
       "bankAccount": "0381000394827",
       "bankName": "Vietcombank",
-      "dependents": 2,
+      "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 18000000,
-      "salaryByActualDays": 20769231,
-      "responsibilityAllowance": 2000000,
+      "salaryType": "DAILY",
+      "dailyRate": 550000,
+      "baseSalary": 550000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 1200000,
-      "kpiBonus": 2000000,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 26749231,
-      "insuranceSalary": 15000000,
-      "socialInsurance": 1200000,
-      "healthInsurance": 225000,
-      "unemploymentInsurance": 150000,
-      "totalInsurance": 1575000,
+      "totalIncome": 0,
+      "insuranceSalary": 7500000,
+      "socialInsurance": 0,
+      "healthInsurance": 0,
+      "unemploymentInsurance": 0,
+      "totalInsurance": 0,
       "unionFee": 0,
       "taxExemptIncome": 0,
       "taxableIncome": 0,
       "personalIncomeTax": 0,
       "advancePayment": 0,
-      "totalDeductions": 1575000,
-      "netSalary": 25174231,
+      "totalDeductions": 0,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
       "contractDuration": "12 tháng",
-      "contractStartDate": "01/03/2020",
+      "contractStartDate": "01/01/2026",
       "contractEndDate": "31/12/2026",
       "contractNumber": "HĐLĐ-PNC0011/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0011_Nguy%E1%BB%85n%20T%E1%BA%A5n%20Vi%E1%BB%87t",
-      "contractFileName": "HDLD_PNC0011_Nguyễn_Tấn_Việt.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "12",
-      "code": "PNC0012",
-      "fullName": "Phạm Tuấn Cương",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "15/07/2021",
-      "email": "cuong.pham@pncons.vn",
-      "phone": "0914 234 890",
-      "bankAccount": "1903847261928",
-      "bankName": "Techcombank",
-      "dependents": 1,
-      "standardWorkDays": 26,
-      "actualWorkDays": 4,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 1,
-      "overtimeHours": 22,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 14500000,
-      "salaryByActualDays": 2230769,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 2300481,
-      "otherIncome": 0,
-      "totalIncome": 7611250,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 6351250,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "15/07/2021",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0012/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0012_Ph%E1%BA%A1m%20Tu%E1%BA%A5n%20C%C6%B0%C6%A1ng",
-      "contractFileName": "HDLD_PNC0012_Phạm_Tuấn_Cương.pdf",
-      "contractAddendums": []
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 27,
+          "totalOtHours": 98,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 4
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "31": {
+              "day": 31,
+              "dateStr": "31/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     },
     {
       "id": "13",
       "code": "PNC0013",
-      "fullName": "Phan Văn Tuấn",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "01/10/2021",
-      "email": "tuan.phan@pncons.vn",
-      "phone": "0989 345 901",
-      "bankAccount": "3141000293847",
-      "bankName": "BIDV",
-      "dependents": 0,
-      "standardWorkDays": 26,
-      "actualWorkDays": 30,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 0,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 14000000,
-      "salaryByActualDays": 16153846,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 0,
-      "otherIncome": 0,
-      "totalIncome": 19233846,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 17973846,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "01/10/2021",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0013/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0013_Phan%20V%C4%83n%20Tu%E1%BA%A5n",
-      "contractFileName": "HDLD_PNC0013_Phan_Văn_Tuấn.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "14",
-      "code": "PNC0014",
-      "fullName": "Đào Văn Bình",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "12/02/2022",
-      "email": "binh.dao@pncons.vn",
-      "phone": "0938 456 012",
-      "bankAccount": "109283746529",
-      "bankName": "VietinBank",
-      "dependents": 0,
-      "standardWorkDays": 26,
-      "actualWorkDays": 3,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 10,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 14500000,
-      "salaryByActualDays": 1673077,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 1045673,
-      "otherIncome": 0,
-      "totalIncome": 5798750,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 4538750,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "12/02/2022",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0014/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0014_%C4%90%C3%A0o%20V%C4%83n%20B%C3%ACnh",
-      "contractFileName": "HDLD_PNC0014_Đào_Văn_Bình.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "15",
-      "code": "PNC0015",
-      "fullName": "Bùi Thanh Lịch",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "01/06/2022",
-      "email": "lich.bui@pncons.vn",
-      "phone": "0902 567 123",
-      "bankAccount": "0421000392817",
-      "bankName": "Vietcombank",
-      "dependents": 1,
-      "standardWorkDays": 26,
-      "actualWorkDays": 30,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 0,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 14000000,
-      "salaryByActualDays": 16153846,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 0,
-      "otherIncome": 0,
-      "totalIncome": 19233846,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 17973846,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "01/06/2022",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0015/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0015_B%C3%B9i%20Thanh%20L%E1%BB%8Bch",
-      "contractFileName": "HDLD_PNC0015_Bùi_Thanh_Lịch.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "16",
-      "code": "PNC0016",
-      "fullName": "Nguyễn Toàn Phúc",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "15/09/2022",
-      "email": "phuc.nguyen@pncons.vn",
-      "phone": "0917 678 234",
-      "bankAccount": "1903928172635",
+      "sortOrder": 11,
+      "fullName": "Phạm Văn Khoa",
+      "title": "Nhân viên",
+      "department": "Kỹ thuật - Giám sát",
+      "joinDate": "5/11/2026",
+      "email": "",
+      "phone": "",
+      "bankAccount": "",
       "bankName": "Techcombank",
       "dependents": 0,
       "standardWorkDays": 26,
-      "actualWorkDays": 4,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 1,
-      "overtimeHours": 21,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 14500000,
-      "salaryByActualDays": 2230769,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
-      "overtimePay": 2195913,
-      "otherIncome": 0,
-      "totalIncome": 7506682,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 6246682,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "15/09/2022",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0016/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0016_Nguy%E1%BB%85n%20To%C3%A0n%20Ph%C3%BAc",
-      "contractFileName": "HDLD_PNC0016_Nguyễn_Toàn_Phúc.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "17",
-      "code": "PNC0017",
-      "fullName": "Huỳnh Văn Búa",
-      "title": "Kỹ thuật thi công",
-      "department": "Kỹ thuật thi công",
-      "joinDate": "01/12/2022",
-      "email": "bua.huynh@pncons.vn",
-      "phone": "0986 789 345",
-      "bankAccount": "2201000192837",
-      "bankName": "BIDV",
-      "dependents": 0,
-      "standardWorkDays": 26,
-      "actualWorkDays": 30,
+      "actualWorkDays": 0,
       "paidLeaveDays": 0,
       "unpaidLeaveDays": 0,
       "overtimeHours": 0,
       "salaryType": "MONTHLY",
       "dailyRate": 0,
-      "baseSalary": 14000000,
-      "salaryByActualDays": 16153846,
-      "responsibilityAllowance": 500000,
+      "baseSalary": 9500000,
+      "salaryByActualDays": 0,
+      "responsibilityAllowance": 0,
       "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 800000,
-      "kpiBonus": 1000000,
+      "mealAllowance": 0,
+      "phoneTravelAllowance": 0,
+      "kpiBonus": 0,
       "overtimePay": 0,
       "otherIncome": 0,
-      "totalIncome": 19233846,
-      "insuranceSalary": 12000000,
-      "socialInsurance": 960000,
-      "healthInsurance": 180000,
-      "unemploymentInsurance": 120000,
-      "totalInsurance": 1260000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1260000,
-      "netSalary": 17973846,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "01/12/2022",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0017/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0017_Hu%E1%BB%B3nh%20V%C4%83n%20B%C3%BAa",
-      "contractFileName": "HDLD_PNC0017_Huỳnh_Văn_Búa.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "18",
-      "code": "PNC0018",
-      "fullName": "Nguyễn Tuấn Nhật",
-      "title": "Thợ hàn kết cấu (Lương ngày)",
-      "department": "Thợ hàn",
-      "joinDate": "10/03/2023",
-      "email": "nhat.nguyen@pncons.vn",
-      "phone": "0933 890 456",
-      "bankAccount": "102938475610",
-      "bankName": "VietinBank",
-      "dependents": 0,
-      "standardWorkDays": 26,
-      "actualWorkDays": 25,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 12,
-      "salaryType": "DAILY",
-      "dailyRate": 550000,
-      "baseSalary": 550000,
-      "salaryByActualDays": 13750000,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 500000,
-      "kpiBonus": 800000,
-      "overtimePay": 1237500,
-      "otherIncome": 0,
-      "totalIncome": 17567500,
+      "totalIncome": 0,
       "insuranceSalary": 0,
       "socialInsurance": 0,
       "healthInsurance": 0,
@@ -938,69 +2223,209 @@
       "personalIncomeTax": 0,
       "advancePayment": 0,
       "totalDeductions": 0,
-      "netSalary": 17567500,
+      "netSalary": 0,
       "status": "ACTIVE",
-      "selectedForAttendance": true,
+      "selectedForAttendance": false,
       "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
       "contractDuration": "12 tháng",
-      "contractStartDate": "10/03/2023",
+      "contractStartDate": "05/11/2026",
       "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0018/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0018_Nguy%E1%BB%85n%20Tu%E1%BA%A5n%20Nh%E1%BA%ADt",
-      "contractFileName": "HDLD_PNC0018_Nguyễn_Tuấn_Nhật.pdf",
-      "contractAddendums": []
-    },
-    {
-      "id": "19",
-      "code": "PNC0019",
-      "fullName": "Nguyễn Văn Nguyên",
-      "title": "Thợ hàn áp lực",
-      "department": "Thợ hàn",
-      "joinDate": "01/05/2023",
-      "email": "nguyen.nguyen@pncons.vn",
-      "phone": "0907 901 567",
-      "bankAccount": "0711000392817",
-      "bankName": "Vietcombank",
-      "dependents": 1,
-      "standardWorkDays": 26,
-      "actualWorkDays": 30,
-      "paidLeaveDays": 0,
-      "unpaidLeaveDays": 0,
-      "overtimeHours": 0,
-      "salaryType": "MONTHLY",
-      "dailyRate": 0,
-      "baseSalary": 13500000,
-      "salaryByActualDays": 15576923,
-      "responsibilityAllowance": 500000,
-      "projectAllowance": 0,
-      "mealAllowance": 780000,
-      "phoneTravelAllowance": 500000,
-      "kpiBonus": 800000,
-      "overtimePay": 0,
-      "otherIncome": 0,
-      "totalIncome": 18156923,
-      "insuranceSalary": 10000000,
-      "socialInsurance": 800000,
-      "healthInsurance": 150000,
-      "unemploymentInsurance": 100000,
-      "totalInsurance": 1050000,
-      "unionFee": 0,
-      "taxExemptIncome": 0,
-      "taxableIncome": 0,
-      "personalIncomeTax": 0,
-      "advancePayment": 0,
-      "totalDeductions": 1050000,
-      "netSalary": 17106923,
-      "status": "ACTIVE",
-      "selectedForAttendance": true,
-      "contractType": "HĐLĐ Xác định thời hạn (12 tháng)",
-      "contractDuration": "12 tháng",
-      "contractStartDate": "01/05/2023",
-      "contractEndDate": "31/12/2026",
-      "contractNumber": "HĐLĐ-PNC0019/PNC",
-      "contractFileUrl": "https://drive.google.com/drive/search?q=HDLD_PNC0019_Nguy%E1%BB%85n%20V%C4%83n%20Nguy%C3%AAn",
-      "contractFileName": "HDLD_PNC0019_Nguyễn_Văn_Nguyên.pdf",
-      "contractAddendums": []
+      "contractNumber": "HĐLĐ-PNC0013/PNC",
+      "monthlyAttendance": {
+        "2026-10": {
+          "monthKey": "2026-10",
+          "month": 10,
+          "year": 2026,
+          "totalWorkDays": 25.5,
+          "totalOtHours": 60,
+          "days": {
+            "1": {
+              "day": 1,
+              "dateStr": "01/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "2": {
+              "day": 2,
+              "dateStr": "02/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "3": {
+              "day": 3,
+              "dateStr": "03/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "5": {
+              "day": 5,
+              "dateStr": "05/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "6": {
+              "day": 6,
+              "dateStr": "06/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "7": {
+              "day": 7,
+              "dateStr": "07/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "8": {
+              "day": 8,
+              "dateStr": "08/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "9": {
+              "day": 9,
+              "dateStr": "09/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "10": {
+              "day": 10,
+              "dateStr": "10/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "12": {
+              "day": 12,
+              "dateStr": "12/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "13": {
+              "day": 13,
+              "dateStr": "13/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "14": {
+              "day": 14,
+              "dateStr": "14/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "15": {
+              "day": 15,
+              "dateStr": "15/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "16": {
+              "day": 16,
+              "dateStr": "16/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "17": {
+              "day": 17,
+              "dateStr": "17/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "19": {
+              "day": 19,
+              "dateStr": "19/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "20": {
+              "day": 20,
+              "dateStr": "20/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "21": {
+              "day": 21,
+              "dateStr": "21/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "22": {
+              "day": 22,
+              "dateStr": "22/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "23": {
+              "day": 23,
+              "dateStr": "23/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 3
+            },
+            "24": {
+              "day": 24,
+              "dateStr": "24/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "26": {
+              "day": 26,
+              "dateStr": "26/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "27": {
+              "day": 27,
+              "dateStr": "27/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "28": {
+              "day": 28,
+              "dateStr": "28/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "29": {
+              "day": 29,
+              "dateStr": "29/10/2026",
+              "workUnits": 1,
+              "statusType": "FULL",
+              "otHours": 0
+            },
+            "30": {
+              "day": 30,
+              "dateStr": "30/10/2026",
+              "workUnits": 0.5,
+              "statusType": "HALF",
+              "otHours": 0
+            }
+          },
+          "lastSubmittedAt": "2026-09-01T00:00:00.000Z",
+          "submittedBy": "ADMIN"
+        }
+      }
     }
   ],
   "seasonalWorkers": [

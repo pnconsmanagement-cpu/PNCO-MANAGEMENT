@@ -42,6 +42,9 @@ import {
   getLastSyncedTime,
   getShareableConfigUrl,
   materializeSeasonalMonthlyAttendance,
+  scanRecoverableSupabaseHistory,
+  syncSeasonalWorkersToSupabase,
+  isDefaultMockSeasonalWorkerList,
   ConnectionHealth,
   FullSyncResult,
 } from '../services/supabaseService';
@@ -570,6 +573,47 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
       );
     } catch (e: any) {
       setLoadStatus(`Lỗi khi nạp dữ liệu: ${e.message || String(e)}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  /**
+   * Quét toàn bộ bảng lịch sử (payroll_records, attendance_records, salary_advances) để khôi phục công nhân thật
+   */
+  const handleRecoverFromHistory = async () => {
+    setIsSyncing(true);
+    setLoadStatus('Đang quét toàn bộ lịch sử bảng lương, chấm công & tạm ứng trên Supabase để khôi phục công nhân thật...');
+    try {
+      const m = config.month || 11;
+      const y = config.year || 2026;
+      const scan = await scanRecoverableSupabaseHistory(m, y);
+      if (!scan.connected) {
+        setLoadStatus(`Không thể kết nối Supabase: ${scan.error || 'Vui lòng kiểm tra URL & Key.'}`);
+        return;
+      }
+      if (scan.recoverableSeasonalWorkers.length === 0) {
+        setLoadStatus(
+          `Đã quét xong (${scan.tableCounts.payroll_records} dòng bảng lương, ${scan.tableCounts.attendance_records} bản chấm công, ${scan.tableCounts.salary_advances} phiếu ứng) nhưng không tìm thấy bản ghi công nhân thật nào khác ngoài 12 thợ mẫu trên dự án Supabase này.`
+        );
+        return;
+      }
+      const syncRes = await syncSeasonalWorkersToSupabase(
+        scan.recoverableSeasonalWorkers,
+        config.periodCode
+      );
+      if (onDataLoadedFromCloud) {
+        onDataLoadedFromCloud({
+          seasonalWorkers: scan.recoverableSeasonalWorkers,
+        });
+      }
+      setLoadStatus(
+        `✓ Khôi phục thành công ${scan.recoverableSeasonalWorkers.length} công nhân thật (từ ${scan.sourceCounts.payrollRecords} dòng bảng lương, ${scan.sourceCounts.attendanceRecords} bản chấm công & ${scan.sourceCounts.salaryAdvances} phiếu ứng)${
+          syncRes.success ? ' và đã đồng bộ lại lên Supabase!' : '!'
+        }`
+      );
+    } catch (e: any) {
+      setLoadStatus(`Lỗi khi quét khôi phục: ${e.message || String(e)}`);
     } finally {
       setIsSyncing(false);
     }
@@ -1372,7 +1416,12 @@ $$;`;
             <div className="flex flex-wrap gap-2.5">
               <button
                 onClick={handlePushCurrentData}
-                disabled={isSyncing || !healthResult?.connected}
+                disabled={isSyncing || !healthResult?.connected || isDefaultMockSeasonalWorkerList(seasonalWorkers)}
+                title={
+                  isDefaultMockSeasonalWorkerList(seasonalWorkers)
+                    ? 'Đã khóa nút đẩy để tránh ghi đè 12 công nhân mẫu lên dữ liệu thật trên Cloud'
+                    : undefined
+                }
                 className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
               >
                 <UploadCloud className="w-4 h-4" />
@@ -1388,6 +1437,16 @@ $$;`;
               >
                 <DownloadCloud className="w-4 h-4" />
                 <span>Tải dữ liệu từ Supabase về máy</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRecoverFromHistory}
+                disabled={isSyncing || !healthResult?.connected}
+                className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>Khôi phục công nhân từ Lịch sử Bảng Lương &amp; Chấm Công</span>
               </button>
             </div>
 
