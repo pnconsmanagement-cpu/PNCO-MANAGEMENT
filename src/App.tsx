@@ -55,6 +55,7 @@ import {
   isValidDailyAttendanceMap,
   materializeSeasonalMonthlyAttendance,
   scanRecoverableSupabaseHistory,
+  recoverMissingAttendanceFromLocalCacheAndCloud,
   isDefaultMockSeasonalWorkerList,
   SupabaseHistoryRecoveryScan,
 } from './services/supabaseService';
@@ -2356,6 +2357,44 @@ export default function App() {
     void handleRecoverFromSupabaseHistory({ persistToCloud: true });
   }, [seasonalWorkers, supabaseConfigVersion]);
 
+  // TỰ ĐỘNG VÁ CHẤM CÔNG CÒN SÓT TỪ CACHE TRÌNH DUYỆT (pncons_mobile_days_*) & ATTENDANCE_RECORDS CHO CÁC THỢ ĐANG HIỆN 0 CÔNG
+  const attendanceHealAttemptedRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (attendanceHealAttemptedRef.current) return;
+    if (seasonalWorkers.length === 0 || isDefaultMockSeasonalWorkerList(seasonalWorkers)) return;
+    const curM = activeMonthRef.current;
+    const curY = activeYearRef.current;
+    const curMonthKey = `${curY}-${String(curM).padStart(2, '0')}`;
+    const hasAnyZeroDayWorker = seasonalWorkers.some(
+      (w) =>
+        w.payrollCycleType !== 'TEAM' &&
+        !isValidDailyAttendanceMap(w.monthlyAttendance?.[curMonthKey]?.days)
+    );
+    if (!hasAnyZeroDayWorker) return;
+    attendanceHealAttemptedRef.current = true;
+
+    void (async () => {
+      try {
+        const { updatedWorkers, recoveredCodes } = await recoverMissingAttendanceFromLocalCacheAndCloud(
+          seasonalWorkersRef.current,
+          curM,
+          curY
+        );
+        if (recoveredCodes.length > 0) {
+          seasonalWorkersRef.current = updatedWorkers;
+          setSeasonalWorkers(updatedWorkers);
+          localStorage.setItem('payroll_seasonal_workers', JSON.stringify(updatedWorkers));
+          if (isSupabaseConfigured()) {
+            void syncSeasonalWorkersToSupabase(updatedWorkers, periodCodeRef.current).catch(() => {});
+          }
+          setRecoveryBannerMsg(
+            `✓ Đã tự động vá lại chấm công chi tiết cho ${recoveredCodes.length} công nhân (${recoveredCodes.slice(0, 6).join(', ')}${recoveredCodes.length > 6 ? '...' : ''}) từ bộ nhớ đệm trình duyệt & lịch sử Cloud!`
+          );
+        }
+      } catch {}
+    })();
+  }, [seasonalWorkers, supabaseConfigVersion]);
+
   // 1. Lắng nghe BroadcastChannel khi tab khác ĐÃ NHẤN LƯU DATA (bỏ qua nếu tab này đang có dữ liệu chưa lưu)
   useEffect(() => {
     if (!syncBroadcast) return;
@@ -2925,21 +2964,25 @@ export default function App() {
       localStorage.setItem('payroll_team_workers', JSON.stringify(latestTeams));
       localStorage.setItem('payroll_salary_advances', JSON.stringify(latestAdvances));
 
-      // Cập nhật cache ngày chấm công di động cho cả Nhân viên chính thức & Thời vụ trong tháng hiện tại
+      // Cập nhật cache ngày chấm công di động cho cả Nhân viên chính thức & Thời vụ trong tháng hiện tại (KHÔNG ghi đè object rỗng {} lên cache đã có ngày công thật!)
       latestEmps.forEach((e) => {
         if (e.code) {
           const daysObj = e.monthlyAttendance?.[curMonthKey]?.days || {};
-          try {
-            localStorage.setItem(`pncons_mobile_days_${e.code}_${curY}_${curM}`, JSON.stringify(daysObj));
-          } catch {}
+          if (Object.keys(daysObj).length > 0) {
+            try {
+              localStorage.setItem(`pncons_mobile_days_${e.code}_${curY}_${curM}`, JSON.stringify(daysObj));
+            } catch {}
+          }
         }
       });
       latestSeas.forEach((w) => {
         if (w.code) {
           const daysObj = w.monthlyAttendance?.[curMonthKey]?.days || {};
-          try {
-            localStorage.setItem(`pncons_mobile_days_${w.code}_${curY}_${curM}`, JSON.stringify(daysObj));
-          } catch {}
+          if (Object.keys(daysObj).length > 0) {
+            try {
+              localStorage.setItem(`pncons_mobile_days_${w.code}_${curY}_${curM}`, JSON.stringify(daysObj));
+            } catch {}
+          }
         }
       });
 

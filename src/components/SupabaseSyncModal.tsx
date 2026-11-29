@@ -323,11 +323,25 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
             fetchSalaryAdvancesFromSupabase(config.periodCode),
           ]);
 
+          let finalCloudSea = cloudSea || undefined;
+          let recoverySummary = '';
+          if (!finalCloudSea || isDefaultMockSeasonalWorkerList(finalCloudSea)) {
+            const scan = await scanRecoverableSupabaseHistory(
+              config.month || 11,
+              config.year || 2026
+            );
+            if (scan.connected && scan.recoverableSeasonalWorkers.length > 0) {
+              finalCloudSea = scan.recoverableSeasonalWorkers;
+              await syncSeasonalWorkersToSupabase(finalCloudSea, config.periodCode).catch(() => {});
+              recoverySummary = ` (Đã tự động tái tạo ${finalCloudSea.length} công nhân thật từ bảng lương & chấm công lịch sử!)`;
+            }
+          }
+
           if (onDataLoadedFromCloud) {
             onDataLoadedFromCloud({
               config: cloudCfg || undefined,
               employees: cloudEmp || undefined,
-              seasonalWorkers: cloudSea || undefined,
+              seasonalWorkers: finalCloudSea,
               teamWorkers: cloudTeam !== null ? cloudTeam : undefined,
               projects: cloudProj || undefined,
               salaryAdvances: cloudAdv !== null ? cloudAdv : undefined,
@@ -336,10 +350,10 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
 
           setLastSynced(getLastSyncedTime());
           setSaveSuccessMsg(
-            `✓ Đã kết nối & đồng bộ thành công từ Supabase Cloud (${cloudEmp?.length || 0} NV chính thức • ${cloudSea?.length || 0} NV thời vụ • ${cloudProj?.length || 0} dự án)!`
+            `✓ Đã kết nối & đồng bộ thành công từ Supabase Cloud (${cloudEmp?.length || 0} NV chính thức • ${finalCloudSea?.length || 0} NV thời vụ • ${cloudProj?.length || 0} dự án)!${recoverySummary}`
           );
           setLoadStatus(
-            `Đã tải từ Cloud: ${cloudEmp?.length || 0} NV chính thức, ${cloudSea?.length || 0} công nhân thời vụ, ${cloudProj?.length || 0} dự án!`
+            `Đã tải từ Cloud: ${cloudEmp?.length || 0} NV chính thức, ${finalCloudSea?.length || 0} công nhân thời vụ, ${cloudProj?.length || 0} dự án!${recoverySummary}`
           );
         } catch (err: any) {
           setSaveSuccessMsg(`Lỗi khi tải dữ liệu từ Cloud: ${err.message || String(err)}`);
@@ -583,7 +597,7 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
    */
   const handleRecoverFromHistory = async () => {
     setIsSyncing(true);
-    setLoadStatus('Đang quét toàn bộ lịch sử bảng lương, chấm công & tạm ứng trên Supabase để khôi phục công nhân thật...');
+    setLoadStatus('Đang quét toàn bộ lịch sử bảng lương, chấm công, tạm ứng & bộ nhớ đệm trình duyệt để khôi phục...');
     try {
       const m = config.month || 11;
       const y = config.year || 2026;
@@ -598,17 +612,46 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
         );
         return;
       }
+      // Giữ lại mọi ngày chấm công đang có sẵn trên màn hình nếu có
+      const currentByCode = new Map<string, SeasonalWorker>();
+      seasonalWorkers.forEach((cw) => {
+        if (cw?.code && !isDefaultMockSeasonalWorkerList([cw])) {
+          currentByCode.set(cw.code.trim().toUpperCase().replace(/\s+/g, ''), cw);
+        }
+      });
+      const mergedRecovered = scan.recoverableSeasonalWorkers.map((rw) => {
+        const key = String(rw.code || '').trim().toUpperCase().replace(/\s+/g, '');
+        const existing = currentByCode.get(key);
+        if (!existing) return rw;
+        const mergedMonthly = { ...(rw.monthlyAttendance || {}) };
+        Object.entries(existing.monthlyAttendance || {}).forEach(([mk, mRec]) => {
+          const exDays = mRec?.days ? Object.keys(mRec.days).length : 0;
+          const rwDays = mergedMonthly[mk]?.days ? Object.keys(mergedMonthly[mk].days).length : 0;
+          if (exDays > rwDays && mRec) {
+            mergedMonthly[mk] = mRec;
+          }
+        });
+        return {
+          ...existing,
+          ...rw,
+          monthlyAttendance: mergedMonthly,
+          periodRecords: {
+            ...(existing.periodRecords || {}),
+            ...(rw.periodRecords || {}),
+          },
+        };
+      });
       const syncRes = await syncSeasonalWorkersToSupabase(
-        scan.recoverableSeasonalWorkers,
+        mergedRecovered,
         config.periodCode
       );
       if (onDataLoadedFromCloud) {
         onDataLoadedFromCloud({
-          seasonalWorkers: scan.recoverableSeasonalWorkers,
+          seasonalWorkers: mergedRecovered,
         });
       }
       setLoadStatus(
-        `✓ Khôi phục thành công ${scan.recoverableSeasonalWorkers.length} công nhân thật (từ ${scan.sourceCounts.payrollRecords} dòng bảng lương, ${scan.sourceCounts.attendanceRecords} bản chấm công & ${scan.sourceCounts.salaryAdvances} phiếu ứng)${
+        `✓ Khôi phục thành công ${mergedRecovered.length} công nhân thật (từ ${scan.sourceCounts.payrollRecords} dòng bảng lương, ${scan.sourceCounts.attendanceRecords} bản chấm công & ${scan.sourceCounts.salaryAdvances} phiếu ứng)${
           syncRes.success ? ' và đã đồng bộ lại lên Supabase!' : '!'
         }`
       );

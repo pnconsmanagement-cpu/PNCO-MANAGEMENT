@@ -1476,13 +1476,8 @@ export const syncSeasonalWorkersToSupabase = async (
       }
     });
 
+    // Chỉ dọn các bản ghi chấm công trùng lặp thật sự (TUYỆT ĐỐI KHÔNG xóa attendance_records của các tháng khác!)
     const staleSeaAttIds: string[] = [...duplicateSeaAttIds];
-    existingAttMap.forEach((attId, mapKey) => {
-      const wCode = mapKey.split('_')[0];
-      if (workerCodeSet.has(wCode) && !activeSeaAttIds.has(attId)) {
-        staleSeaAttIds.push(attId);
-      }
-    });
 
     if (staleIds.length > 0 || staleSeaAttIds.length > 0) {
       await Promise.all([
@@ -4142,25 +4137,33 @@ export const scanRecoverableSupabaseHistory = async (
       const wCode = String(att.worker_code || '').trim();
       const wName = String(att.worker_name || '').trim();
       const proj = String(att.project_code || '').trim();
+      const mNum = Number(att.month);
+      const yNum = Number(att.year);
       if (!wCode && !wName) return;
       if (wType === 'PERMANENT' || isPermanentCode(wCode)) return;
-      if (isDefaultMockSeasonalIdentity(wCode, wName, proj)) return;
+      const isMockRow = isDefaultMockSeasonalIdentity(wCode, wName, proj);
+      // Dữ liệu mẫu chỉ sinh ở tháng 09/2026 -> mọi bản chấm công tháng >= 10/2026 có ngày công hợp lệ đều là chấm công THẬT kể cả khi cột worker_name từng bị đè tên mẫu!
+      const isNonSeptRealMonth = yNum > 2026 || (yNum === 2026 && mNum >= 10);
+      if (isMockRow && !isNonSeptRealMonth) return;
       if (isPhantomAutoSeasonalRecord(att)) return;
 
+      const hasDays = isValidDailyAttendanceMap(att.attendance_data);
+      if (isMockRow && !hasDays) return;
+
       matchedAttCount += 1;
-      const entry = ensureEntry(wCode, wName || wCode, wCode, proj);
-      if (wName && (!entry.fullName || entry.fullName === entry.code)) {
+      const existingByCodeKey = workerMap.get(normalizeWorkerKey(wCode, ''));
+      const entry =
+        existingByCodeKey ||
+        ensureEntry(wCode, isMockRow ? wCode : wName || wCode, wCode, isMockRow ? '' : proj);
+      if (!isMockRow && wName && (!entry.fullName || entry.fullName === entry.code)) {
         entry.fullName = wName;
       }
-      if (proj && !MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(proj))) {
+      if (!isMockRow && proj && !MOCK_SEASONAL_PROJECTS.has(normalizeEmpName(proj))) {
         entry.project = proj;
       }
 
-      const mNum = Number(att.month);
-      const yNum = Number(att.year);
       if (mNum >= 1 && mNum <= 12 && yNum >= 2020) {
         const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
-        const hasDays = isValidDailyAttendanceMap(att.attendance_data);
         if (hasDays) {
           if (!entry.monthlyAttendance) entry.monthlyAttendance = {};
           const existingM = entry.monthlyAttendance[monthKey];
@@ -4185,6 +4188,64 @@ export const scanRecoverableSupabaseHistory = async (
         }
       }
     });
+
+    // 4b. Quét thêm cache ngày chấm công chi tiết còn lưu trên trình duyệt (pncons_mobile_days_<CODE>_<YEAR>_<MONTH>)
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const lsKey = localStorage.key(i);
+          if (!lsKey || !lsKey.startsWith('pncons_mobile_days_')) continue;
+          const m = lsKey.match(/^pncons_mobile_days_(.+)_(\d{4})_(\d{1,2})$/);
+          if (!m) continue;
+          const rawCode = m[1].trim();
+          const yNum = Number(m[2]);
+          const mNum = Number(m[3]);
+          if (isPermanentCode(rawCode)) continue;
+          const rawVal = localStorage.getItem(lsKey);
+          if (!rawVal) continue;
+          let daysObj: any = null;
+          try {
+            daysObj = JSON.parse(rawVal);
+          } catch {
+            continue;
+          }
+          if (!isValidDailyAttendanceMap(daysObj)) continue;
+          const wKey = normalizeWorkerKey(rawCode, '');
+          const entry = workerMap.get(wKey);
+          if (!entry) continue;
+          const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+          if (!entry.monthlyAttendance) entry.monthlyAttendance = {};
+          const existingM = entry.monthlyAttendance[monthKey];
+          const existingDaysCount = existingM?.days ? Object.keys(existingM.days).length : 0;
+          const incomingDaysCount = Object.keys(daysObj).length;
+          if (!existingM || incomingDaysCount > existingDaysCount) {
+            let tWork = 0;
+            let tOt = 0;
+            Object.values(daysObj).forEach((d: any) => {
+              if (!d) return;
+              const st = d.statusType;
+              const u = Number(d.workUnits || 0);
+              if (st === 'LATE') tWork += u > 0 ? u : 1;
+              else if (st !== 'ABSENT' && st !== 'LEAVE' && u > 0) tWork += u;
+              if (st !== 'ABSENT' && st !== 'LEAVE') tOt += Number(d.otHours || 0);
+            });
+            entry.monthlyAttendance[monthKey] = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: Math.round(tWork * 10) / 10,
+              totalOtHours: Math.round(tOt * 10) / 10,
+              days: daysObj,
+              lastSubmittedAt: new Date().toISOString(),
+              submittedBy: 'WORKER',
+            };
+            if (entry.payrollCycleType === 'TEAM') {
+              entry.payrollCycleType = '1_WEEK';
+            }
+          }
+        }
+      } catch {}
+    }
 
     // 5. Bổ sung công nhân chỉ xuất hiện trong salary_advances
     let matchedAdvCount = 0;
@@ -4288,6 +4349,145 @@ export const scanRecoverableSupabaseHistory = async (
     };
   }
 };
+
+/**
+ * Vá tự động chấm công bị thiếu cho các công nhân đang hiện 0 công bằng cách đọc:
+ * 1) Cache ngày chấm công trên trình duyệt (`pncons_mobile_days_<CODE>_<YEAR>_<MONTH>`)
+ * 2) Các dòng `attendance_records` trên Supabase (bao gồm cả mã lệch khoảng trắng hoặc dòng tháng >= 10 từng bị đổi tên mẫu)
+ * TUYỆT ĐỐI KHÔNG ghi đè những công nhân đã có dữ liệu ngày công!
+ */
+export const recoverMissingAttendanceFromLocalCacheAndCloud = async (
+  currentWorkers: SeasonalWorker[],
+  activeMonth: number,
+  activeYear: number
+): Promise<{
+  updatedWorkers: SeasonalWorker[];
+  recoveredCodes: string[];
+}> => {
+  if (!Array.isArray(currentWorkers) || currentWorkers.length === 0) {
+    return { updatedWorkers: currentWorkers, recoveredCodes: [] };
+  }
+
+  const normalizeCode = (c?: string) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+
+  // 1. Thu thập toàn bộ cache ngày chấm công từ localStorage trình duyệt
+  const localCacheByCodeMonth = new Map<string, { year: number; month: number; days: Record<string, any> }[]>();
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const lsKey = localStorage.key(i);
+        if (!lsKey || !lsKey.startsWith('pncons_mobile_days_')) continue;
+        const m = lsKey.match(/^pncons_mobile_days_(.+)_(\d{4})_(\d{1,2})$/);
+        if (!m) continue;
+        const normCode = normalizeCode(m[1]);
+        const yNum = Number(m[2]);
+        const mNum = Number(m[3]);
+        const rawVal = localStorage.getItem(lsKey);
+        if (!rawVal) continue;
+        let parsedDays: any = null;
+        try {
+          parsedDays = JSON.parse(rawVal);
+        } catch {
+          continue;
+        }
+        if (!isValidDailyAttendanceMap(parsedDays)) continue;
+        const arr = localCacheByCodeMonth.get(normCode) || [];
+        arr.push({ year: yNum, month: mNum, days: parsedDays });
+        localCacheByCodeMonth.set(normCode, arr);
+      }
+    } catch {}
+  }
+
+  // 2. Thu thập các dòng attendance_records có ngày công thật từ Supabase (nếu đã kết nối)
+  const cloudAttByCodeMonth = new Map<string, { year: number; month: number; days: Record<string, any>; updatedAt?: string }[]>();
+  const client = getSupabaseClient();
+  if (client) {
+    try {
+      const { data } = await client.from('attendance_records').select('*');
+      if (Array.isArray(data)) {
+        data.forEach((att: any) => {
+          if (!att || String(att.worker_type || 'SEASONAL').toUpperCase() === 'PERMANENT') return;
+          if (isPhantomAutoSeasonalRecord(att)) return;
+          if (!isValidDailyAttendanceMap(att.attendance_data)) return;
+          const mNum = Number(att.month);
+          const yNum = Number(att.year);
+          if (!(mNum >= 1 && mNum <= 12 && yNum >= 2020)) return;
+          const normCode = normalizeCode(att.worker_code);
+          if (!normCode) return;
+          const isMockRow = isDefaultMockSeasonalIdentity(att.worker_code, att.worker_name, att.project_code);
+          const isNonSeptRealMonth = yNum > 2026 || (yNum === 2026 && mNum >= 10);
+          if (isMockRow && !isNonSeptRealMonth) return;
+          const arr = cloudAttByCodeMonth.get(normCode) || [];
+          arr.push({ year: yNum, month: mNum, days: att.attendance_data, updatedAt: att.updated_at });
+          cloudAttByCodeMonth.set(normCode, arr);
+        });
+      }
+    } catch {}
+  }
+
+  const recoveredCodeSet = new Set<string>();
+  const updatedWorkers = currentWorkers.map((w) => {
+    if (!w || w.payrollCycleType === 'TEAM') return w;
+    const normCode = normalizeCode(w.code);
+    const localEntries = localCacheByCodeMonth.get(normCode) || [];
+    const cloudEntries = cloudAttByCodeMonth.get(normCode) || [];
+    if (localEntries.length === 0 && cloudEntries.length === 0) return w;
+
+    let changed = false;
+    const nextMonthly: Record<string, MonthlyAttendanceRecord> = { ...(w.monthlyAttendance || {}) };
+
+    const applyEntry = (yNum: number, mNum: number, daysObj: Record<string, any>, updatedAt?: string) => {
+      const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+      const existingM = nextMonthly[monthKey];
+      const existingCount = existingM?.days ? Object.keys(existingM.days).length : 0;
+      const incomingCount = Object.keys(daysObj || {}).length;
+      if (existingCount === 0 && incomingCount > 0) {
+        let tWork = 0;
+        let tOt = 0;
+        Object.values(daysObj).forEach((d: any) => {
+          if (!d) return;
+          const st = d.statusType;
+          const u = Number(d.workUnits || 0);
+          if (st === 'LATE') tWork += u > 0 ? u : 1;
+          else if (st !== 'ABSENT' && st !== 'LEAVE' && u > 0) tWork += u;
+          if (st !== 'ABSENT' && st !== 'LEAVE') tOt += Number(d.otHours || 0);
+        });
+        nextMonthly[monthKey] = {
+          monthKey,
+          month: mNum,
+          year: yNum,
+          totalWorkDays: Math.round(tWork * 10) / 10,
+          totalOtHours: Math.round(tOt * 10) / 10,
+          days: daysObj,
+          lastSubmittedAt: updatedAt || new Date().toISOString(),
+          submittedBy: 'WORKER',
+        };
+        changed = true;
+      }
+    };
+
+    cloudEntries.forEach((e) => applyEntry(e.year, e.month, e.days, e.updatedAt));
+    localEntries.forEach((e) => applyEntry(e.year, e.month, e.days));
+
+    if (!changed) return w;
+    recoveredCodeSet.add(w.code);
+    return syncSeasonalWorkerForMonth(
+      {
+        ...w,
+        monthlyAttendance: nextMonthly,
+        updatedAt: Date.now(),
+      },
+      activeMonth,
+      activeYear
+    );
+  });
+
+  return {
+    updatedWorkers,
+    recoveredCodes: Array.from(recoveredCodeSet),
+  };
+};
+
 
 
 
