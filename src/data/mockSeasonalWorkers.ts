@@ -1300,7 +1300,11 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
   }
 
   // Nếu là bản ghi do công nhân tự chấm trên di động hoặc người dùng chấm thủ công -> TUYỆT ĐỐI KHÔNG BAO GIỜ xóa!
-  if (rec.submittedBy === 'WORKER' || rec.submittedBy === 'MANUAL_USER' || rec.submittedBy === 'FOREMAN') {
+  if (
+    rec.submittedBy === 'WORKER' ||
+    rec.submittedBy === 'MANUAL_USER' ||
+    rec.submittedBy === 'FOREMAN'
+  ) {
     return false;
   }
 
@@ -1789,6 +1793,7 @@ export function syncSeasonalWorkerForMonth(
           netSalary: pRecorded ? Math.max(0, totInc - totDed) : 0,
           weeklyTimesheet: pSheet,
           notes: prevSubRec?.notes || worker.notes,
+          updatedAt: prevSubRec?.updatedAt || (monthRec.lastSubmittedAt ? new Date(monthRec.lastSubmittedAt).getTime() : Date.now()),
         };
       });
 
@@ -1877,6 +1882,7 @@ export function syncSeasonalWorkerForMonth(
             netSalary: recomputed.netSalary,
             weeklyTimesheet: sheetFromDays,
             notes: existingPeriodRec?.notes || worker.notes,
+            updatedAt: existingPeriodRec?.updatedAt || (monthRec.lastSubmittedAt ? new Date(monthRec.lastSubmittedAt).getTime() : Date.now()),
           },
         },
       };

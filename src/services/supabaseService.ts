@@ -3085,25 +3085,75 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     const mergedMonthlyAttendance: Record<string, any> = {
       ...(cleanedExisting?.monthlyAttendance || {}),
     };
+    let didDayLevelMerge = false;
     Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, newRec]) => {
       if (!newRec) return;
       const oldRec = mergedMonthlyAttendance[mKey];
+      const rawNewRec = (worker.monthlyAttendance?.[mKey] || newRec) as any;
+      const explicitClear = Boolean(rawNewRec?.__explicitClearMonth);
+      const isSingleDayUpdate = Boolean(rawNewRec?.__singleDayUpdate);
+      const deletedDays: number[] = Array.isArray(rawNewRec?.__deletedDays)
+        ? rawNewRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
+        : [];
+      // Loại bỏ cờ nội bộ trước khi ghi JSONB lên Supabase
+      const cleanNewRec: any = { ...newRec };
+      delete cleanNewRec.__deletedDays;
+      delete cleanNewRec.__explicitClearMonth;
+      delete cleanNewRec.__singleDayUpdate;
+
       if (!oldRec) {
-        mergedMonthlyAttendance[mKey] = newRec;
+        mergedMonthlyAttendance[mKey] = cleanNewRec;
       } else {
         const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
+        const newHasDays = isValidDailyAttendanceMap(cleanNewRec.days);
         const oldIsDefault = oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
-        const newIsDefault = newRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
+        const newIsDefault = cleanNewRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
         const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
-        const newTs = newRec.lastSubmittedAt ? new Date(newRec.lastSubmittedAt).getTime() : 0;
+        const newTs = cleanNewRec.lastSubmittedAt ? new Date(cleanNewRec.lastSubmittedAt).getTime() : 0;
+        const oldDayCount = oldHasDays ? Object.keys(oldRec.days || {}).length : 0;
+        const newDayCount = newHasDays ? Object.keys(cleanNewRec.days || {}).length : 0;
+
         if (newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
           mergedMonthlyAttendance[mKey] = oldRec;
         } else if (!newIsDefault && oldIsDefault) {
-          mergedMonthlyAttendance[mKey] = newRec;
+          mergedMonthlyAttendance[mKey] = cleanNewRec;
+        } else if (
+          oldHasDays &&
+          !explicitClear &&
+          (cleanNewRec.submittedBy === 'WORKER' || isSingleDayUpdate) &&
+          (deletedDays.length > 0 || newDayCount < oldDayCount || isSingleDayUpdate)
+        ) {
+          // CHỐNG MẤT NGÀY CÔNG KHI CHẤM 1 NGÀY (VD: NGÀY 28) TRÊN ĐIỆN THOẠI HOẶC MÁY TÍNH:
+          // Hợp nhất theo từng ngày: giữ toàn bộ ngày đã chấm trên Cloud, đè các ngày mới chấm, chỉ xóa các ngày thực sự bấm Xóa!
+          const mergedDays: Record<number, any> = {
+            ...(oldRec.days || {}),
+            ...(cleanNewRec.days || {}),
+          };
+          deletedDays.forEach((delD) => {
+            delete mergedDays[delD];
+            delete (mergedDays as any)[String(delD)];
+          });
+          let sumWork = 0;
+          let sumOt = 0;
+          Object.values(mergedDays).forEach((d: any) => {
+            if (!d) return;
+            const st = d.statusType;
+            const u = Number(d.workUnits || 0);
+            if (st === 'LATE') sumWork += u > 0 ? u : 1;
+            else if (st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY' && u > 0) sumWork += u;
+            if (st !== 'ABSENT' && st !== 'LEAVE') sumOt += Number(d.otHours || 0);
+          });
+          didDayLevelMerge = true;
+          mergedMonthlyAttendance[mKey] = {
+            ...cleanNewRec,
+            days: mergedDays,
+            totalWorkDays: Math.round(sumWork * 10) / 10,
+            totalOtHours: Math.round(sumOt * 10) / 10,
+          };
         } else if (newTs > 0 && oldTs > 0) {
-          mergedMonthlyAttendance[mKey] = newTs >= oldTs ? newRec : oldRec;
+          mergedMonthlyAttendance[mKey] = newTs >= oldTs ? cleanNewRec : oldRec;
         } else {
-          mergedMonthlyAttendance[mKey] = newRec;
+          mergedMonthlyAttendance[mKey] = cleanNewRec;
         }
       }
     });
@@ -3243,7 +3293,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     const nowSaveTs = Date.now();
     const nowSaveIso = new Date(nowSaveTs).toISOString();
 
-    const mergedWorker = materializeSeasonalMonthlyAttendance(
+    let mergedWorker = materializeSeasonalMonthlyAttendance(
       {
         ...(isPlaceholderPayload
           ? { ...worker, ...(existingWorkerData || {}) }
@@ -3303,6 +3353,13 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       },
       periodCode
     );
+
+    if (didDayLevelMerge && mergedWorker.payrollCycleType !== 'TEAM') {
+      const pMatch = String(periodCode || '').match(/^(\d{1,2})\/(\d{4})$/);
+      const activeM = pMatch ? Number(pMatch[1]) : Number(mergedWorker.attendanceMonth || 11);
+      const activeY = pMatch ? Number(pMatch[2]) : Number(mergedWorker.attendanceYear || 2026);
+      mergedWorker = syncSeasonalWorkerForMonth(mergedWorker, activeM, activeY);
+    }
 
     const payload = {
       id: String(canonicalId),

@@ -436,7 +436,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const applyWorkerDaysMapUpdate = (
     workerCode: string,
     nextDaysMap: { [dayNumber: number]: DailyAttendanceDetail },
-    explicitReplacement: boolean = false
+    explicitReplacement: boolean = false,
+    mergeMeta?: { singleDayUpdate?: boolean; deletedDays?: number[]; explicitClearMonth?: boolean }
   ) => {
     if (attendanceGroup === 'PERMANENT') {
       let updatedSingleEmp: Employee | null = null;
@@ -551,9 +552,27 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             currentYear,
             currentMonth,
             finalMap,
-            'ADMIN'
+            'MANUAL_USER'
           );
-          const nextWorker = recomputeSeasonalWorkerPayroll(updatedFromHelper);
+          const helperMonthRec = updatedFromHelper.monthlyAttendance?.[monthKey];
+          const workerWithMergeMeta: SeasonalWorker =
+            mergeMeta && helperMonthRec
+              ? {
+                  ...updatedFromHelper,
+                  monthlyAttendance: {
+                    ...(updatedFromHelper.monthlyAttendance || {}),
+                    [monthKey]: {
+                      ...helperMonthRec,
+                      ...(mergeMeta.singleDayUpdate ? { __singleDayUpdate: true } : {}),
+                      ...(mergeMeta.deletedDays && mergeMeta.deletedDays.length > 0
+                        ? { __deletedDays: mergeMeta.deletedDays }
+                        : {}),
+                      ...(mergeMeta.explicitClearMonth ? { __explicitClearMonth: true } : {}),
+                    } as any,
+                  },
+                }
+              : updatedFromHelper;
+          const nextWorker = recomputeSeasonalWorkerPayroll(workerWithMergeMeta);
           updatedSingleWorker = nextWorker;
           try {
             localStorage.setItem(
@@ -574,6 +593,47 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     }
   };
 
+  // Cập nhật AN TOÀN ĐÚNG 1 NGÀY trên bản ghi gốc của nhân sự (TUYỆT ĐỐI KHÔNG bao giờ xóa mất các ngày khác trong tháng!)
+  const applySingleDayCellUpdate = (
+    workerCode: string,
+    day: number,
+    nextDetail: DailyAttendanceDetail | null
+  ) => {
+    const liveWorkerMap = getCurrentDaysMapForWorker(workerCode);
+    if (attendanceGroup === 'PERMANENT') {
+      const targetEmp = modifiedEmployees.find((e) => e.code === workerCode);
+      const rawExisting = targetEmp?.monthlyAttendance?.[monthKey]?.days || {};
+      const mergedMap: { [dayNumber: number]: DailyAttendanceDetail } = {
+        ...rawExisting,
+        ...liveWorkerMap,
+      };
+      if (nextDetail === null) {
+        delete mergedMap[day];
+        delete (mergedMap as any)[String(day)];
+      } else {
+        mergedMap[day] = nextDetail;
+      }
+      applyWorkerDaysMapUpdate(workerCode, mergedMap, true);
+    } else {
+      const targetSea = modifiedSeasonal.find((w) => w.code === workerCode);
+      const rawExisting = targetSea?.monthlyAttendance?.[monthKey]?.days || {};
+      const mergedMap: { [dayNumber: number]: DailyAttendanceDetail } = {
+        ...rawExisting,
+        ...liveWorkerMap,
+      };
+      if (nextDetail === null) {
+        delete mergedMap[day];
+        delete (mergedMap as any)[String(day)];
+      } else {
+        mergedMap[day] = nextDetail;
+      }
+      applyWorkerDaysMapUpdate(workerCode, mergedMap, true, {
+        singleDayUpdate: true,
+        deletedDays: nextDetail === null ? [day] : [],
+      });
+    }
+  };
+
   // Lấy bản đồ ngày hiện tại của 1 nhân sự
   const getCurrentDaysMapForWorker = (workerCode: string): { [dayNumber: number]: DailyAttendanceDetail } => {
     for (const sec of groupedSections) {
@@ -589,35 +649,36 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     const prev = baseMap[day];
 
     if (status === 'NONE') {
-      delete baseMap[day];
       if (editingCell && editingCell.workerCode === workerCode && editingCell.day === day) {
         setCustomOtInput('');
       }
-    } else {
-      const workUnits =
-        status === 'FULL' || status === 'LATE' ? 1 : status === 'HALF' ? 0.5 : 0;
-      const otHours =
-        status === 'ABSENT' || status === 'LEAVE'
-          ? 0
-          : status === 'OT_ONLY'
-          ? Math.max(prev?.otHours || 0, 4)
-          : prev?.otHours || 0;
-      baseMap[day] = {
-        day,
-        dateStr,
-        workUnits,
-        statusType: status,
-        otHours,
-        otMultiplier: prev?.otMultiplier || (status === 'OT_ONLY' ? 2.0 : 1.5),
-        location: prev?.location,
-        note: prev?.note,
-        updatedAt: new Date().toISOString(),
-      };
-      if (editingCell && editingCell.workerCode === workerCode && editingCell.day === day) {
-        setCustomOtInput(otHours > 0 && ![0, 1, 2, 3, 4, 8].includes(otHours) ? String(otHours) : '');
-      }
+      applySingleDayCellUpdate(workerCode, day, null);
+      return;
     }
-    applyWorkerDaysMapUpdate(workerCode, baseMap, true);
+
+    const workUnits =
+      status === 'FULL' || status === 'LATE' ? 1 : status === 'HALF' ? 0.5 : 0;
+    const otHours =
+      status === 'ABSENT' || status === 'LEAVE'
+        ? 0
+        : status === 'OT_ONLY'
+        ? Math.max(prev?.otHours || 0, 4)
+        : prev?.otHours || 0;
+    const nextDetail: DailyAttendanceDetail = {
+      day,
+      dateStr,
+      workUnits,
+      statusType: status,
+      otHours,
+      otMultiplier: prev?.otMultiplier || (status === 'OT_ONLY' ? 2.0 : 1.5),
+      location: prev?.location,
+      note: prev?.note,
+      updatedAt: new Date().toISOString(),
+    };
+    if (editingCell && editingCell.workerCode === workerCode && editingCell.day === day) {
+      setCustomOtInput(otHours > 0 && ![0, 1, 2, 3, 4, 8].includes(otHours) ? String(otHours) : '');
+    }
+    applySingleDayCellUpdate(workerCode, day, nextDetail);
   };
 
   // Thay đổi giờ tăng ca (OT) của 1 ngày
@@ -650,9 +711,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         : 0;
 
     if ((!statusType || statusType === 'OT_ONLY') && validOt === 0 && workUnits === 0) {
-      delete baseMap[day];
+      applySingleDayCellUpdate(workerCode, day, null);
     } else {
-      baseMap[day] = {
+      applySingleDayCellUpdate(workerCode, day, {
         day,
         dateStr,
         workUnits,
@@ -662,9 +723,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         location: prev?.location,
         note: prev?.note,
         updatedAt: new Date().toISOString(),
-      };
+      });
     }
-    applyWorkerDaysMapUpdate(workerCode, baseMap, true);
   };
 
   // Chấm nhanh đủ công cả tháng (T2 -> T7) cho 1 nhân sự -> Trạng thái "Tham gia chấm công" và tự động nhảy lương
@@ -737,9 +797,22 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             currentYear,
             currentMonth,
             {},
-            'ADMIN'
+            'MANUAL_USER'
           );
-          const nextWorker = recomputeSeasonalWorkerPayroll(clearedFromHelper);
+          const clearedMonthRec = clearedFromHelper.monthlyAttendance?.[monthKey];
+          const clearedWithFlag: SeasonalWorker = clearedMonthRec
+            ? {
+                ...clearedFromHelper,
+                monthlyAttendance: {
+                  ...(clearedFromHelper.monthlyAttendance || {}),
+                  [monthKey]: {
+                    ...clearedMonthRec,
+                    __explicitClearMonth: true,
+                  } as any,
+                },
+              }
+            : clearedFromHelper;
+          const nextWorker = recomputeSeasonalWorkerPayroll(clearedWithFlag);
           updatedSingleWorker = nextWorker;
           return nextWorker;
         }

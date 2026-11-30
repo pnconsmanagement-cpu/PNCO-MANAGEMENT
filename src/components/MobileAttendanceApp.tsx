@@ -371,6 +371,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const [attendanceDays, setAttendanceDays] = useState<{ [dayNumber: number]: DailyAttendanceDetail }>({});
   const [hasUnsavedMobileChanges, setHasUnsavedMobileChanges] = useState(false);
   const hasUnsavedMobileRef = useRef(false);
+  const touchedDaysRef = useRef<Set<number>>(new Set());
+  const deletedDaysRef = useRef<Set<number>>(new Set());
+  const explicitClearMonthRef = useRef<boolean>(false);
 
   // Thời điểm sao lưu Cloud thành công gần nhất của nhân sự này trên điện thoại
   const [lastBackupTime, setLastBackupTime] = useState<string>(() => {
@@ -587,7 +590,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         }
       }
 
-      if (loadedWorker && !hasUnsavedMobileRef.current && Date.now() - lastLocalEditAtRef.current >= 8000) {
+      if (loadedWorker) {
         const localFound = workersPropRef.current.find(
           (w) => w.code === targetCode || String(w.id) === targetCode
         );
@@ -610,7 +613,22 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         }));
 
         const record = getWorkerMonthlyAttendance(safeLoadedWorker, year, month);
-        setAttendanceDays(record.days);
+        if (!hasUnsavedMobileRef.current && Date.now() - lastLocalEditAtRef.current >= 8000) {
+          setAttendanceDays(record.days);
+        } else if (!explicitClearMonthRef.current) {
+          // Nếu thợ vừa chấm nhanh 1 ngày (vd: ngày 28) trước khi Cloud tải xong -> HỢP NHẤT các ngày cũ từ Cloud vào bên dưới, TUYỆT ĐỐI KHÔNG mất các ngày đã chấm!
+          setAttendanceDays((prevDays) => {
+            const merged: { [dayNumber: number]: DailyAttendanceDetail } = {
+              ...(record.days || {}),
+              ...prevDays,
+            };
+            deletedDaysRef.current.forEach((delDay) => {
+              delete merged[delDay];
+              delete (merged as any)[String(delDay)];
+            });
+            return merged;
+          });
+        }
       }
     } catch {}
   };
@@ -912,6 +930,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       const cleaned = { ...attendanceDays };
       delete cleaned[dayNum];
       delete (cleaned as any)[String(dayNum)];
+      touchedDaysRef.current.delete(dayNum);
+      deletedDaysRef.current.add(dayNum);
       setAttendanceDays(cleaned);
       hasUnsavedMobileRef.current = true;
       setHasUnsavedMobileChanges(true);
@@ -933,6 +953,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     let workUnits = 0;
     if (modalStatus === 'FULL' || modalStatus === 'LATE') workUnits = 1;
     else if (modalStatus === 'HALF') workUnits = 0.5;
+
+    touchedDaysRef.current.add(dayNum);
+    deletedDaysRef.current.delete(dayNum);
 
     const updated: { [dayNumber: number]: DailyAttendanceDetail } = {
       ...attendanceDays,
@@ -984,6 +1007,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     const updated = { ...attendanceDays };
     delete updated[dayNum];
     delete (updated as any)[String(dayNum)];
+    touchedDaysRef.current.delete(dayNum);
+    deletedDaysRef.current.add(dayNum);
 
     setAttendanceDays(updated);
     hasUnsavedMobileRef.current = true;
@@ -1008,6 +1033,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const handleClearAllMonthDays = () => {
     lastLocalEditAtRef.current = Date.now();
     const emptyDays: { [dayNumber: number]: DailyAttendanceDetail } = {};
+    touchedDaysRef.current.clear();
+    deletedDaysRef.current.clear();
+    explicitClearMonthRef.current = true;
     setAttendanceDays(emptyDays);
     hasUnsavedMobileRef.current = true;
     setHasUnsavedMobileChanges(true);
@@ -1045,6 +1073,12 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       );
       if ((currentWorker as any).__isUrlFallback) {
         (updatedWorker as any).__isUrlFallback = true;
+      }
+      // Đính kèm siêu dữ liệu ngày đã sửa/xóa để syncSingleSeasonalWorkerToSupabase HỢP NHẤT theo từng ngày, không bao giờ xóa mất ngày công cũ trên Cloud!
+      const saveMKey = `${year}-${String(month).padStart(2, '0')}`;
+      if (updatedWorker.monthlyAttendance?.[saveMKey]) {
+        (updatedWorker.monthlyAttendance[saveMKey] as any).__deletedDays = Array.from(deletedDaysRef.current);
+        (updatedWorker.monthlyAttendance[saveMKey] as any).__explicitClearMonth = explicitClearMonthRef.current;
       }
 
       if (!(currentWorker as any).__isUrlFallback) {
@@ -1132,6 +1166,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         setLastBackupTime(formattedBackup);
         setLastBackupCloudOk(true);
         setLastBackupError(null);
+        touchedDaysRef.current.clear();
+        deletedDaysRef.current.clear();
+        explicitClearMonthRef.current = false;
         hasUnsavedMobileRef.current = false;
         setHasUnsavedMobileChanges(false);
         showToast(

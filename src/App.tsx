@@ -4386,22 +4386,59 @@ export default function App() {
                 (w) =>
                   w.code === updatedWorker.code || String(w.id) === String(updatedWorker.id)
               );
-              const incomingDays = updatedWorker.monthlyAttendance?.[targetMonthKey]?.days || {};
+              const incomingMonthRec = updatedWorker.monthlyAttendance?.[targetMonthKey] as any;
+              const incomingDays = incomingMonthRec?.days || {};
+              const explicitClearMonth = Boolean(incomingMonthRec?.__explicitClearMonth);
+              const deletedDays: number[] = Array.isArray(incomingMonthRec?.__deletedDays)
+                ? incomingMonthRec.__deletedDays
+                    .map((x: any) => Number(x))
+                    .filter((n: number) => Number.isInteger(n))
+                : [];
+
+              let safeMergedDays = { ...incomingDays };
+              if (matchedSea && !explicitClearMonth) {
+                const existingLocalDays =
+                  matchedSea.monthlyAttendance?.[targetMonthKey]?.days || {};
+                if (Object.keys(existingLocalDays).length > 0) {
+                  safeMergedDays = {
+                    ...existingLocalDays,
+                    ...incomingDays,
+                  };
+                  deletedDays.forEach((delD) => {
+                    delete safeMergedDays[delD];
+                    delete (safeMergedDays as any)[String(delD)];
+                  });
+                }
+              }
+
               const authoritativeWorker = matchedSea
                 ? updateWorkerMonthlyAttendance(
                     matchedSea,
                     targetYear,
                     targetMonth,
-                    incomingDays,
+                    safeMergedDays,
                     isAdminPreview ? 'MANUAL_USER' : 'WORKER'
                   )
                 : updatedWorker;
 
-              const hasSavedDays = Object.keys(incomingDays).length > 0;
+              const hasSavedDays = Object.keys(safeMergedDays).length > 0;
+              const authMonthRec = authoritativeWorker.monthlyAttendance?.[targetMonthKey];
               const workerWithStamp: SeasonalWorker = {
                 ...authoritativeWorker,
                 selectedForAttendance: hasSavedDays || Boolean(authoritativeWorker.selectedForAttendance),
                 updatedAt: nowTs,
+                ...(authMonthRec
+                  ? {
+                      monthlyAttendance: {
+                        ...(authoritativeWorker.monthlyAttendance || {}),
+                        [targetMonthKey]: {
+                          ...authMonthRec,
+                          ...(deletedDays.length > 0 ? { __deletedDays: deletedDays } : {}),
+                          ...(explicitClearMonth ? { __explicitClearMonth: true } : {}),
+                        } as any,
+                      },
+                    }
+                  : {}),
               };
               const workerForActiveView = syncSeasonalWorkerForMonth(
                 workerWithStamp,
