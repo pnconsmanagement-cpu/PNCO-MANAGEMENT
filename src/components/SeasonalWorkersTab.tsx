@@ -85,7 +85,7 @@ interface SeasonalWorkersTabProps {
   onGoToPermanentEmployees?: () => void;
   onGoToSeasonalAttendance?: () => void;
   onGoToSeasonalPayroll?: () => void;
-  onSaveData?: () => Promise<void> | void;
+  onSaveData?: () => Promise<boolean | void> | boolean | void;
   hasUnsavedChanges?: boolean;
   isSavingData?: boolean;
 }
@@ -723,9 +723,11 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
           <button
             type="button"
             onClick={async () => {
-              await onSaveData();
-              setToastMessage('Đã lưu Data danh sách nhân viên thời vụ thành công!');
-              setTimeout(() => setToastMessage(null), 3500);
+              const ok = await onSaveData();
+              if (ok !== false) {
+                setToastMessage('Đã lưu Data danh sách nhân viên thời vụ thành công!');
+                setTimeout(() => setToastMessage(null), 3500);
+              }
             }}
             disabled={isSavingData}
             className={`px-4 py-2.5 font-black text-xs sm:text-sm rounded-xl shadow-sm flex items-center gap-2 transition cursor-pointer disabled:opacity-60 ${
@@ -1482,21 +1484,46 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
           setEditingWorker(null);
         }}
         onSave={(savedWorker) => {
-          if (editingWorker) {
+          const isEditing = Boolean(editingWorker);
+          if (isEditing) {
             onUpdateWorker(savedWorker);
-            showToast(`Đã cập nhật hồ sơ công nhân ${savedWorker.fullName} thành công!`);
+            showToast(`Đang ghi cập nhật công nhân ${savedWorker.fullName} lên Supabase...`);
           } else {
             onAddWorker(savedWorker);
-            showToast(`Đã thêm mới công nhân ${savedWorker.fullName} thành công!`);
+            showToast(`Đang ghi công nhân mới ${savedWorker.fullName} lên Supabase...`);
           }
           setIsFormOpen(false);
           setEditingWorker(null);
+          if (onSaveData) {
+            void Promise.resolve(onSaveData())
+              .then((ok) => {
+                if (ok === false) {
+                  showToast(`Lưu trên máy thành công nhưng lỗi ghi Supabase cho ${savedWorker.fullName}. Hãy bấm "Lưu Data"!`);
+                } else {
+                  showToast(
+                    isEditing
+                      ? `✓ Đã cập nhật & ghi ${savedWorker.fullName} lên Supabase!`
+                      : `✓ Đã thêm mới & ghi ${savedWorker.fullName} lên Supabase!`
+                  );
+                }
+              })
+              .catch(() => {});
+          }
         }}
         onDelete={(id) => {
           onDeleteWorker(id);
           setIsFormOpen(false);
           setEditingWorker(null);
-          showToast('Đã xóa công nhân thời vụ thành công!');
+          showToast('Đang xóa & đồng bộ công nhân thời vụ...');
+          if (onSaveData) {
+            void Promise.resolve(onSaveData())
+              .then((ok) => {
+                if (ok === false) {
+                  showToast('Lỗi đồng bộ xóa lên Supabase. Hãy bấm "Lưu Data" để thử lại!');
+                }
+              })
+              .catch(() => {});
+          }
         }}
         existingCodes={workers.map((w) => w.code)}
       />
@@ -1563,7 +1590,10 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                 onClick={() => {
                   onDeleteWorker(workerToDelete.id);
                   setWorkerToDelete(null);
-                  showToast(`Đã xóa thành công công nhân ${workerToDelete.fullName}`);
+                  showToast(`Đang xóa & đồng bộ công nhân ${workerToDelete.fullName}...`);
+                  if (onSaveData) {
+                    void Promise.resolve(onSaveData()).catch(() => {});
+                  }
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition cursor-pointer flex items-center gap-1.5"
               >

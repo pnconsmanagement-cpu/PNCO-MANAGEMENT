@@ -128,6 +128,28 @@ function isUnmodifiedMockSeasonalWorker(w: SeasonalWorker): boolean {
   return true;
 }
 
+function isUnmodifiedMockEmployee(e: Employee): boolean {
+  if (!INITIAL_EMPLOYEE_CODES.has(String(e.code || ''))) return false;
+  const initE = initialEmployees.find((ie) => ie.code === e.code);
+  if (!initE) return false;
+  if (
+    String(e.fullName || '').trim() !== String(initE.fullName || '').trim() ||
+    String(e.title || '').trim() !== String(initE.title || '').trim() ||
+    String(e.department || '').trim() !== String(initE.department || '').trim() ||
+    Number(e.baseSalary || 0) !== Number(initE.baseSalary || 0) ||
+    Number(e.insuranceSalary || 0) !== Number(initE.insuranceSalary || 0) ||
+    String(e.phone || '').trim() !== String(initE.phone || '').trim() ||
+    String(e.bankAccount || '').trim() !== String(initE.bankAccount || '').trim() ||
+    String(e.status || 'ACTIVE') !== String(initE.status || 'ACTIVE')
+  ) {
+    return false;
+  }
+  if (Object.values(e.monthlyAttendance || {}).some((rec) => isGenuineUserEmployeeAttendance(rec))) {
+    return false;
+  }
+  return true;
+}
+
 function isServerDataDefaultMock(serverData: any): boolean {
   if (!serverData || typeof serverData !== 'object') return true;
   if (serverData.isDefaultSeed === true || Number(serverData.lastUpdated || 0) <= 0) return true;
@@ -144,7 +166,7 @@ function isServerDataDefaultMock(serverData: any): boolean {
   const seas = Array.isArray(serverData.seasonalWorkers) ? serverData.seasonalWorkers : [];
   const empIsDefault =
     emps.length === initialEmployees.length &&
-    emps.every((e: any) => INITIAL_EMPLOYEE_CODES.has(String(e?.code || '')));
+    emps.every((e: any) => isUnmodifiedMockEmployee(e));
   const seaIsDefault =
     seas.length === initialSeasonalWorkers.length &&
     seas.every((w: any) => isUnmodifiedMockSeasonalWorker(w));
@@ -156,22 +178,16 @@ function isOnlyDefaultMockWorkspace(
   seas: SeasonalWorker[],
   advs: SalaryAdvance[]
 ): boolean {
-  if (isDefaultMockSeasonalWorkerList(seas)) {
-    return true;
-  }
   if (Array.isArray(advs) && advs.some((a) => !String(a.id || '').startsWith('ADV-INIT-'))) {
     return false;
   }
   const empIsDefault =
     emps.length === initialEmployees.length &&
-    emps.every(
-      (e) =>
-        INITIAL_EMPLOYEE_CODES.has(String(e.code || '')) &&
-        !Object.values(e.monthlyAttendance || {}).some((rec) => isGenuineUserEmployeeAttendance(rec))
-    );
+    emps.every((e) => isUnmodifiedMockEmployee(e));
   const seaIsDefault =
-    seas.length === initialSeasonalWorkers.length &&
-    seas.every((w) => isUnmodifiedMockSeasonalWorker(w));
+    isDefaultMockSeasonalWorkerList(seas) ||
+    (seas.length === initialSeasonalWorkers.length &&
+      seas.every((w) => isUnmodifiedMockSeasonalWorker(w)));
   return empIsDefault && seaIsDefault;
 }
 
@@ -1111,6 +1127,11 @@ export default function App() {
           x.contractStartDate || '',
           x.contractEndDate || '',
           x.contractNumber || '',
+          x.contractFileUrl || '',
+          x.contractFileName || '',
+          Array.isArray(x.contractAddendums) ? x.contractAddendums.length : 0,
+          Number(x.standardWorkDays || 26),
+          typeof x.sortOrder === 'number' ? x.sortOrder : 0,
           canonicalizeMonthlyAttendance(x.monthlyAttendance),
           canonicalizePeriodRecords(x.periodRecords),
         ])
@@ -1131,6 +1152,9 @@ export default function App() {
           x.skillLevel || '',
           x.project || '',
           x.teamName || '',
+          x.teamLeader || '',
+          x.joinDate || '',
+          x.notes || '',
           x.phone || '',
           x.idCard || '',
           x.paymentMethod || 'BANK',
@@ -1149,6 +1173,7 @@ export default function App() {
           Number(x.salaryByDays || 0),
           x.paymentDate || '',
           Boolean(x.selectedForAttendance),
+          typeof x.sortOrder === 'number' ? x.sortOrder : 0,
           canonicalizeMonthlyAttendance(x.monthlyAttendance),
           canonicalizePeriodRecords(x.periodRecords),
         ])
@@ -1227,6 +1252,8 @@ export default function App() {
     adv: '',
   });
   const isSyncingRef = useRef(false);
+  const manualSyncInFlightRef = useRef<Promise<boolean> | null>(null);
+  const manualSyncQueuedRef = useRef<boolean>(false);
   const activeSyncCountRef = useRef<number>(0);
   const isReloadingFromCloudRef = useRef(false);
   const lastWriteCompletedAtRef = useRef<number>(0);
@@ -1941,25 +1968,27 @@ export default function App() {
         ? mergeRemoteConfigPreservingPeriod(latestConfig, cloudCfg)
         : latestConfig;
 
-      const appliedEmp =
-        cloudEmp && cloudEmp.length > 0
-          ? formatAuthoritativeEmployeesFromRemote(
-              cloudEmp,
-              curM,
-              curY,
-              appliedCfg.standardWorkDays || 26
-            )
-          : latestEmployees;
+      const appliedEmpFromCloud = Boolean(cloudEmp && cloudEmp.length > 0);
+      const appliedEmp = appliedEmpFromCloud
+        ? formatAuthoritativeEmployeesFromRemote(
+            cloudEmp!,
+            curM,
+            curY,
+            appliedCfg.standardWorkDays || 26
+          )
+        : latestEmployees;
 
       const cloudSeaIsOnlyDefaultMock =
         Boolean(cloudSea && cloudSea.length > 0 && isDefaultMockSeasonalWorkerList(cloudSea));
       const localSeaHasRealWorkers =
         latestSeasonal.length > 0 && !isDefaultMockSeasonalWorkerList(latestSeasonal);
 
-      let appliedSea =
+      const appliedSeaFromCloud = Boolean(
         cloudSea && cloudSea.length > 0 && !(cloudSeaIsOnlyDefaultMock && localSeaHasRealWorkers)
-          ? formatAuthoritativeSeasonalFromRemote(cloudSea, curM, curY)
-          : latestSeasonal;
+      );
+      let appliedSea = appliedSeaFromCloud
+        ? formatAuthoritativeSeasonalFromRemote(cloudSea!, curM, curY)
+        : latestSeasonal;
 
       // Bảo vệ chống mất Kỳ lương Tổ Đội khi người dùng bấm F5 ngay lúc đang đồng bộ hoặc gặp lỗi mạng tạm thời
       let pendingTeamToRetry: SeasonalWorker[] = [];
@@ -2021,14 +2050,27 @@ export default function App() {
         localStorage.setItem('payroll_salary_advances', JSON.stringify(effectiveAdvs));
       }
 
-      markCloudPartsAsSynced(
-        appliedCfg,
-        appliedEmp,
-        appliedSea,
-        effectiveTeams,
-        effectiveProjs,
-        effectiveAdvs
-      );
+      // CHỈ đánh dấu phần dữ liệu THỰC SỰ TẢI ĐƯỢC TỪ CLOUD là đã đồng bộ!
+      // Tuyệt đối không đánh dấu danh sách cục bộ (ví dụ 69 thợ trên máy khi Cloud mới có 12 thợ mẫu hoặc lỗi tải) là đã có trên Cloud!
+      const prevCloudParts = lastCloudPartsRef.current;
+      lastCloudPartsRef.current = {
+        initialized:
+          prevCloudParts.initialized ||
+          Boolean(cloudCfg) ||
+          appliedEmpFromCloud ||
+          appliedSeaFromCloud ||
+          cloudTeams !== null ||
+          Boolean(cloudProj && cloudProj.length > 0) ||
+          cloudAdvs !== null,
+        cfg: cloudCfg ? serializeConfigSnapshot(appliedCfg) : prevCloudParts.cfg,
+        emp: appliedEmpFromCloud ? serializeEmployeesSnapshot(appliedEmp) : '',
+        sea: appliedSeaFromCloud ? serializeSeasonalSnapshot(appliedSea) : '',
+        team: cloudTeams !== null ? JSON.stringify(effectiveTeams || []) : prevCloudParts.team,
+        proj: cloudProj && cloudProj.length > 0 ? JSON.stringify(effectiveProjs || []) : prevCloudParts.proj,
+        adv: cloudAdvs !== null ? serializeAdvancesSnapshot(effectiveAdvs) : prevCloudParts.adv,
+      };
+
+      const localHasUnpushedSea = !appliedSeaFromCloud && localSeaHasRealWorkers;
 
       const currentMemorySnapshot = serializeDataSnapshot(
         latestConfig,
@@ -2038,25 +2080,32 @@ export default function App() {
       );
       const newSnapshot = serializeDataSnapshot(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
       if (options?.silent && newSnapshot && newSnapshot === currentMemorySnapshot) {
-        markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
+        if (!localHasUnpushedSea) {
+          markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
+        }
         setCloudSyncStatus((prev) => (prev === 'syncing' ? prev : 'synced'));
         return;
       }
 
-      markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
+      if (!localHasUnpushedSea) {
+        markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
+      } else {
+        hasUnsavedChangesRef.current = true;
+        setHasUnsavedChanges(true);
+      }
 
       if (cloudCfg) {
         configRef.current = appliedCfg;
         setConfig(appliedCfg);
         localStorage.setItem('payroll_company_config', JSON.stringify(appliedCfg));
       }
-      if (cloudEmp && cloudEmp.length > 0) {
+      if (appliedEmpFromCloud) {
         employeesRef.current = appliedEmp;
         setEmployees(appliedEmp);
         localStorage.setItem('payroll_employees', JSON.stringify(appliedEmp));
         localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(appliedEmp));
       }
-      if (cloudSea && cloudSea.length > 0) {
+      if (appliedSeaFromCloud) {
         seasonalWorkersRef.current = appliedSea;
         setSeasonalWorkers(appliedSea);
         localStorage.setItem('payroll_seasonal_workers', JSON.stringify(appliedSea));
@@ -2316,6 +2365,14 @@ export default function App() {
                 configRef.current,
                 employeesRef.current,
                 recovered,
+                reconciledAdvs
+              );
+              markCloudPartsAsSynced(
+                configRef.current,
+                employeesRef.current,
+                recovered,
+                teamWorkersRef.current,
+                projectsRef.current,
                 reconciledAdvs
               );
               saveAllToServer(
@@ -2617,18 +2674,25 @@ export default function App() {
 
     seasonalWorkersRef.current = next;
     setSeasonalWorkers(next);
+    try {
+      localStorage.setItem('payroll_seasonal_workers', JSON.stringify(next));
+    } catch {}
 
     const curM = configRef.current.month || realDateInfo.realMonth;
     const curY = configRef.current.year || realDateInfo.realYear;
     const mStr = String(curM).padStart(2, '0');
     const curMonthKey = `${curY}-${mStr}`;
     if (finalWorker.code && finalWorker.payrollCycleType !== 'TEAM') {
-      try {
-        localStorage.setItem(
-          `pncons_mobile_days_${finalWorker.code}_${curY}_${curM}`,
-          JSON.stringify(finalWorker.monthlyAttendance?.[curMonthKey]?.days || {})
-        );
-      } catch {}
+      const nextDaysObj = finalWorker.monthlyAttendance?.[curMonthKey]?.days || {};
+      const callerTouchedCurMonth = Boolean(updated.monthlyAttendance?.[curMonthKey]);
+      if (Object.keys(nextDaysObj).length > 0 || callerTouchedCurMonth) {
+        try {
+          localStorage.setItem(
+            `pncons_mobile_days_${finalWorker.code}_${curY}_${curM}`,
+            JSON.stringify(nextDaysObj)
+          );
+        } catch {}
+      }
     }
 
     // Đồng bộ 2 chiều: nếu người dùng nhập/sửa trực tiếp tiền Tạm ứng của thợ (tại 2.1 Sửa thợ hoặc 2.3 Bản Lương Tổ Đội), tự động tạo/cập nhật phiếu trong salaryAdvances để ghi lên bảng salary_advances khi nhấn Lưu Data
@@ -2652,29 +2716,35 @@ export default function App() {
     );
   };
 
-  // Thêm mới công nhân thời vụ (chỉ cập nhật trên giao diện, chờ nhấn "Lưu Data")
+  // Thêm mới công nhân thời vụ (cập nhật đồng bộ tức thời vào ref & localStorage để Lưu Data lấy ngay lập tức)
   const handleAddSeasonalWorker = (newWorker: SeasonalWorker) => {
     markUnsaved();
     pendingDeletedSeaRef.current.removedKeys.push(
       ...[newWorker.id, newWorker.code].filter(Boolean).map((k) => String(k).trim())
     );
     const recalculated = recomputeSeasonal(newWorker);
-    setSeasonalWorkers((prev) => {
-      const maxOrder = prev.reduce((max, w) => Math.max(max, w.sortOrder || 0), 0);
-      const workerWithOrder: SeasonalWorker = {
-        ...recalculated,
-        sortOrder: recalculated.sortOrder || maxOrder + 1,
-      };
-      const next = [...prev, workerWithOrder];
-      seasonalWorkersRef.current = next;
-      return next;
-    });
+    const prev = seasonalWorkersRef.current;
+    const maxOrder = prev.reduce((max, w) => Math.max(max, w.sortOrder || 0), 0);
+    const workerWithOrder: SeasonalWorker = {
+      ...recalculated,
+      sortOrder: recalculated.sortOrder || maxOrder + 1,
+      updatedAt: Date.now(),
+    };
+    const next = [...prev, workerWithOrder];
+    seasonalWorkersRef.current = next;
+    setSeasonalWorkers(next);
+    try {
+      localStorage.setItem('payroll_seasonal_workers', JSON.stringify(next));
+    } catch {}
   };
 
   const handleReorderSeasonalWorkers = (reordered: SeasonalWorker[]) => {
     markUnsaved();
     seasonalWorkersRef.current = reordered;
     setSeasonalWorkers(reordered);
+    try {
+      localStorage.setItem('payroll_seasonal_workers', JSON.stringify(reordered));
+    } catch {}
   };
 
   // Xóa công nhân thời vụ (chờ nhấn "Lưu Data" mới thực thi lưu/xóa vĩnh viễn)
@@ -2704,6 +2774,9 @@ export default function App() {
 
     seasonalWorkersRef.current = filtered;
     setSeasonalWorkers(filtered);
+    try {
+      localStorage.setItem('payroll_seasonal_workers', JSON.stringify(filtered));
+    } catch {}
   };
 
   // Xóa hàng loạt công nhân thời vụ (chờ nhấn "Lưu Data")
@@ -2728,6 +2801,9 @@ export default function App() {
 
     seasonalWorkersRef.current = filtered;
     setSeasonalWorkers(filtered);
+    try {
+      localStorage.setItem('payroll_seasonal_workers', JSON.stringify(filtered));
+    } catch {}
   };
 
   // Xóa toàn bộ công nhân thời vụ (chờ nhấn "Lưu Data")
@@ -2772,66 +2848,83 @@ export default function App() {
     });
 
     const prevList = employeesRef.current;
-    const nextList = prevList.map((emp) => {
-      if (emp.id === recalculated.id || emp.code === recalculated.code) {
-        const mergedMonthly = {
-          ...(emp.monthlyAttendance || {}),
-          ...(recalculated.monthlyAttendance || {}),
-        };
+    let matchIdx = prevList.findIndex(
+      (emp) => recalculated.id && String(emp.id) === String(recalculated.id)
+    );
+    if (matchIdx === -1 && recalculated.code) {
+      matchIdx = prevList.findIndex((emp) => String(emp.code) === String(recalculated.code));
+    }
 
-        // Nếu số công / OT / nghỉ phép của tháng hiện tại thay đổi nhưng chưa có hoặc lệch với monthlyAttendance[curMonthKey], tự động đồng bộ chuẩn
-        const existingCurRec = mergedMonthly[curMonthKey];
-        const recWork = Number(existingCurRec?.totalWorkDays || 0);
-        const recOt = Number(existingCurRec?.totalOtHours || 0);
-        const targetWork = Number(recalculated.actualWorkDays || 0);
-        const targetOt = Number(recalculated.overtimeHours || 0);
-        const callerProvidedCurMonth = Boolean(updated.monthlyAttendance?.[curMonthKey]);
+    const nextList = [...prevList];
+    if (matchIdx !== -1) {
+      const emp = nextList[matchIdx];
+      const mergedMonthly = {
+        ...(emp.monthlyAttendance || {}),
+        ...(recalculated.monthlyAttendance || {}),
+      };
 
-        if (!callerProvidedCurMonth && (targetWork !== recWork || targetOt !== recOt)) {
-          mergedMonthly[curMonthKey] = buildMonthlyAttendanceRecord(
-            curM,
-            curY,
-            targetWork,
-            targetOt,
-            Number(recalculated.paidLeaveDays || 0),
-            Number(recalculated.unpaidLeaveDays || 0),
-            true
-          );
-        }
+      // Nếu số công / OT / nghỉ phép của tháng hiện tại thay đổi nhưng chưa có hoặc lệch với monthlyAttendance[curMonthKey], tự động đồng bộ chuẩn
+      const existingCurRec = mergedMonthly[curMonthKey];
+      const recWork = Number(existingCurRec?.totalWorkDays || 0);
+      const recOt = Number(existingCurRec?.totalOtHours || 0);
+      const targetWork = Number(recalculated.actualWorkDays || 0);
+      const targetOt = Number(recalculated.overtimeHours || 0);
+      const callerProvidedCurMonth = Boolean(updated.monthlyAttendance?.[curMonthKey]);
 
-        return {
-          ...emp,
-          ...recalculated,
-          updatedAt: nowTs,
-          monthlyAttendance: mergedMonthly,
-          periodRecords: {
-            ...(emp.periodRecords || {}),
-            ...(recalculated.periodRecords || {}),
-          },
-        };
+      if (!callerProvidedCurMonth && (targetWork !== recWork || targetOt !== recOt)) {
+        mergedMonthly[curMonthKey] = buildMonthlyAttendanceRecord(
+          curM,
+          curY,
+          targetWork,
+          targetOt,
+          Number(recalculated.paidLeaveDays || 0),
+          Number(recalculated.unpaidLeaveDays || 0),
+          true
+        );
       }
-      return emp;
-    });
+
+      nextList[matchIdx] = {
+        ...emp,
+        ...recalculated,
+        updatedAt: nowTs,
+        monthlyAttendance: mergedMonthly,
+        periodRecords: {
+          ...(emp.periodRecords || {}),
+          ...(recalculated.periodRecords || {}),
+        },
+      };
+    } else {
+      nextList.push({
+        ...recalculated,
+        updatedAt: nowTs,
+      });
+    }
 
     employeesRef.current = nextList;
     setEmployees(nextList);
+    try {
+      const curMStr = String(curM).padStart(2, '0');
+      localStorage.setItem('payroll_employees', JSON.stringify(nextList));
+      localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(nextList));
+    } catch {}
 
-    const matchedUpdatedEmp = nextList.find(
-      (e) => e.id === recalculated.id || e.code === recalculated.code
-    );
+    const matchedUpdatedEmp =
+      matchIdx !== -1 ? nextList[matchIdx] : nextList[nextList.length - 1];
     if (matchedUpdatedEmp?.code) {
-      try {
-        localStorage.setItem(
-          `pncons_mobile_days_${matchedUpdatedEmp.code}_${curY}_${curM}`,
-          JSON.stringify(matchedUpdatedEmp.monthlyAttendance?.[curMonthKey]?.days || {})
-        );
-      } catch {}
+      const nextDaysObj = matchedUpdatedEmp.monthlyAttendance?.[curMonthKey]?.days || {};
+      const callerTouchedCurMonth = Boolean(updated.monthlyAttendance?.[curMonthKey]);
+      if (Object.keys(nextDaysObj).length > 0 || callerTouchedCurMonth) {
+        try {
+          localStorage.setItem(
+            `pncons_mobile_days_${matchedUpdatedEmp.code}_${curY}_${curM}`,
+            JSON.stringify(nextDaysObj)
+          );
+        } catch {}
+      }
     }
 
     // Đồng bộ 2 chiều: nếu người dùng nhập/sửa trực tiếp tiền Tạm ứng trong hồ sơ NV chính thức, tự động tạo/cập nhật phiếu trong salaryAdvances
     if (updated.advancePayment !== undefined) {
-      const curM = configRef.current.month || realDateInfo.realMonth;
-      const curY = configRef.current.year || realDateInfo.realYear;
       syncDirectWorkerAdvanceIntoList(
         'PERMANENT',
         updated.id,
@@ -2846,7 +2939,7 @@ export default function App() {
     }
   };
 
-  // Thêm nhân viên chính thức (cập nhật đồng bộ vào employeesRef.current, chờ nhấn "Lưu Data")
+  // Thêm nhân viên chính thức (cập nhật đồng bộ tức thời vào ref & localStorage)
   const handleAddEmployee = (newEmp: Employee) => {
     const nowTs = Date.now();
     markUnsaved();
@@ -2860,9 +2953,16 @@ export default function App() {
     const nextList = [...employeesRef.current, recalculated];
     employeesRef.current = nextList;
     setEmployees(nextList);
+    try {
+      const curM = configRef.current.month || realDateInfo.realMonth;
+      const curY = configRef.current.year || realDateInfo.realYear;
+      const curMStr = String(curM).padStart(2, '0');
+      localStorage.setItem('payroll_employees', JSON.stringify(nextList));
+      localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(nextList));
+    } catch {}
   };
 
-  // Xóa nhân viên chính thức (chờ nhấn "Lưu Data")
+  // Xóa nhân viên chính thức (cập nhật tức thời vào ref & localStorage)
   const handleDeleteEmployee = (id: string) => {
     markUnsaved();
     const strId = String(id).trim();
@@ -2892,12 +2992,19 @@ export default function App() {
 
     employeesRef.current = filtered;
     setEmployees(filtered);
+    try {
+      const curM = configRef.current.month || realDateInfo.realMonth;
+      const curY = configRef.current.year || realDateInfo.realYear;
+      const curMStr = String(curM).padStart(2, '0');
+      localStorage.setItem('payroll_employees', JSON.stringify(filtered));
+      localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(filtered));
+    } catch {}
   };
 
   // =========================================================================
-  // HÀM LƯU DATA CHÍNH THỨC DUY NHẤT (CHỈ CHẠY KHI NGƯỜNG DÙNG NHẤN "LƯU DATA")
+  // HÀM LƯU DATA CHÍNH THỨC DUY NHẤT (CHẠY TUẦN TỰ CÓ HÀNG ĐỢI - KHÔNG BAO GIỜ XUNG ĐỘT GHI ĐÈ)
   // =========================================================================
-  const handleManualForceSync = async () => {
+  const runSingleManualSync = async (): Promise<boolean> => {
     lastLocalEditAtRef.current = Date.now();
     Object.keys(singleWorkerSyncTimersRef.current).forEach((k) => {
       if (singleWorkerSyncTimersRef.current[k]) {
@@ -2906,6 +3013,35 @@ export default function App() {
       }
     });
     beginSyncTask(true);
+
+    // Chụp bản sao danh sách xóa chờ tại thời điểm bắt đầu lượt lưu và làm rỗng ref ngay để không mất thao tác xóa mới phát sinh giữa chừng
+    const seaPending = {
+      ids: [...pendingDeletedSeaRef.current.ids],
+      codes: [...pendingDeletedSeaRef.current.codes],
+      removedKeys: [...pendingDeletedSeaRef.current.removedKeys],
+      clearAll: pendingDeletedSeaRef.current.clearAll,
+      resetDeleted: pendingDeletedSeaRef.current.resetDeleted,
+    };
+    const empPending = {
+      items: [...pendingDeletedEmpRef.current.items],
+      deletedStorageKeys: [...pendingDeletedEmpRef.current.deletedStorageKeys],
+      removedKeys: [...pendingDeletedEmpRef.current.removedKeys],
+      resetDeleted: pendingDeletedEmpRef.current.resetDeleted,
+    };
+    pendingDeletedSeaRef.current = {
+      ids: [],
+      codes: [],
+      removedKeys: [],
+      clearAll: false,
+      resetDeleted: false,
+    };
+    pendingDeletedEmpRef.current = {
+      items: [],
+      deletedStorageKeys: [],
+      removedKeys: [],
+      resetDeleted: false,
+    };
+
     try {
       const saveStamp = Date.now();
       const latestCfg = configRef.current;
@@ -2928,7 +3064,6 @@ export default function App() {
       employeesRef.current = latestEmps;
 
       // 1. Lưu danh sách các khóa đã xóa/khôi phục vào LocalStorage
-      const seaPending = pendingDeletedSeaRef.current;
       if (seaPending.resetDeleted) {
         localStorage.removeItem(DELETED_SEA_STORAGE_KEY);
       }
@@ -2939,7 +3074,6 @@ export default function App() {
         addDeletedKeys(DELETED_SEA_STORAGE_KEY, [...seaPending.ids, ...seaPending.codes]);
       }
 
-      const empPending = pendingDeletedEmpRef.current;
       if (empPending.resetDeleted) {
         localStorage.removeItem(DELETED_EMP_STORAGE_KEY);
       }
@@ -3008,30 +3142,34 @@ export default function App() {
         );
       }
 
-      // Tính toán chính xác những bảng thực sự thay đổi để đẩy DELTA SIÊU TỐC (~0.25s thay vì đẩy lại toàn bộ 8 bảng!)
+      // Khi người dùng Lưu Data hoặc Thêm/Sửa nhân viên: LUÔN ghi xác thực cả bảng employees và seasonal_workers lên Supabase (không bao giờ bỏ sót vì cache delta cũ)
       const nextCfgSnap = serializeConfigSnapshot(cfgToSync);
-      const nextEmpSnap = serializeEmployeesSnapshot(latestEmps);
-      const nextSeaSnap = serializeSeasonalSnapshot(latestSeas);
       const nextTeamSnap = JSON.stringify(latestTeams || []);
       const nextProjSnap = JSON.stringify(latestProjects || []);
       const nextAdvSnap = serializeAdvancesSnapshot(latestAdvances);
 
       const prevCloud = lastCloudPartsRef.current;
       const isFirstCloudPush = !prevCloud.initialized;
-      const empChanged = isFirstCloudPush || nextEmpSnap !== prevCloud.emp || empPending.items.length > 0;
-      const seaChanged =
-        isFirstCloudPush ||
-        nextSeaSnap !== prevCloud.sea ||
-        seaPending.clearAll ||
-        seaPending.ids.length > 0 ||
-        seaPending.codes.length > 0;
+      const hasSeaExplicitDelete =
+        seaPending.clearAll || seaPending.ids.length > 0 || seaPending.codes.length > 0;
+      const hasEmpExplicitDelete = empPending.items.length > 0;
+
+      // Nếu danh sách thời vụ cục bộ vẫn chỉ là 12 thợ mẫu mặc định (chưa tải dữ liệu thật) thì không đẩy 12 thợ mẫu đè lên Cloud
+      const skipMockSeaPush =
+        isDefaultMockSeasonalWorkerList(latestSeas) &&
+        !seaPending.clearAll &&
+        !seaPending.resetDeleted &&
+        seaPending.ids.length === 0 &&
+        seaPending.codes.length === 0 &&
+        !prevCloud.initialized;
+
+      const empChanged = latestEmps.length > 0 || hasEmpExplicitDelete;
+      const seaChanged = !skipMockSeaPush && (latestSeas.length > 0 || hasSeaExplicitDelete);
       const teamChanged = isFirstCloudPush || nextTeamSnap !== prevCloud.team;
       const projChanged = isFirstCloudPush || nextProjSnap !== prevCloud.proj;
       const advChanged = isFirstCloudPush || nextAdvSnap !== prevCloud.adv;
 
-      markSnapshotAsSaved(cfgToSync, latestEmps, latestSeas, latestAdvances);
-
-      // 3 & 4. Chạy SONG SONG lưu Máy chủ Backend + đẩy Delta lên Supabase Cloud (không chờ tuần tự!)
+      // 3 & 4. Chạy SONG SONG lưu Máy chủ Backend + đẩy lên Supabase Cloud
       let cloudSyncErrorMsg: string | null = null;
       const changedTableNames: string[] = [];
       if (nextCfgSnap !== prevCloud.cfg) changedTableNames.push('company_config');
@@ -3094,11 +3232,13 @@ export default function App() {
           empChanged
             ? syncEmployeesToSupabase(latestEmps, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
+                allowDeleteMissing: hasEmpExplicitDelete,
               })
             : Promise.resolve(okRes),
           seaChanged
             ? syncSeasonalWorkersToSupabase(latestSeas, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
+                allowDeleteMissing: hasSeaExplicitDelete,
               })
             : Promise.resolve(okRes),
           teamChanged
@@ -3119,9 +3259,9 @@ export default function App() {
           !advRes.success
         ) {
           cloudSyncErrorMsg =
-            advRes.error ||
-            empRes.error ||
             seaRes.error ||
+            empRes.error ||
+            advRes.error ||
             teamRes.error ||
             projRes.error ||
             cfgRes.error ||
@@ -3164,52 +3304,80 @@ export default function App() {
 
       await Promise.all([serverSavePromise, supabaseDeltaPromise]);
 
-      // Reset danh sách xóa chờ và đánh dấu đã lưu sạch sẽ
-      pendingDeletedSeaRef.current = {
-        ids: [],
-        codes: [],
-        removedKeys: [],
-        clearAll: false,
-        resetDeleted: false,
-      };
-      pendingDeletedEmpRef.current = {
-        items: [],
-        deletedStorageKeys: [],
-        removedKeys: [],
-        resetDeleted: false,
-      };
-      if (!cloudSyncErrorMsg) {
-        hasUnsavedChangesRef.current = false;
-        setHasUnsavedChanges(false);
-        try {
-          localStorage.removeItem('pncons_pending_team_batch_workers_v1');
-        } catch {}
+      if (cloudSyncErrorMsg) {
+        // Nếu đồng bộ lỗi, hoàn trả lại hàng đợi xóa chờ & giữ trạng thái Chưa lưu để người dùng thử lại
+        if (seaPending.ids.length > 0) pendingDeletedSeaRef.current.ids.push(...seaPending.ids);
+        if (seaPending.codes.length > 0) pendingDeletedSeaRef.current.codes.push(...seaPending.codes);
+        if (seaPending.clearAll) pendingDeletedSeaRef.current.clearAll = true;
+        if (empPending.items.length > 0) pendingDeletedEmpRef.current.items.push(...empPending.items);
+        hasUnsavedChangesRef.current = true;
+        setHasUnsavedChanges(true);
+        notifyCrossTab();
+        endSyncTask('error');
+        setSaveToastMessage(`Đã lưu trên máy nhưng lỗi ghi Supabase Cloud: ${cloudSyncErrorMsg}`);
+        setTimeout(() => setSaveToastMessage(null), 9000);
+        return false;
       }
+
+      markSnapshotAsSaved(cfgToSync, latestEmps, latestSeas, latestAdvances);
+      hasUnsavedChangesRef.current = false;
+      setHasUnsavedChanges(false);
+      try {
+        localStorage.removeItem('pncons_pending_team_batch_workers_v1');
+      } catch {}
 
       notifyCrossTab();
-
-      if (cloudSyncErrorMsg) {
-        endSyncTask('error');
-        setSaveToastMessage(`Đã lưu trên máy nhưng lỗi đồng bộ Cloud: ${cloudSyncErrorMsg}`);
-        setTimeout(() => setSaveToastMessage(null), 5000);
-      } else {
-        endSyncTask('synced');
-        const nowTime = getLastSyncedTime() || getServerLastSyncedTime() || new Date().toLocaleTimeString('vi-VN');
-        setLastSyncedText(nowTime);
-        setSaveToastMessage(
-          isSupabaseConfigured()
-            ? `✓ Đã lưu Data & đồng bộ Supabase Cloud thành công lúc ${nowTime}!`
-            : `✓ Đã lưu Data thành công lúc ${nowTime}!`
-        );
-        setTimeout(() => {
-          setSaveToastMessage((prev) => (prev?.includes(nowTime) ? null : prev));
-        }, 4000);
-      }
-    } catch {
+      endSyncTask('synced');
+      const nowTime = getLastSyncedTime() || getServerLastSyncedTime() || new Date().toLocaleTimeString('vi-VN');
+      setLastSyncedText(nowTime);
+      setSaveToastMessage(
+        isSupabaseConfigured()
+          ? `✓ Đã lưu & đồng bộ ${latestEmps.length} NV + ${latestSeas.length} thợ lên Supabase Cloud lúc ${nowTime}!`
+          : `✓ Đã lưu Data thành công lúc ${nowTime}!`
+      );
+      setTimeout(() => {
+        setSaveToastMessage((prev) => (prev?.includes(nowTime) ? null : prev));
+      }, 4500);
+      return true;
+    } catch (err: any) {
+      if (seaPending.ids.length > 0) pendingDeletedSeaRef.current.ids.push(...seaPending.ids);
+      if (seaPending.codes.length > 0) pendingDeletedSeaRef.current.codes.push(...seaPending.codes);
+      if (empPending.items.length > 0) pendingDeletedEmpRef.current.items.push(...empPending.items);
+      hasUnsavedChangesRef.current = true;
+      setHasUnsavedChanges(true);
       endSyncTask('error');
-      setSaveToastMessage('Đã lưu Data vào trình duyệt (Có lỗi kết nối máy chủ từ xa)!');
-      setTimeout(() => setSaveToastMessage(null), 4000);
+      setSaveToastMessage(
+        `Đã lưu trên trình duyệt nhưng lỗi kết nối máy chủ: ${err?.message || 'Kiểm tra mạng'}`
+      );
+      setTimeout(() => setSaveToastMessage(null), 7000);
+      return false;
     }
+  };
+
+  const handleManualForceSync = async (): Promise<boolean> => {
+    if (manualSyncInFlightRef.current) {
+      manualSyncQueuedRef.current = true;
+      await manualSyncInFlightRef.current;
+      if (!manualSyncQueuedRef.current) {
+        return !hasUnsavedChangesRef.current;
+      }
+    }
+
+    let lastOk = true;
+    do {
+      manualSyncQueuedRef.current = false;
+      const runPromise = runSingleManualSync();
+      manualSyncInFlightRef.current = runPromise;
+      try {
+        lastOk = await runPromise;
+      } finally {
+        if (manualSyncInFlightRef.current === runPromise) {
+          manualSyncInFlightRef.current = null;
+        }
+      }
+    } while (manualSyncQueuedRef.current);
+
+    return lastOk;
   };
 
   // Chuyển đổi Tháng/Năm đồng bộ toàn diện cho Bản Chấm Công và Bản Lương (CHỈ ĐỔI KỲ ĐANG XEM, KHÔNG GÂY AUTO-SAVE)
@@ -3341,6 +3509,10 @@ export default function App() {
     });
     employeesRef.current = normalizedList;
     setEmployees(normalizedList);
+    try {
+      localStorage.setItem('payroll_employees', JSON.stringify(normalizedList));
+      localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(normalizedList));
+    } catch {}
   };
 
   const handleResetDefault = () => {

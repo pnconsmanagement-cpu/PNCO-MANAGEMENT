@@ -4911,6 +4911,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         onSave={(savedEmp) => {
           onUpdateEmployee(savedEmp);
           setEditingEmployee(null);
+          if (onSavePayrollToCloud) {
+            void Promise.resolve(onSavePayrollToCloud()).catch(() => {});
+          }
         }}
         existingCodes={employees.map((e) => e.code)}
         config={config}

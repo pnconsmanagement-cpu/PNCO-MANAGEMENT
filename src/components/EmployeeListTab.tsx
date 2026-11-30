@@ -60,7 +60,7 @@ interface EmployeeListTabProps {
   onGoToAttendance: () => void;
   onGoToSeasonalWorkers?: () => void;
   onResetDefault?: () => void;
-  onSaveData?: () => Promise<void> | void;
+  onSaveData?: () => Promise<boolean | void> | boolean | void;
   hasUnsavedChanges?: boolean;
   isSavingData?: boolean;
 }
@@ -734,6 +734,9 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
     };
 
     onUpdateEmployee(updatedEmp);
+    if (onSaveData) {
+      void Promise.resolve(onSaveData()).catch(() => {});
+    }
     showToast(`Đã áp dụng mức lương mới và ban hành Phụ lục HĐ cho ${target.fullName}!`);
   };
 
@@ -787,8 +790,10 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
             <button
               type="button"
               onClick={async () => {
-                await onSaveData();
-                showToast('Đã lưu Data danh sách nhân viên chính thức thành công!');
+                const ok = await onSaveData();
+                if (ok !== false) {
+                  showToast('Đã lưu Data danh sách nhân viên chính thức thành công!');
+                }
               }}
               disabled={isSavingData}
               className={`px-3.5 py-2 font-black text-xs rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 ${
@@ -1373,17 +1378,23 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
           onSave={(savedEmp) => {
             if (editingEmployee) {
               onUpdateEmployee(savedEmp);
-              showToast(`Đã cập nhật hồ sơ nhân viên ${savedEmp.fullName} thành công!`);
+              showToast(`Đang ghi cập nhật hồ sơ nhân viên ${savedEmp.fullName}...`);
             } else {
               onAddEmployee(savedEmp);
-              showToast(`Đã thêm mới nhân viên ${savedEmp.fullName} thành công!`);
+              showToast(`Đang ghi nhân viên mới ${savedEmp.fullName}...`);
             }
             setIsModalOpen(false);
             setEditingEmployee(null);
+            if (onSaveData) {
+              void Promise.resolve(onSaveData()).catch(() => {});
+            }
           }}
           onDelete={(id) => {
             onDeleteEmployee(id);
-            showToast('Đã xóa nhân viên thành công!');
+            showToast('Đang xóa & đồng bộ nhân viên...');
+            if (onSaveData) {
+              void Promise.resolve(onSaveData()).catch(() => {});
+            }
           }}
           initialData={editingEmployee}
           employee={editingEmployee}
@@ -1443,7 +1454,10 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
                 onClick={() => {
                   onDeleteEmployee(employeeToDelete.id);
                   setEmployeeToDelete(null);
-                  showToast('Đã xóa nhân viên thành công!');
+                  showToast('Đang xóa & đồng bộ nhân viên...');
+                  if (onSaveData) {
+                    void Promise.resolve(onSaveData()).catch(() => {});
+                  }
                 }}
                 className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition cursor-pointer"
               >

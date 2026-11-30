@@ -737,7 +737,7 @@ export const loadCompanyConfigFromSupabase = async (): Promise<CompanyConfig | n
 export const syncEmployeesToSupabase = async (
   employees: Employee[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean }
+  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -882,23 +882,31 @@ export const syncEmployeesToSupabase = async (
       };
     });
 
-    // Đảm bảo không có 2 phần tử nào trùng id trong payload
+    // Đảm bảo không có 2 phần tử nào trùng id hoặc code trong payload (tránh lỗi Postgres ON CONFLICT DO UPDATE cannot affect row a second time)
     const usedIds = new Set<string>();
-    payload.forEach((p) => {
+    const usedCodes = new Set<string>();
+    payload.forEach((p, idx) => {
+      if (usedCodes.has(p.code)) {
+        let suffix = idx + 1;
+        while (usedCodes.has(`PNC${String(suffix).padStart(4, '0')}`)) {
+          suffix++;
+        }
+        p.code = `PNC${String(suffix).padStart(4, '0')}`;
+        p.employee_data.code = p.code;
+      }
+      usedCodes.add(p.code);
+
       if (usedIds.has(p.id)) {
-        p.id = p.code;
-        p.employee_data.id = p.code;
+        p.id = usedIds.has(p.code) ? `${p.code}_${idx + 1}` : p.code;
+        p.employee_data.id = p.id;
       }
       usedIds.add(p.id);
     });
 
     // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert employees (giữ đồng nhất dấu thời gian với employee_data)
     const attPayloads: any[] = [];
-    const activeEmpAttIds = new Set<string>();
-    const empCodeSet = new Set<string>();
     const saveIsoNow = new Date().toISOString();
     payload.forEach((p) => {
-      empCodeSet.add(p.code);
       const emp = p.employee_data;
       if (emp?.monthlyAttendance) {
         Object.entries(emp.monthlyAttendance).forEach(([, mRec]) => {
@@ -913,7 +921,6 @@ export const syncEmployeesToSupabase = async (
                 ? mRec.lastSubmittedAt
                 : saveIsoNow;
             mRec.lastSubmittedAt = recIso;
-            activeEmpAttIds.add(canonicalAttId);
             attPayloads.push({
               id: canonicalAttId,
               worker_type: 'PERMANENT',
@@ -932,19 +939,29 @@ export const syncEmployeesToSupabase = async (
         });
       }
     });
+    // Chỉ dọn bản ghi chấm công trùng lặp thật sự (TUYỆT ĐỐI KHÔNG xóa attendance_records của các tháng khác!)
     const staleEmpAttIds = [...duplicateEmpAttIds];
-    existingAttMap.forEach((attId, mapKey) => {
-      const wCode = mapKey.split('_')[0];
-      if (empCodeSet.has(wCode) && !activeEmpAttIds.has(attId)) {
-        staleEmpAttIds.push(attId);
-      }
+
+    const payloadIdByCode = new Map<string, string>();
+    const payloadIds = new Set<string>();
+    payload.forEach((p) => {
+      payloadIds.add(p.id);
+      if (p.code) payloadIdByCode.set(p.code, p.id);
     });
 
+    // CHỐNG XÓA NHẦM DỮ LIỆU KHI ĐỒNG BỘ SONG SONG:
+    // Chỉ xóa dòng cũ trên Supabase nếu:
+    // (1) Trùng mã (code) nhưng khác ID (cần dọn để tránh lỗi UNIQUE code), HOẶC
+    // (2) Người dùng thực sự bấm Xóa nhân viên (options.allowDeleteMissing === true).
     const staleIdsToDelete: string[] = [];
     existingById.forEach((row: any, rowId: string) => {
       const rowCode = String(row.code || '').trim();
       const isExactPairInPayload = payload.some((p) => p.id === rowId && p.code === rowCode);
-      if (!isExactPairInPayload) {
+      if (isExactPairInPayload) return;
+      const codeOwnerId = rowCode ? payloadIdByCode.get(rowCode) : undefined;
+      const hasCodeCollision = Boolean(codeOwnerId && codeOwnerId !== rowId);
+      const isMissingOnExplicitDelete = Boolean(options?.allowDeleteMissing) && !payloadIds.has(rowId);
+      if (hasCodeCollision || isMissingOnExplicitDelete) {
         staleIdsToDelete.push(rowId);
       }
     });
@@ -962,17 +979,26 @@ export const syncEmployeesToSupabase = async (
 
     const syncEmpAttPromise = upsertAttendanceRecordsSafe(client, attPayloads);
 
+    const checkUpsertVerified = (res: { data: any; error: any }): any => {
+      if (res.error) return res.error;
+      if (payload.length > 0 && Array.isArray(res.data) && res.data.length === 0) {
+        return { message: 'Supabase không ghi nhận dòng nào ở bảng employees (kiểm tra RLS Policy cho phép INSERT/UPDATE).' };
+      }
+      return null;
+    };
+
     const [empUpsertRes] = await Promise.all([
-      client.from('employees').upsert(payload, { onConflict: 'id' }),
+      client.from('employees').upsert(payload, { onConflict: 'id' }).select('id'),
       syncEmpAttPromise,
     ]);
-    let error = empUpsertRes.error;
+    let error = checkUpsertVerified(empUpsertRes);
 
     if (error) {
-      const retryByCode = await client.from('employees').upsert(payload, {
-        onConflict: 'code',
-      });
-      error = retryByCode.error;
+      const retryByCode = await client
+        .from('employees')
+        .upsert(payload, { onConflict: 'code' })
+        .select('id');
+      error = checkUpsertVerified(retryByCode);
     }
 
     if (error) {
@@ -988,14 +1014,107 @@ export const syncEmployeesToSupabase = async (
         employee_data: p.employee_data,
         updated_at: p.updated_at,
       }));
-      let { error: minErr } = await client.from('employees').upsert(minimalPayload, {
-        onConflict: 'id',
-      });
+      let minErr = checkUpsertVerified(
+        await client.from('employees').upsert(minimalPayload, { onConflict: 'id' }).select('id')
+      );
       if (minErr) {
-        const retryMinCode = await client.from('employees').upsert(minimalPayload, {
-          onConflict: 'code',
-        });
-        minErr = retryMinCode.error;
+        minErr = checkUpsertVerified(
+          await client.from('employees').upsert(minimalPayload, { onConflict: 'code' }).select('id')
+        );
+      }
+      if (minErr) {
+        console.warn('Sync employees minimal payload failed, trying ultra-minimal payload:', minErr.message);
+        const ultraMinimalPayload = payload.map((p) => ({
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          employee_data: p.employee_data,
+          updated_at: p.updated_at,
+        }));
+        let ultraRes = await client
+          .from('employees')
+          .upsert(ultraMinimalPayload, { onConflict: 'id' })
+          .select('id');
+        if (checkUpsertVerified(ultraRes)) {
+          ultraRes = await client
+            .from('employees')
+            .upsert(ultraMinimalPayload, { onConflict: 'code' })
+            .select('id');
+        }
+        minErr = checkUpsertVerified(ultraRes);
+      }
+      if (minErr) {
+        const barePayload = payload.map((p) => ({
+          id: p.id,
+          code: p.code,
+          employee_data: p.employee_data,
+          updated_at: p.updated_at,
+        }));
+        const bareRes = await client
+          .from('employees')
+          .upsert(barePayload, { onConflict: 'id' })
+          .select('id');
+        minErr = checkUpsertVerified(bareRes);
+      }
+      if (minErr) {
+        // Dự phòng cuối cùng: ghi từng nhân viên để 1 bản ghi xung đột không chặn các nhân viên khác
+        let firstRowErr: any = null;
+        for (const p of payload) {
+          const ultraRow = {
+            id: p.id,
+            code: p.code,
+            name: p.name,
+            employee_data: p.employee_data,
+            updated_at: p.updated_at,
+          };
+          const rowRes = await client.from('employees').upsert(ultraRow, { onConflict: 'id' }).select('id');
+          if (rowRes.error || (Array.isArray(rowRes.data) && rowRes.data.length === 0)) {
+            const byCodeRes = await client.from('employees').upsert(ultraRow, { onConflict: 'code' }).select('id');
+            if (byCodeRes.error || (Array.isArray(byCodeRes.data) && byCodeRes.data.length === 0)) {
+              const updRes = await client
+                .from('employees')
+                .update({ employee_data: p.employee_data, updated_at: p.updated_at })
+                .eq('code', p.code)
+                .select('id');
+              if (updRes.error || !Array.isArray(updRes.data) || updRes.data.length === 0) {
+                const insRes = await client
+                  .from('employees')
+                  .insert({
+                    id: p.id,
+                    code: p.code,
+                    name: p.name,
+                    employee_data: p.employee_data,
+                    updated_at: p.updated_at,
+                  })
+                  .select('id');
+                if (insRes.error || (Array.isArray(insRes.data) && insRes.data.length === 0)) {
+                  const bareInsRes = await client
+                    .from('employees')
+                    .insert({
+                      id: p.id,
+                      code: p.code,
+                      employee_data: p.employee_data,
+                      updated_at: p.updated_at,
+                    })
+                    .select('id');
+                  if (bareInsRes.error && !firstRowErr) {
+                    firstRowErr = bareInsRes.error;
+                  } else if (
+                    !bareInsRes.error &&
+                    Array.isArray(bareInsRes.data) &&
+                    bareInsRes.data.length === 0 &&
+                    !firstRowErr
+                  ) {
+                    firstRowErr = {
+                      message: 'Supabase từ chối ghi bảng employees (kiểm tra RLS Policy INSERT/UPDATE).',
+                    };
+                  }
+                }
+              }
+            }
+          }
+        }
+        minErr = firstRowErr;
       }
       error = minErr;
     }
@@ -1187,7 +1306,7 @@ export const loadEmployeesFromSupabase = async (
 export const syncSeasonalWorkersToSupabase = async (
   workers: SeasonalWorker[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean }
+  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -1467,11 +1586,26 @@ export const syncSeasonalWorkersToSupabase = async (
       }
     });
 
+    const payloadIdByCode = new Map<string, string>();
+    const payloadIds = new Set<string>();
+    payload.forEach((p) => {
+      payloadIds.add(p.id);
+      if (p.code) payloadIdByCode.set(p.code, p.id);
+    });
+
+    // CHỐNG XÓA NHẦM CÔNG NHÂN MỚI THÊM KHI LƯU SONG SONG HOẶC DỮ LIỆU CHƯA TẢI ĐỦ:
+    // Chỉ xóa dòng cũ trên bảng seasonal_workers nếu:
+    // (1) Trùng mã (code) nhưng khác ID (cần dọn để tránh lỗi UNIQUE code khi upsert), HOẶC
+    // (2) Người dùng thực sự bấm Xóa công nhân (options.allowDeleteMissing === true).
     const staleIds: string[] = [];
     existingById.forEach((row: any, rowId: string) => {
       const rowCode = String(row.code || '').trim();
       const isExactPairInPayload = payload.some((p) => p.id === rowId && p.code === rowCode);
-      if (!isExactPairInPayload) {
+      if (isExactPairInPayload) return;
+      const codeOwnerId = rowCode ? payloadIdByCode.get(rowCode) : undefined;
+      const hasCodeCollision = Boolean(codeOwnerId && codeOwnerId !== rowId);
+      const isMissingOnExplicitDelete = Boolean(options?.allowDeleteMissing) && !payloadIds.has(rowId);
+      if (hasCodeCollision || isMissingOnExplicitDelete) {
         staleIds.push(rowId);
       }
     });
@@ -1492,18 +1626,27 @@ export const syncSeasonalWorkersToSupabase = async (
 
     const syncSeaAttPromise = upsertAttendanceRecordsSafe(client, attPayloads);
 
+    const checkSeaUpsertVerified = (res: { data: any; error: any }): any => {
+      if (res.error) return res.error;
+      if (payload.length > 0 && Array.isArray(res.data) && res.data.length === 0) {
+        return { message: 'Supabase không ghi nhận dòng nào ở bảng seasonal_workers (kiểm tra RLS Policy cho phép INSERT/UPDATE).' };
+      }
+      return null;
+    };
+
     const [seaUpsertRes] = await Promise.all([
-      client.from('seasonal_workers').upsert(payload, { onConflict: 'id' }),
+      client.from('seasonal_workers').upsert(payload, { onConflict: 'id' }).select('id'),
       syncSeaAttPromise,
     ]);
-    let error = seaUpsertRes.error;
+    let error = checkSeaUpsertVerified(seaUpsertRes);
 
     if (error) {
       console.warn('Sync seasonal_workers by id failed, retrying onConflict code:', error.message);
-      const retryByCode = await client.from('seasonal_workers').upsert(payload, {
-        onConflict: 'code',
-      });
-      error = retryByCode.error;
+      const retryByCode = await client
+        .from('seasonal_workers')
+        .upsert(payload, { onConflict: 'code' })
+        .select('id');
+      error = checkSeaUpsertVerified(retryByCode);
     }
 
     if (error) {
@@ -1520,16 +1663,16 @@ export const syncSeasonalWorkersToSupabase = async (
         worker_data: p.worker_data,
         updated_at: p.updated_at,
       }));
-      let { error: retryErr } = await client.from('seasonal_workers').upsert(minimalPayload, {
-        onConflict: 'id',
-      });
+      let retryErr = checkSeaUpsertVerified(
+        await client.from('seasonal_workers').upsert(minimalPayload, { onConflict: 'id' }).select('id')
+      );
       if (retryErr) {
-        const retryCodeMin = await client.from('seasonal_workers').upsert(minimalPayload, {
-          onConflict: 'code',
-        });
-        retryErr = retryCodeMin.error;
+        retryErr = checkSeaUpsertVerified(
+          await client.from('seasonal_workers').upsert(minimalPayload, { onConflict: 'code' }).select('id')
+        );
       }
       if (retryErr) {
+        console.warn('Sync seasonal_workers minimal payload failed, trying ultra-minimal payload:', retryErr.message);
         const ultraMinimalPayload = payload.map((p) => ({
           id: p.id,
           code: p.code,
@@ -1537,13 +1680,96 @@ export const syncSeasonalWorkersToSupabase = async (
           worker_data: p.worker_data,
           updated_at: p.updated_at,
         }));
-        const ultraRetry = await client.from('seasonal_workers').upsert(ultraMinimalPayload, {
-          onConflict: 'id',
-        });
-        retryErr = ultraRetry.error;
+        let ultraRes = await client
+          .from('seasonal_workers')
+          .upsert(ultraMinimalPayload, { onConflict: 'id' })
+          .select('id');
+        if (checkSeaUpsertVerified(ultraRes)) {
+          ultraRes = await client
+            .from('seasonal_workers')
+            .upsert(ultraMinimalPayload, { onConflict: 'code' })
+            .select('id');
+        }
+        retryErr = checkSeaUpsertVerified(ultraRes);
       }
       if (retryErr) {
-        console.error('Sync seasonal_workers minimal fallback failed:', retryErr);
+        const barePayload = payload.map((p) => ({
+          id: p.id,
+          code: p.code,
+          worker_data: p.worker_data,
+          updated_at: p.updated_at,
+        }));
+        const bareRes = await client
+          .from('seasonal_workers')
+          .upsert(barePayload, { onConflict: 'id' })
+          .select('id');
+        retryErr = checkSeaUpsertVerified(bareRes);
+      }
+      if (retryErr) {
+        // Dự phòng cuối cùng: ghi từng công nhân để 1 bản ghi xung đột không chặn 68 công nhân còn lại
+        let firstRowErr: any = null;
+        for (const p of payload) {
+          const ultraRow = {
+            id: p.id,
+            code: p.code,
+            name: p.name,
+            worker_data: p.worker_data,
+            updated_at: p.updated_at,
+          };
+          const rowRes = await client.from('seasonal_workers').upsert(ultraRow, { onConflict: 'id' }).select('id');
+          if (rowRes.error || (Array.isArray(rowRes.data) && rowRes.data.length === 0)) {
+            const byCodeRes = await client
+              .from('seasonal_workers')
+              .upsert(ultraRow, { onConflict: 'code' })
+              .select('id');
+            if (byCodeRes.error || (Array.isArray(byCodeRes.data) && byCodeRes.data.length === 0)) {
+              const updRes = await client
+                .from('seasonal_workers')
+                .update({ worker_data: p.worker_data, updated_at: p.updated_at })
+                .eq('code', p.code)
+                .select('id');
+              if (updRes.error || !Array.isArray(updRes.data) || updRes.data.length === 0) {
+                const insRes = await client
+                  .from('seasonal_workers')
+                  .insert({
+                    id: p.id,
+                    code: p.code,
+                    name: p.name,
+                    worker_data: p.worker_data,
+                    updated_at: p.updated_at,
+                  })
+                  .select('id');
+                if (insRes.error || (Array.isArray(insRes.data) && insRes.data.length === 0)) {
+                  const bareInsRes = await client
+                    .from('seasonal_workers')
+                    .insert({
+                      id: p.id,
+                      code: p.code,
+                      worker_data: p.worker_data,
+                      updated_at: p.updated_at,
+                    })
+                    .select('id');
+                  if (bareInsRes.error && !firstRowErr) {
+                    firstRowErr = bareInsRes.error;
+                  } else if (
+                    !bareInsRes.error &&
+                    Array.isArray(bareInsRes.data) &&
+                    bareInsRes.data.length === 0 &&
+                    !firstRowErr
+                  ) {
+                    firstRowErr = {
+                      message: 'Supabase từ chối ghi bảng seasonal_workers (kiểm tra RLS Policy INSERT/UPDATE).',
+                    };
+                  }
+                }
+              }
+            }
+          }
+        }
+        retryErr = firstRowErr;
+      }
+      if (retryErr) {
+        console.error('Sync seasonal_workers fallback failed:', retryErr);
         return {
           success: false,
           count: 0,
@@ -3487,14 +3713,41 @@ export const syncSingleEmployeeToSupabase = async (
         minErr = retryMinCode.error;
       }
       if (minErr) {
+        const ultraPayload = {
+          id: payload.id,
+          code: payload.code,
+          name: payload.name,
+          employee_data: payload.employee_data,
+          updated_at: payload.updated_at,
+        };
+        let ultraRes = await client.from('employees').upsert(ultraPayload, { onConflict: 'id' });
+        if (ultraRes.error) {
+          ultraRes = await client.from('employees').upsert(ultraPayload, { onConflict: 'code' });
+        }
+        minErr = ultraRes.error;
+      }
+      if (minErr) {
         const retryUpdate = await client
           .from('employees')
           .update({
             employee_data: payload.employee_data,
             updated_at: payload.updated_at,
           })
-          .eq('code', empCode);
-        minErr = retryUpdate.error;
+          .eq('code', empCode)
+          .select('id');
+        if (retryUpdate.error) {
+          minErr = retryUpdate.error;
+        } else if (!Array.isArray(retryUpdate.data) || retryUpdate.data.length === 0) {
+          const insertRes = await client.from('employees').insert({
+            id: payload.id,
+            code: payload.code,
+            employee_data: payload.employee_data,
+            updated_at: payload.updated_at,
+          });
+          minErr = insertRes.error;
+        } else {
+          minErr = null;
+        }
       }
       error = minErr;
     }

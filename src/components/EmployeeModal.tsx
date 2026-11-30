@@ -250,7 +250,10 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       totalDeductions: 0,
       netSalary: 0,
       status: formData.status || 'ACTIVE',
-      selectedForAttendance: actDays > 0 || otHours > 0 || pLeave > 0,
+      selectedForAttendance:
+        actDays > 0 || otHours > 0 || pLeave > 0
+          ? true
+          : Boolean(formData.selectedForAttendance),
       monthlyAttendance: nextMonthlyAttendance,
       periodRecords: currentEmp?.periodRecords || {},
       updatedAt: Date.now(),

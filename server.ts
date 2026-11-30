@@ -50,8 +50,65 @@ interface StoredData {
   salaryAdvances?: any[];
 }
 
-const DEFAULT_EMP_CODES = new Set(initialEmployees.map((e: any) => String(e.code || '')));
-const DEFAULT_SEA_CODES = new Set(initialSeasonalWorkers.map((w: any) => String(w.code || '')));
+const DEFAULT_EMP_MAP = new Map<string, any>(
+  initialEmployees.map((e: any) => [String(e.code || ''), e])
+);
+const DEFAULT_SEA_MAP = new Map<string, any>(
+  initialSeasonalWorkers.map((w: any) => [String(w.code || ''), w])
+);
+
+function isUnmodifiedDefaultEmployee(e: any): boolean {
+  const code = String(e?.code || '');
+  const initE = DEFAULT_EMP_MAP.get(code);
+  if (!initE) return false;
+  if (
+    String(e?.fullName || '').trim() !== String(initE.fullName || '').trim() ||
+    String(e?.title || '').trim() !== String(initE.title || '').trim() ||
+    String(e?.department || '').trim() !== String(initE.department || '').trim() ||
+    Number(e?.baseSalary || 0) !== Number(initE.baseSalary || 0) ||
+    Number(e?.insuranceSalary || 0) !== Number(initE.insuranceSalary || 0) ||
+    String(e?.phone || '').trim() !== String(initE.phone || '').trim() ||
+    String(e?.bankAccount || '').trim() !== String(initE.bankAccount || '').trim() ||
+    String(e?.status || 'ACTIVE') !== String(initE.status || 'ACTIVE')
+  ) {
+    return false;
+  }
+  const mAtt = e?.monthlyAttendance || {};
+  for (const rec of Object.values(mAtt) as any[]) {
+    if (rec && rec.days && typeof rec.days === 'object' && Object.keys(rec.days).length > 0) {
+      return false;
+    }
+    if (rec && rec.lastSubmittedAt && rec.lastSubmittedAt !== '2026-09-01T00:00:00.000Z') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isUnmodifiedDefaultSeasonal(w: any): boolean {
+  const code = String(w?.code || '');
+  const initW = DEFAULT_SEA_MAP.get(code);
+  if (!initW) return false;
+  if (w?.dailyRateUpdatedAt || w?.bankUpdatedAt) return false;
+  if (
+    String(w?.fullName || '').trim() !== String(initW.fullName || '').trim() ||
+    String(w?.project || '').trim() !== String(initW.project || '').trim() ||
+    String(w?.trade || '').trim() !== String(initW.trade || '').trim() ||
+    Number(w?.dailyRate || 0) !== Number(initW.dailyRate || 0) ||
+    String(w?.phone || '').trim() !== String(initW.phone || '').trim() ||
+    String(w?.bankAccount || '').trim() !== String(initW.bankAccount || '').trim() ||
+    String(w?.status || 'ACTIVE') !== String(initW.status || 'ACTIVE')
+  ) {
+    return false;
+  }
+  const mAtt = w?.monthlyAttendance || {};
+  for (const rec of Object.values(mAtt) as any[]) {
+    if (rec && rec.lastSubmittedAt && rec.lastSubmittedAt !== '2026-09-01T00:00:00.000Z') {
+      return false;
+    }
+  }
+  return true;
+}
 
 function looksLikeDefaultSeedData(payload: any): boolean {
   if (!payload || typeof payload !== 'object') return true;
@@ -69,10 +126,10 @@ function looksLikeDefaultSeedData(payload: any): boolean {
   const seas = Array.isArray(payload.seasonalWorkers) ? payload.seasonalWorkers : [];
   const empMatchesDefault =
     emps.length === initialEmployees.length &&
-    emps.every((e: any) => DEFAULT_EMP_CODES.has(String(e?.code || '')));
+    emps.every((e: any) => isUnmodifiedDefaultEmployee(e));
   const seaMatchesDefault =
     seas.length === initialSeasonalWorkers.length &&
-    seas.every((w: any) => DEFAULT_SEA_CODES.has(String(w?.code || '')));
+    seas.every((w: any) => isUnmodifiedDefaultSeasonal(w));
   return empMatchesDefault && seaMatchesDefault;
 }
 
