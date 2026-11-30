@@ -1299,6 +1299,11 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
     return true;
   }
 
+  // Nếu là bản ghi do công nhân tự chấm trên di động hoặc người dùng chấm thủ công -> TUYỆT ĐỐI KHÔNG BAO GIỜ xóa!
+  if (rec.submittedBy === 'WORKER' || rec.submittedBy === 'MANUAL_USER' || rec.submittedBy === 'FOREMAN') {
+    return false;
+  }
+
   const daysObj = rec.days || rec.attendance_data;
   if (!daysObj || typeof daysObj !== 'object' || Array.isArray(daysObj)) {
     return false;
@@ -1306,6 +1311,7 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
 
   const activeDayNums: number[] = [];
   let allMissingUpdatedAt = true;
+  let totalOt = 0;
   Object.entries(daysObj).forEach(([k, val]: [string, any]) => {
     const dNum = Number(k);
     if (!Number.isInteger(dNum) || dNum < 1 || dNum > 31 || !val || typeof val !== 'object') return;
@@ -1313,6 +1319,7 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
     const ot = Number(val.otHours || 0);
     if (wUnits > 0 || ot > 0) {
       activeDayNums.push(dNum);
+      totalOt += ot;
       if (val.updatedAt) {
         allMissingUpdatedAt = false;
       }
@@ -1323,8 +1330,13 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
     return false;
   }
 
-  // Trường hợp 1: Mọi ngày từ 1..22 đều có công = 1 liên tiếp (bao gồm cả tất cả các ngày Chủ Nhật đầu tháng)
-  // trong khi các ngày cuối tháng (28, 29, 30) lại trống hoàn toàn -> dấu hiệu 100% do hàm tự sinh công tạo ra
+  // Nếu bất kỳ ô ngày nào có dấu thời gian updatedAt hoặc có giờ tăng ca thực tế -> là dữ liệu thật của người dùng
+  if (!allMissingUpdatedAt || totalOt > 0) {
+    return false;
+  }
+
+  // Chỉ nhận diện dữ liệu giả tự sinh khi TẤT CẢ ngày 1..22 liên tiếp (kể cả mọi Chủ Nhật) đều = 1 công,
+  // 0 giờ tăng ca, không có updatedAt, và các ngày cuối tháng (28, 29, 30) trống hoàn toàn
   let consecutiveFromDay1 = true;
   for (let d = 1; d <= 22; d++) {
     if (Number(daysObj[d]?.workUnits || 0) < 1) {
@@ -1341,16 +1353,13 @@ export function isPhantomAutoSeasonalRecord(rec: any): boolean {
     return true;
   }
 
-  // Trường hợp 2: Có >= 22 ngày công nhưng tất cả các ô ngày đều không có updatedAt (do buildSeasonalMonthlyAttendanceRecord tự sinh)
-  if (allMissingUpdatedAt) {
-    return true;
-  }
-
   return false;
 }
 
 function isPhantomAutoSeasonalPeriodRecord(pRec: any): boolean {
   if (!pRec || typeof pRec !== 'object' || pRec.cycleType === 'TEAM') return false;
+  // Nếu kỳ lương đã có updatedAt hoặc có giờ tăng ca thực tế -> là dữ liệu thật, không bao giờ xóa
+  if (pRec.updatedAt || Number(pRec.overtimeHours || 0) > 0) return false;
   const workDays = Number(pRec.actualWorkDays || 0);
   if (workDays < 22) return false;
 
@@ -1369,16 +1378,30 @@ function isPhantomAutoSeasonalPeriodRecord(pRec: any): boolean {
     if (consecutive22 && tailZero) return true;
   }
 
-  if (!pRec.updatedAt && workDays >= 24) {
+  return false;
+}
+
+function isGenuineSeasonalMonthRecord(mRec: any): boolean {
+  if (!mRec || typeof mRec !== 'object') return false;
+  const ts = String(mRec.lastSubmittedAt || '');
+  if (ts === '2026-09-01T00:00:00.000Z' || ts === '2026-10-01T00:00:00.000Z') return false;
+  if (!mRec.days || typeof mRec.days !== 'object') return false;
+  const dayEntries = Object.values(mRec.days) as any[];
+  if (dayEntries.length === 0) return false;
+  if (mRec.submittedBy === 'WORKER' || mRec.submittedBy === 'MANUAL_USER' || mRec.submittedBy === 'FOREMAN') {
     return true;
   }
-
-  return false;
+  return dayEntries.some(
+    (d) =>
+      d &&
+      typeof d === 'object' &&
+      (Boolean(d.updatedAt) || Number(d.otHours || 0) > 0 || Boolean(d.statusType))
+  );
 }
 
 /**
  * Làm sạch triệt để các bản ghi chấm công thời vụ bị nhảy công tự động (25-26 công) ở tất cả các tháng.
- * Đặt tường minh về 0 công (Chưa chấm công) kèm dấu thời gian mới để ghi đè dữ liệu rác trên cả LocalStorage & Supabase.
+ * Bảo vệ tuyệt đối 100% các bản ghi chấm công thật của công nhân (kể cả khi đạt 24–30 ngày công/tháng).
  */
 export function sanitizeSeasonalWorkerAttendance(rawWorker: SeasonalWorker): SeasonalWorker {
   const worker = sanitizeLegacySeasonalAllowances(rawWorker);
@@ -1389,11 +1412,14 @@ export function sanitizeSeasonalWorkerAttendance(rawWorker: SeasonalWorker): Sea
   const cleanedMonthly: Record<string, any> = { ...rawMonthly };
   const cleanedPeriods: Record<string, SeasonalPeriodRecord> = { ...rawPeriods };
   const phantomMonths = new Set<string>();
+  const genuineMonths = new Set<string>();
 
   Object.entries(rawMonthly).forEach(([mKey, mRec]) => {
     if (!mRec) return;
     if (isPhantomAutoSeasonalRecord(mRec)) {
       phantomMonths.add(mKey);
+    } else if (isGenuineSeasonalMonthRecord(mRec)) {
+      genuineMonths.add(mKey);
     } else if (!mRec.days || Object.keys(mRec.days).length === 0) {
       if (Number(mRec.totalWorkDays || 0) > 0 || Number(mRec.totalOtHours || 0) > 0) {
         phantomMonths.add(mKey);
@@ -1407,6 +1433,7 @@ export function sanitizeSeasonalWorkerAttendance(rawWorker: SeasonalWorker): Sea
     if (!match) return;
     const mKey = match[1];
     const suffix = match[2];
+    if (genuineMonths.has(mKey)) return;
     if ((suffix === 'MONTH' || suffix === 'M1') && isPhantomAutoSeasonalPeriodRecord(pRec)) {
       phantomMonths.add(mKey);
     }

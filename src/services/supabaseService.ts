@@ -3361,11 +3361,19 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     let workerWriteOk = false;
     let lastWorkerErr: any = null;
 
+    const checkSingleWrite = (res: { data?: any; error: any }) => {
+      if (res.error) return { error: res.error };
+      if (Array.isArray(res.data) && res.data.length === 0) {
+        return { error: { message: 'Supabase không ghi nhận dòng nào ở bảng seasonal_workers (kiểm tra RLS Policy).' } };
+      }
+      return { error: null };
+    };
+
     const attempts: Array<() => Promise<{ error: any }>> = [
-      async () => client.from('seasonal_workers').upsert(payload, { onConflict: 'id' }),
-      async () => client.from('seasonal_workers').upsert(minimalPayload, { onConflict: 'id' }),
-      async () => client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'id' }),
-      async () => client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'code' }),
+      async () => checkSingleWrite(await client.from('seasonal_workers').upsert(payload, { onConflict: 'id' }).select('id')),
+      async () => checkSingleWrite(await client.from('seasonal_workers').upsert(minimalPayload, { onConflict: 'id' }).select('id')),
+      async () => checkSingleWrite(await client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'id' }).select('id')),
+      async () => checkSingleWrite(await client.from('seasonal_workers').upsert(ultraMinimalPayload, { onConflict: 'code' }).select('id')),
       async () => {
         const res = await client
           .from('seasonal_workers')

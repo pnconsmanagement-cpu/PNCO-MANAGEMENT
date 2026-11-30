@@ -194,6 +194,8 @@ export function updateWorkerMonthlyAttendance(
   const mStr = String(month).padStart(2, '0');
   const monthKey = `${year}-${mStr}`;
 
+  const nowEpoch = Date.now();
+  const nowIso = new Date(nowEpoch).toISOString();
   const cleanDays: { [dayNumber: number]: DailyAttendanceDetail } = {};
   let totalWorkDays = 0;
   let totalOtHours = 0;
@@ -239,6 +241,7 @@ export function updateWorkerMonthlyAttendance(
       workUnits: effectiveUnits,
       otHours: effectiveOt,
       otMultiplier: mult,
+      updatedAt: d.updatedAt || nowIso,
     };
 
     totalWorkDays += effectiveUnits;
@@ -258,7 +261,7 @@ export function updateWorkerMonthlyAttendance(
     totalWorkDays,
     totalOtHours,
     days: cleanDays,
-    lastSubmittedAt: new Date().toISOString(),
+    lastSubmittedAt: nowIso,
     submittedBy,
   };
 
@@ -372,6 +375,7 @@ export function updateWorkerMonthlyAttendance(
       netSalary,
       weeklyTimesheet: timesheet,
       notes: worker.notes,
+      updatedAt: nowEpoch,
     };
 
     periodRecords[period.periodKey] = pRec;
