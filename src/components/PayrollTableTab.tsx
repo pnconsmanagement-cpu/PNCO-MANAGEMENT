@@ -36,6 +36,7 @@ import {
   TeamWorker,
   Project,
   SeasonalCycleType,
+  PayrollPeriodOption,
   TeamPaymentVoucher,
   SalaryAdvance,
 } from '../types';
@@ -195,8 +196,20 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     return '1_MONTH';
   });
 
-  // Lựa chọn kỳ con trong tháng cho Bản Lương 1 Tuần (W1..W5) hoặc Bản Lương 2 Tuần (BI1..BI2), hoặc 'ALL_PERIODS' (Tổng hợp tháng)
+  // Lựa chọn kỳ con trong tháng cho Bản Lương 1 Tuần (W1..W6), Bản Lương 2 Tuần (BI1..BI2), 'CUSTOM_RANGE' (Lọc từ ngày đến ngày), hoặc 'ALL_PERIODS' (Tổng hợp tháng)
   const [selectedSeasonalSubPeriodId, setSelectedSeasonalSubPeriodId] = useState<string>('ALL_PERIODS');
+
+  const daysInCurrentMonth = useMemo(() => {
+    return new Date(currentYear, currentMonth, 0).getDate();
+  }, [currentYear, currentMonth]);
+
+  const [customStartDay, setCustomStartDay] = useState<number>(1);
+  const [customEndDay, setCustomEndDay] = useState<number>(() => new Date(currentYear, currentMonth, 0).getDate());
+
+  useEffect(() => {
+    setCustomStartDay((prev) => Math.max(1, Math.min(prev, daysInCurrentMonth)));
+    setCustomEndDay((prev) => Math.max(1, Math.min(prev, daysInCurrentMonth)));
+  }, [daysInCurrentMonth]);
 
   const handleSelectSeasonalCycleTab = (tab: SeasonalCycleType) => {
     setSeasonalCycleTab(tab);
@@ -210,6 +223,45 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   const seasonalSubPeriods = useMemo(() => {
     return getPayrollPeriods(currentYear, currentMonth, seasonalCycleTab);
   }, [currentYear, currentMonth, seasonalCycleTab]);
+
+  // Kỳ lọc tùy chọn theo khoảng ngày (Từ ngày ... đến ngày ...) trong tháng đang xem
+  const customDateRangePeriod = useMemo<PayrollPeriodOption>(() => {
+    const startD = Math.max(1, Math.min(customStartDay, customEndDay, daysInCurrentMonth));
+    const endD = Math.max(1, Math.min(Math.max(customStartDay, customEndDay), daysInCurrentMonth));
+    const mStr = String(currentMonth).padStart(2, '0');
+    const sStr = String(startD).padStart(2, '0');
+    const eStr = String(endD).padStart(2, '0');
+    const dates: string[] = [];
+    for (let d = startD; d <= endD; d++) {
+      dates.push(`${String(d).padStart(2, '0')}/${mStr}`);
+    }
+    return {
+      id: 'CUSTOM_RANGE',
+      periodKey: `${currentYear}-${mStr}_CUSTOM_${sStr}_${eStr}`,
+      cycleType: '1_WEEK',
+      label: `Từ ${sStr}/${mStr} đến ${eStr}/${mStr}/${currentYear}`,
+      shortLabel: `${sStr}/${mStr} - ${eStr}/${mStr}`,
+      startDate: `${sStr}/${mStr}`,
+      endDate: `${eStr}/${mStr}`,
+      startDay: startD,
+      endDay: endD,
+      dates,
+      maxStandardDays: dates.length,
+      year: currentYear,
+      month: currentMonth,
+    };
+  }, [currentYear, currentMonth, customStartDay, customEndDay, daysInCurrentMonth]);
+
+  // Kỳ con đang kích hoạt (Tuần / Đợt 2 tuần / Khoảng ngày tùy chọn)
+  const activeSeasonalSubPeriod = useMemo<PayrollPeriodOption | undefined>(() => {
+    if (selectedSeasonalSubPeriodId === 'CUSTOM_RANGE') {
+      return customDateRangePeriod;
+    }
+    if (selectedSeasonalSubPeriodId !== 'ALL_PERIODS') {
+      return seasonalSubPeriods.find((p) => p.id === selectedSeasonalSubPeriodId);
+    }
+    return undefined;
+  }, [selectedSeasonalSubPeriodId, customDateRangePeriod, seasonalSubPeriods]);
 
   // Danh sách tuần thực tế của tháng cho Bản lương Nhân viên chính thức (Theo Tuần)
   const permanentWeeks = useMemo(() => {
@@ -1316,10 +1368,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       });
     }
 
-    const subPeriod =
-      selectedSeasonalSubPeriodId !== 'ALL_PERIODS'
-        ? seasonalSubPeriods.find((p) => p.id === selectedSeasonalSubPeriodId)
-        : undefined;
+    const subPeriod = activeSeasonalSubPeriod;
 
     // Tính toán công & lương cho từng công nhân (theo kỳ con nếu chọn Tuần 1..6 / Đợt 1..2, hoặc tổng hợp tháng)
     // Tạm ứng tuần nào / đợt nào / tháng nào CHỈ trừ đúng trong tuần / đợt / tháng đó (tuyệt đối không kéo qua kỳ sau)
@@ -1413,7 +1462,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     workerCategory,
     seasonalCycleTab,
     selectedSeasonalSubPeriodId,
-    seasonalSubPeriods,
+    activeSeasonalSubPeriod,
     seasonalAttendanceOnly,
     searchTerm,
   ]);
@@ -1688,9 +1737,19 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         return;
       }
 
+      const seasonalExportPeriodLabel = activeSeasonalSubPeriod
+        ? activeSeasonalSubPeriod.label
+        : config.periodCode;
+      const seasonalExportSuffix =
+        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+          ? `Tu_${String(customDateRangePeriod.startDay).padStart(2, '0')}_den_${String(customDateRangePeriod.endDay).padStart(2, '0')}_${String(currentMonth).padStart(2, '0')}_${currentYear}`
+          : activeSeasonalSubPeriod
+          ? `${activeSeasonalSubPeriod.id}_${String(currentMonth).padStart(2, '0')}_${currentYear}`
+          : cycleSuffix;
+
       const rows = scaledSeasonal.map((w, index) => ({
         'STT': index + 1,
-        'Chu kỳ': periodCycle === 'WEEK' ? `Tuần ${selectedWeek}` : periodCycle === 'QUARTER' ? `Quý ${selectedQuarter}` : periodCycle === 'YEAR' ? `Năm ${config.year || 2026}` : config.periodCode,
+        'Chu kỳ': seasonalExportPeriodLabel,
         'Mã thợ': w.code,
         'Họ và tên': w.fullName,
         'Ngành nghề': w.trade,
@@ -1713,7 +1772,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'NhanLucThoiVu');
-      XLSX.writeFile(wb, `BangLuong_ThoiVu_${cycleSuffix}_${config.name.replace(/\s+/g, '_')}.xlsx`);
+      XLSX.writeFile(wb, `BangLuong_ThoiVu_${seasonalExportSuffix}_${config.name.replace(/\s+/g, '_')}.xlsx`);
       return;
     }
 
@@ -2174,58 +2233,148 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
               </div>
             )}
 
-            {/* Thanh chọn Tuần (W1..W5) hoặc Đợt (BI1..BI2) khi đang ở Tab Bản Lương 1 Tuần hoặc Bản Lương 2 Tuần */}
-            {(seasonalCycleTab === '1_WEEK' || seasonalCycleTab === '2_WEEKS') && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 text-xs">
-                <span className="font-bold text-slate-600 mr-1">
-                  {seasonalCycleTab === '1_WEEK' ? 'Chọn tuần trong tháng:' : 'Chọn đợt 2 tuần trong tháng:'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSeasonalSubPeriodId('ALL_PERIODS')}
-                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
-                    selectedSeasonalSubPeriodId === 'ALL_PERIODS'
-                      ? 'bg-amber-600 text-white shadow-2xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
-                  }`}
-                >
-                  Tổng hợp cả tháng {config.periodCode}
-                </button>
-                {seasonalSubPeriods.map((p) => {
-                  const workersInThisSubPeriod = activeSeasonalWorkers.filter((w) => {
-                    if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
-                    const wPeriod = getWorkerForPeriod(w, p, salaryAdvances);
-                    return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
-                  }).length;
+            {/* Thanh chọn Tuần (W1..W6), Đợt (BI1..BI2) hoặc Lọc tùy chọn từ ngày đến ngày trong tháng */}
+            {(seasonalCycleTab === '1_WEEK' || seasonalCycleTab === '2_WEEKS' || seasonalCycleTab === '1_MONTH') && (() => {
+              const workersInCustomRange = activeSeasonalWorkers.filter((w) => {
+                if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
+                const wPeriod = getWorkerForPeriod(w, customDateRangePeriod, salaryAdvances);
+                return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
+              }).length;
 
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setSelectedSeasonalSubPeriodId(p.id)}
-                      className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
-                        selectedSeasonalSubPeriodId === p.id
-                          ? 'bg-amber-600 text-white shadow-2xs'
-                          : 'bg-white text-slate-700 hover:bg-amber-50 border border-slate-300'
-                      }`}
-                    >
-                      <span>{p.label}</span>
-                      {workersInThisSubPeriod > 0 && (
-                        <span
-                          className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+              return (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 text-xs">
+                  <span className="font-bold text-slate-600 mr-1">
+                    {seasonalCycleTab === '1_WEEK'
+                      ? 'Chọn tuần trong tháng:'
+                      : seasonalCycleTab === '2_WEEKS'
+                      ? 'Chọn đợt 2 tuần trong tháng:'
+                      : 'Lọc theo khoảng ngày trong tháng:'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSeasonalSubPeriodId('ALL_PERIODS')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                      selectedSeasonalSubPeriodId === 'ALL_PERIODS'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300'
+                    }`}
+                  >
+                    Tổng hợp cả tháng {config.periodCode}
+                  </button>
+                  {(seasonalCycleTab === '1_WEEK' || seasonalCycleTab === '2_WEEKS') &&
+                    seasonalSubPeriods.map((p) => {
+                      const workersInThisSubPeriod = activeSeasonalWorkers.filter((w) => {
+                        if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
+                        const wPeriod = getWorkerForPeriod(w, p, salaryAdvances);
+                        return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
+                      }).length;
+
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setSelectedSeasonalSubPeriodId(p.id)}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 ${
                             selectedSeasonalSubPeriodId === p.id
-                              ? 'bg-white text-amber-900'
-                              : 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-amber-600 text-white shadow-2xs'
+                              : 'bg-white text-slate-700 hover:bg-amber-50 border border-slate-300'
                           }`}
                         >
-                          {workersInThisSubPeriod} có công
-                        </span>
-                      )}
+                          <span>{p.label}</span>
+                          {workersInThisSubPeriod > 0 && (
+                            <span
+                              className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                                selectedSeasonalSubPeriodId === p.id
+                                  ? 'bg-white text-amber-900'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {workersInThisSubPeriod} có công
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                  {/* Phương án lọc lương tùy ý từ ngày nào tới ngày nào trong tháng */}
+                  <div
+                    className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border transition ${
+                      selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+                        ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+                        : 'bg-sky-50 text-slate-700 border-sky-300 hover:bg-sky-100/70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeasonalSubPeriodId('CUSTOM_RANGE')}
+                      className="inline-flex items-center gap-1 font-bold cursor-pointer"
+                      title="Lọc bảng lương theo khoảng ngày tùy ý trong tháng"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Lọc từ ngày:</span>
                     </button>
-                  );
-                })}
-              </div>
-            )}
+                    <select
+                      aria-label="Từ ngày"
+                      value={customStartDay}
+                      onChange={(e) => {
+                        const nextStart = Number(e.target.value);
+                        setCustomStartDay(nextStart);
+                        if (nextStart > customEndDay) {
+                          setCustomEndDay(nextStart);
+                        }
+                        setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
+                      }}
+                      className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
+                        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+                          ? 'bg-white text-slate-900 border-amber-300'
+                          : 'bg-white text-slate-800 border-slate-300'
+                      }`}
+                    >
+                      {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>
+                          {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="font-bold">đến</span>
+                    <select
+                      aria-label="Đến ngày"
+                      value={customEndDay}
+                      onChange={(e) => {
+                        const nextEnd = Number(e.target.value);
+                        setCustomEndDay(nextEnd);
+                        if (nextEnd < customStartDay) {
+                          setCustomStartDay(nextEnd);
+                        }
+                        setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
+                      }}
+                      className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
+                        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+                          ? 'bg-white text-slate-900 border-amber-300'
+                          : 'bg-white text-slate-800 border-slate-300'
+                      }`}
+                    >
+                      {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
+                        <option key={d} value={d}>
+                          {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
+                        </option>
+                      ))}
+                    </select>
+                    {workersInCustomRange > 0 && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                          selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+                            ? 'bg-white text-amber-900'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {workersInCustomRange} có công
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Thanh hướng dẫn gọn cho Bảng Thống Kê Kỳ Lương Tổ Đội — CHỈ HIỆN TẠI TAB BẢN LƯƠNG TỔ ĐỘI */}
             {seasonalCycleTab === 'TEAM' && (
@@ -3587,10 +3736,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            const subPeriod =
-                              selectedSeasonalSubPeriodId !== 'ALL_PERIODS'
-                                ? seasonalSubPeriods.find((p) => p.id === selectedSeasonalSubPeriodId)
-                                : undefined;
+                            const subPeriod = activeSeasonalSubPeriod;
                             const periodLabelText = subPeriod
                               ? subPeriod.label
                               : seasonalCycleTab === '1_WEEK'
@@ -3633,7 +3779,8 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                     ? 'BẢN LƯƠNG 1 TUẦN'
                     : seasonalCycleTab === '2_WEEKS'
                     ? 'BẢN LƯƠNG 2 TUẦN'
-                    : 'BẢN LƯƠNG THÁNG'}{' '}
+                    : 'BẢN LƯƠNG THÁNG'}
+                  {activeSeasonalSubPeriod ? ` (${activeSeasonalSubPeriod.shortLabel})` : ''}{' '}
                   ({scaledSeasonal.length} NHÂN SỰ)
                 </td>
                 <td className="p-2 text-right border-r border-amber-300 font-mono">
@@ -4107,8 +4254,8 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
           period: `Kỳ lương tháng ${String(currentMonth).padStart(2, '0')} năm ${currentYear}`,
         }}
         periodLabel={
-          selectedSeasonalSubPeriodId !== 'ALL_PERIODS'
-            ? seasonalSubPeriods.find((p) => p.id === selectedSeasonalSubPeriodId)?.label
+          activeSeasonalSubPeriod
+            ? activeSeasonalSubPeriod.label
             : seasonalCycleTab === '1_WEEK'
             ? `Bản Lương 1 Tuần (Tháng ${currentMonth}/${currentYear})`
             : seasonalCycleTab === '2_WEEKS'
