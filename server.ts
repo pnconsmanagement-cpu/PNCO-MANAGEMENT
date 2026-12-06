@@ -304,12 +304,27 @@ app.post('/api/sync', (req, res) => {
     });
   }
 
+  const stripTransientAttendanceFlags = (list: any[]) =>
+    list.map((item) => {
+      if (!item || !item.monthlyAttendance || typeof item.monthlyAttendance !== 'object') return item;
+      const cleanMonthly: Record<string, any> = {};
+      Object.entries(item.monthlyAttendance).forEach(([k, rec]: [string, any]) => {
+        if (!rec || typeof rec !== 'object') return;
+        const { __deletedDays, __explicitClearMonth, __singleDayUpdate, ...rest } = rec;
+        cleanMonthly[k] = rest;
+      });
+      return { ...item, monthlyAttendance: cleanMonthly };
+    });
+
   const updated: StoredData = {
     lastUpdated: Date.now(),
     isDefaultSeed: false,
     config: mergedConfig,
-    employees: incomingEmpsValid ? employees : current.employees,
-    seasonalWorkers: seasonalWorkers !== undefined ? sanitizeSeasonalList(seasonalWorkers) : current.seasonalWorkers,
+    employees: incomingEmpsValid ? stripTransientAttendanceFlags(employees) : current.employees,
+    seasonalWorkers:
+      seasonalWorkers !== undefined
+        ? stripTransientAttendanceFlags(sanitizeSeasonalList(seasonalWorkers))
+        : current.seasonalWorkers,
     projects: Array.isArray(projects) ? projects : current.projects,
     teamWorkers: Array.isArray(teamWorkers) ? teamWorkers : current.teamWorkers,
     salaryAdvances: Array.isArray(salaryAdvances) ? salaryAdvances : current.salaryAdvances,
@@ -353,9 +368,42 @@ app.post('/api/attendance/mark', (req, res) => {
 
   const mergeMonthlyAttendance = (existingMonthly: Record<string, any> = {}, incomingMonthly: Record<string, any> = {}) => {
     const mergedMonthly: Record<string, any> = { ...existingMonthly };
+    const countValidDays = (daysObj: any): number => {
+      if (!daysObj || typeof daysObj !== 'object') return 0;
+      return Object.entries(daysObj).filter(([k, d]: [string, any]) => {
+        const n = Number(k);
+        return (
+          Number.isInteger(n) &&
+          n >= 1 &&
+          n <= 31 &&
+          d &&
+          (Number(d.workUnits || 0) > 0 || Number(d.otHours || 0) > 0 || Boolean(d.statusType))
+        );
+      }).length;
+    };
+    const parseTs = (raw: any): number => {
+      const s = String(raw || '');
+      if (!s || s === '2026-09-01T00:00:00.000Z' || s === '2026-10-01T00:00:00.000Z') return 0;
+      const t = new Date(s).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+
     Object.entries(incomingMonthly).forEach(([mKey, incRec]: [string, any]) => {
-      if (!incRec) return;
-      const incDays = incRec.days || {};
+      if (!incRec || typeof incRec !== 'object') return;
+      const explicitClear = Boolean(incRec.__explicitClearMonth);
+      const { __deletedDays, __explicitClearMonth, __singleDayUpdate, ...cleanIncRec } = incRec;
+      const incDays = cleanIncRec.days && typeof cleanIncRec.days === 'object' ? cleanIncRec.days : {};
+      const existingRec = mergedMonthly[mKey];
+      const existingDaysCount = countValidDays(existingRec?.days);
+      const incDaysCount = countValidDays(incDays);
+      const exTs = parseTs(existingRec?.lastSubmittedAt);
+      const incTs = parseTs(cleanIncRec.lastSubmittedAt);
+
+      // Protect existing non-empty month from being wiped by an accidental empty/older payload unless explicitly cleared
+      if (existingRec && existingDaysCount > 0 && incDaysCount === 0 && !explicitClear && incTs <= exTs) {
+        return;
+      }
+
       let tWork = 0;
       let tOt = 0;
       Object.values(incDays).forEach((d: any) => {
@@ -370,8 +418,8 @@ app.post('/api/attendance/mark', (req, res) => {
         tOt += Number(d.otHours || 0);
       });
       mergedMonthly[mKey] = {
-        ...(mergedMonthly[mKey] || {}),
-        ...incRec,
+        ...(existingRec || {}),
+        ...cleanIncRec,
         days: incDays,
         totalWorkDays: Math.round(tWork * 10) / 10,
         totalOtHours: Math.round(tOt * 10) / 10,

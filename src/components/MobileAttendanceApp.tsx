@@ -374,6 +374,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const touchedDaysRef = useRef<Set<number>>(new Set());
   const deletedDaysRef = useRef<Set<number>>(new Set());
   const explicitClearMonthRef = useRef<boolean>(false);
+  const prevMonthYearWorkerRef = useRef<string>('');
 
   // Thời điểm sao lưu Cloud thành công gần nhất của nhân sự này trên điện thoại
   const [lastBackupTime, setLastBackupTime] = useState<string>(() => {
@@ -724,9 +725,24 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   // Nạp dữ liệu chấm công khi đổi nhân sự, đổi tháng hoặc khi dữ liệu cập nhật từ xa
   useEffect(() => {
     if (!currentWorker) return;
-    if (hasUnsavedMobileRef.current || Date.now() - lastLocalEditAtRef.current < 3500) return;
 
     const workerCode = currentWorker.code || selectedWorkerCode;
+    const scopeKey = `${workerCode}_${year}_${month}`;
+    const scopeChanged = prevMonthYearWorkerRef.current !== scopeKey;
+
+    if (!scopeChanged && (hasUnsavedMobileRef.current || Date.now() - lastLocalEditAtRef.current < 3500)) {
+      return;
+    }
+
+    if (scopeChanged) {
+      prevMonthYearWorkerRef.current = scopeKey;
+      touchedDaysRef.current.clear();
+      deletedDaysRef.current.clear();
+      explicitClearMonthRef.current = false;
+      hasUnsavedMobileRef.current = false;
+      setHasUnsavedMobileChanges(false);
+    }
+
     const cacheKey = `pncons_mobile_days_${workerCode}_${year}_${month}`;
     const mKey = `${year}-${String(month).padStart(2, '0')}`;
     const hasAuthoritativeMonthRecord = Boolean(
@@ -1064,7 +1080,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     try {
       const workerCode = currentWorker.code || selectedWorkerCode;
       const submitRole = isAdminPreview ? 'MANUAL_USER' : 'WORKER';
-      const updatedWorker = updateWorkerMonthlyAttendance(
+      const baseUpdatedWorker = updateWorkerMonthlyAttendance(
         currentWorker,
         year,
         month,
@@ -1072,25 +1088,80 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         submitRole
       );
       if ((currentWorker as any).__isUrlFallback) {
-        (updatedWorker as any).__isUrlFallback = true;
-      }
-      // Đính kèm siêu dữ liệu ngày đã sửa/xóa để syncSingleSeasonalWorkerToSupabase HỢP NHẤT theo từng ngày, không bao giờ xóa mất ngày công cũ trên Cloud!
-      const saveMKey = `${year}-${String(month).padStart(2, '0')}`;
-      if (updatedWorker.monthlyAttendance?.[saveMKey]) {
-        (updatedWorker.monthlyAttendance[saveMKey] as any).__deletedDays = Array.from(deletedDaysRef.current);
-        (updatedWorker.monthlyAttendance[saveMKey] as any).__explicitClearMonth = explicitClearMonthRef.current;
+        (baseUpdatedWorker as any).__isUrlFallback = true;
       }
 
-      if (!(currentWorker as any).__isUrlFallback) {
-        onUpdateWorker(updatedWorker);
+      // Bản sạch (không chứa cờ tạm __deletedDays/__explicitClearMonth) để lưu state nội bộ & localStorage
+      const saveMKey = `${year}-${String(month).padStart(2, '0')}`;
+      const cleanMonthRec = baseUpdatedWorker.monthlyAttendance?.[saveMKey]
+        ? { ...baseUpdatedWorker.monthlyAttendance[saveMKey] }
+        : undefined;
+      if (cleanMonthRec) {
+        delete (cleanMonthRec as any).__deletedDays;
+        delete (cleanMonthRec as any).__explicitClearMonth;
+        delete (cleanMonthRec as any).__singleDayUpdate;
       }
+
+      const cleanSavedWorker: SeasonalWorker = {
+        ...baseUpdatedWorker,
+        monthlyAttendance: {
+          ...(baseUpdatedWorker.monthlyAttendance || {}),
+          ...(cleanMonthRec ? { [saveMKey]: cleanMonthRec } : {}),
+        },
+      };
+      if ((currentWorker as any).__isUrlFallback) {
+        (cleanSavedWorker as any).__isUrlFallback = true;
+      }
+
+      // Bản có gắn cờ tạm để đẩy lên Cloud merge chính xác theo từng ngày
+      const payloadWorker: SeasonalWorker = {
+        ...cleanSavedWorker,
+        monthlyAttendance: {
+          ...(cleanSavedWorker.monthlyAttendance || {}),
+          ...(cleanMonthRec
+            ? {
+                [saveMKey]: {
+                  ...cleanMonthRec,
+                  __deletedDays: Array.from(deletedDaysRef.current),
+                  __explicitClearMonth: explicitClearMonthRef.current,
+                } as any,
+              }
+            : {}),
+        },
+      };
+      if ((currentWorker as any).__isUrlFallback) {
+        (payloadWorker as any).__isUrlFallback = true;
+      }
+
+      // Chỉ gọi onUpdateWorker khi KHÔNG có onSaveWorkerAttendance để tránh race ghi đè seasonalWorkersRef trước khi merge
+      if (!onSaveWorkerAttendance && !(currentWorker as any).__isUrlFallback) {
+        onUpdateWorker(cleanSavedWorker);
+      }
+
+      // Cập nhật ngay bộ nhớ đệm remoteLoadedWorker cho đúng tháng vừa chấm để khi chuyển tháng (12 -> 11 -> 12) không bao giờ bị nạp lại bản cũ trống!
+      setRemoteLoadedWorker((prevRemote) => {
+        const baseRemote =
+          prevRemote && (prevRemote.code === workerCode || String(prevRemote.id) === String(cleanSavedWorker.id))
+            ? prevRemote
+            : cleanSavedWorker;
+        return {
+          ...baseRemote,
+          ...cleanSavedWorker,
+          dailyRate: Number(cleanSavedWorker.dailyRate || baseRemote.dailyRate || 0),
+          monthlyAttendance: {
+            ...(baseRemote.monthlyAttendance || {}),
+            ...(cleanSavedWorker.monthlyAttendance || {}),
+            ...(cleanMonthRec ? { [saveMKey]: cleanMonthRec } : {}),
+          },
+        };
+      });
 
       try {
         localStorage.setItem(
           `pncons_mobile_days_${workerCode}_${year}_${month}`,
           JSON.stringify(attendanceDays)
         );
-        localStorage.setItem(`pncons_mobile_worker_${workerCode}`, JSON.stringify(updatedWorker));
+        localStorage.setItem(`pncons_mobile_worker_${workerCode}`, JSON.stringify(cleanSavedWorker));
       } catch {}
 
       let cloudSaved = false;
@@ -1105,7 +1176,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       ).padStart(2, '0')})`;
 
       if (onSaveWorkerAttendance) {
-        const res = await onSaveWorkerAttendance(updatedWorker, year, month);
+        const res = await onSaveWorkerAttendance(payloadWorker, year, month);
         cloudSaved = Boolean(res.cloudSaved);
         cloudError = res.error;
       } else if (onSaveData && isAdminPreview) {
@@ -1122,7 +1193,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           }
         }
 
-        await saveAttendanceToServer(updatedWorker);
+        await saveAttendanceToServer(cleanSavedWorker);
 
         if (isSupabaseConfigured()) {
           const periodCode = `${String(month).padStart(2, '0')}/${year}`;
@@ -1138,7 +1209,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 ...rawEmp,
                 monthlyAttendance: {
                   ...(rawEmp.monthlyAttendance || {}),
-                  [mKey]: updatedWorker.monthlyAttendance?.[mKey]!,
+                  ...(payloadWorker.monthlyAttendance?.[mKey]
+                    ? { [mKey]: payloadWorker.monthlyAttendance[mKey]! }
+                    : {}),
                 },
               },
               month,
@@ -1149,7 +1222,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             cloudSaved = Boolean(sbRes.success);
             if (!sbRes.success) cloudError = sbRes.error || sbRes.message;
           } else {
-            const sbRes = await syncSingleSeasonalWorkerToSupabase(updatedWorker, periodCode);
+            const sbRes = await syncSingleSeasonalWorkerToSupabase(payloadWorker, periodCode);
             cloudSaved = Boolean(sbRes.success);
             if (!sbRes.success) cloudError = sbRes.error || sbRes.message;
           }
@@ -1157,6 +1230,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           cloudError = 'NO_SUPABASE_CONFIG';
         }
       }
+
+      lastLocalEditAtRef.current = Date.now();
 
       if (cloudSaved) {
         try {
@@ -1172,7 +1247,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         hasUnsavedMobileRef.current = false;
         setHasUnsavedMobileChanges(false);
         showToast(
-          `✓ Đã sao lưu Cloud chấm công của ${updatedWorker.fullName} lúc ${formattedBackup}!`
+          `✓ Đã sao lưu Cloud chấm công của ${cleanSavedWorker.fullName} lúc ${formattedBackup}!`
         );
       } else {
         const readableErr =
@@ -1195,6 +1270,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       setLastBackupError(err?.message || 'Lỗi kết nối mạng');
       showToast('⚠ Có lỗi kết nối mạng, dữ liệu mới chỉ lưu tạm trên điện thoại!');
     } finally {
+      lastLocalEditAtRef.current = Date.now();
       setIsSyncing(false);
     }
   };

@@ -100,11 +100,91 @@ export const materializeSeasonalMonthlyAttendance = (
  * - Tự động xử lý xung đột khóa UNIQUE (worker_code, month, year, period_key) vs PRIMARY KEY (id)
  *   để không bao giờ có 1 dòng lỗi làm kẹt cả lô chấm công của toàn công ty!
  */
+/**
+ * Tải TOÀN BỘ dòng của một bảng Supabase bằng phân trang (.range), tránh bị giới hạn 1.000 dòng mặc định của PostgREST
+ * khi dữ liệu chấm công tích lũy qua nhiều tháng / nhiều năm (Tháng 12, năm 2027...).
+ */
+const fetchAllRowsPaginated = async (
+  client: SupabaseClient,
+  table: string,
+  selectCols: string,
+  applyFilter?: (q: any) => any
+): Promise<any[]> => {
+  const PAGE_SIZE = 1000;
+  const allRows: any[] = [];
+  let from = 0;
+  for (let page = 0; page < 50; page++) {
+    let query: any = client.from(table).select(selectCols).range(from, from + PAGE_SIZE - 1);
+    if (applyFilter) {
+      query = applyFilter(query);
+    }
+    const { data, error } = await query;
+    if (error || !Array.isArray(data) || data.length === 0) {
+      break;
+    }
+    allRows.push(...data);
+    if (data.length < PAGE_SIZE) {
+      break;
+    }
+    from += PAGE_SIZE;
+  }
+  return allRows;
+};
+
+const parsePeriodCodeToMonthKey = (periodCode?: string): string | null => {
+  const m = String(periodCode || '').trim().match(/^(\d{1,2})\/(\d{4})$/);
+  if (!m) return null;
+  const monthNum = Number(m[1]);
+  const yearNum = Number(m[2]);
+  if (monthNum < 1 || monthNum > 12 || yearNum < 2000) return null;
+  return `${yearNum}-${String(monthNum).padStart(2, '0')}`;
+};
+
+const getCurrentPeriodCodeFallback = (): string => {
+  const now = new Date();
+  return `${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+};
+
+const extractMonthYearFromKeyOrRec = (
+  mKey: string,
+  mRec: any
+): { month: number; year: number } | null => {
+  let month = Number(mRec?.month || 0);
+  let year = Number(mRec?.year || 0);
+  if (!(month >= 1 && month <= 12 && year >= 2000)) {
+    const match = String(mKey || mRec?.monthKey || '').match(/^(\d{4})-(\d{1,2})$/);
+    if (match) {
+      year = Number(match[1]);
+      month = Number(match[2]);
+    }
+  }
+  if (month >= 1 && month <= 12 && year >= 2000) {
+    return { month, year };
+  }
+  return null;
+};
+
+const stripInternalAttendanceFlags = (rec: any): any => {
+  if (!rec || typeof rec !== 'object') return rec;
+  const clean = { ...rec };
+  delete clean.__deletedDays;
+  delete clean.__explicitClearMonth;
+  delete clean.__singleDayUpdate;
+  return clean;
+};
+
+/**
+ * Ghi an toàn danh sách bản ghi chấm công lên bảng attendance_records của Supabase:
+ * - Khử trùng lặp theo (worker_code, year, month)
+ * - Tự động chia lô (200 dòng/lượt) để không vượt quá giới hạn gói tin khi lưu nhiều tháng
+ * - Tự động xử lý xung đột khóa UNIQUE (worker_code, month, year, period_key) vs PRIMARY KEY (id)
+ *   bằng cách cập nhật tại chỗ (update) trước khi dùng fallback delete+insert, hoạt động kể cả khi RLS hạn chế DELETE!
+ */
 const upsertAttendanceRecordsSafe = async (
   client: SupabaseClient,
   rawPayloads: any[]
-): Promise<void> => {
-  if (!Array.isArray(rawPayloads) || rawPayloads.length === 0) return;
+): Promise<boolean> => {
+  if (!Array.isArray(rawPayloads) || rawPayloads.length === 0) return true;
 
   const dedupedByKey = new Map<string, any>();
   const usedIds = new Set<string>();
@@ -124,71 +204,106 @@ const upsertAttendanceRecordsSafe = async (
     batch.push({ ...item, id: safeId });
   });
 
-  if (batch.length === 0) return;
+  if (batch.length === 0) return true;
 
-  const { error: firstErr } = await client
-    .from('attendance_records')
-    .upsert(batch, { onConflict: 'id' });
+  const CHUNK_SIZE = 200;
+  let allSucceeded = true;
 
-  if (!firstErr) return;
+  for (let i = 0; i < batch.length; i += CHUNK_SIZE) {
+    const chunk = batch.slice(i, i + CHUNK_SIZE);
+    const { error: firstErr } = await client
+      .from('attendance_records')
+      .upsert(chunk, { onConflict: 'id' });
 
-  // Nếu vướng xung đột UNIQUE (worker_code, month, year, period_key) do có bản ghi cũ mang id khác -> dọn bản ghi xung đột rồi upsert lại
-  try {
-    const workerCodes = Array.from(
-      new Set(batch.map((b) => String(b.worker_code).trim()).filter(Boolean))
-    );
-    if (workerCodes.length > 0) {
-      const { data: existingRows } = await client
-        .from('attendance_records')
-        .select('id, worker_code, month, year')
-        .in('worker_code', workerCodes);
+    if (!firstErr) continue;
 
-      if (Array.isArray(existingRows) && existingRows.length > 0) {
-        const expectedIdByKey = new Map<string, string>();
-        batch.forEach((b) => {
-          expectedIdByKey.set(
-            `${String(b.worker_code).trim()}_${Number(b.year)}_${Number(b.month)}`,
-            String(b.id)
-          );
-        });
-        const conflictIds: string[] = [];
-        existingRows.forEach((r: any) => {
-          const rKey = `${String(r.worker_code || '').trim()}_${Number(r.year)}_${Number(r.month)}`;
-          const expectedId = expectedIdByKey.get(rKey);
-          if (expectedId && r.id && String(r.id) !== expectedId) {
-            conflictIds.push(String(r.id));
+    // Nếu vướng xung đột UNIQUE (worker_code, month, year, period_key) do có bản ghi cũ mang id khác -> tái sử dụng đúng id hiện có trên Cloud
+    try {
+      const workerCodes = Array.from(
+        new Set(chunk.map((b) => String(b.worker_code).trim()).filter(Boolean))
+      );
+      if (workerCodes.length > 0) {
+        const { data: existingRows } = await client
+          .from('attendance_records')
+          .select('id, worker_code, month, year')
+          .in('worker_code', workerCodes);
+
+        if (Array.isArray(existingRows) && existingRows.length > 0) {
+          const existingIdByKey = new Map<string, string>();
+          const conflictIds: string[] = [];
+          existingRows.forEach((r: any) => {
+            const rKey = `${String(r.worker_code || '').trim()}_${Number(r.year)}_${Number(r.month)}`;
+            if (!existingIdByKey.has(rKey) && r.id) {
+              existingIdByKey.set(rKey, String(r.id));
+            } else if (r.id) {
+              conflictIds.push(String(r.id));
+            }
+          });
+          // Gán lại id theo đúng dòng đã tồn tại trên Supabase để upsert thực hiện UPDATE tại chỗ (không cần DELETE!)
+          const alignedChunk = chunk.map((b) => {
+            const bKey = `${String(b.worker_code).trim()}_${Number(b.year)}_${Number(b.month)}`;
+            const existingId = existingIdByKey.get(bKey);
+            return existingId ? { ...b, id: existingId } : b;
+          });
+          if (conflictIds.length > 0) {
+            try {
+              await client.from('attendance_records').delete().in('id', conflictIds);
+            } catch {}
           }
-        });
-        if (conflictIds.length > 0) {
-          await client.from('attendance_records').delete().in('id', conflictIds);
+          const { error: secondErr } = await client
+            .from('attendance_records')
+            .upsert(alignedChunk, { onConflict: 'id' });
+          if (!secondErr) continue;
         }
       }
-    }
 
-    const { error: secondErr } = await client
-      .from('attendance_records')
-      .upsert(batch, { onConflict: 'id' });
+      // Dự phòng cuối cùng: ghi từng dòng (ưu tiên UPDATE tại chỗ theo worker_code + month + year trước khi DELETE/INSERT)
+      for (const row of chunk) {
+        const { error: rowErr } = await client
+          .from('attendance_records')
+          .upsert(row, { onConflict: 'id' });
+        if (!rowErr) continue;
 
-    if (!secondErr) return;
+        const { data: updData, error: updErr } = await client
+          .from('attendance_records')
+          .update({
+            worker_type: row.worker_type,
+            worker_name: row.worker_name,
+            project_code: row.project_code,
+            period_key: row.period_key,
+            total_work_days: row.total_work_days,
+            total_ot_hours: row.total_ot_hours,
+            attendance_data: row.attendance_data,
+            updated_at: row.updated_at,
+          })
+          .eq('worker_code', row.worker_code)
+          .eq('month', row.month)
+          .eq('year', row.year)
+          .select('id');
 
-    // Dự phòng cuối cùng: ghi từng nhân sự để 1 bản ghi lỗi không bao giờ chặn các nhân sự khác
-    for (const row of batch) {
-      const { error: rowErr } = await client
-        .from('attendance_records')
-        .upsert(row, { onConflict: 'id' });
-      if (rowErr) {
+        if (!updErr && Array.isArray(updData) && updData.length > 0) {
+          continue;
+        }
+
         await client
           .from('attendance_records')
           .delete()
           .eq('worker_code', row.worker_code)
           .eq('month', row.month)
           .eq('year', row.year);
-        await client.from('attendance_records').insert(row);
+        const { error: insErr } = await client.from('attendance_records').insert(row);
+        if (insErr) {
+          allSucceeded = false;
+          console.warn('[Supabase Sync] attendance_records row insert failed:', row.worker_code, row.month, row.year, insErr.message);
+        }
       }
+    } catch (fallbackErr) {
+      allSucceeded = false;
+      console.warn('[Supabase Sync] upsertAttendanceRecordsSafe fallback warning:', fallbackErr);
     }
-  } catch (fallbackErr) {
-    console.warn('[Supabase Sync] upsertAttendanceRecordsSafe fallback warning:', fallbackErr);
   }
+
+  return allSucceeded;
 };
 
 
@@ -748,38 +863,32 @@ export const syncEmployeesToSupabase = async (
   }
 
   try {
-    // 1. Tra cứu song song siêu tốc: chỉ lấy (id, code) nhẹ (khi fastLocalAuthoritative) + danh sách khóa attendance_records trong 1 lượt mạng duy nhất!
+    // 1. LUÔN tải đầy đủ employee_data + toàn bộ attendance_records (phân trang đầy đủ mọi tháng)
+    // để TUYỆT ĐỐI KHÔNG bao giờ ghi đè mất chấm công các tháng (vd: Tháng 12, Tháng 1...) vừa chấm từ thiết bị khác!
     const existingByCode = new Map<string, { id: string; code?: string; employee_data?: Employee }>();
     const existingById = new Map<string, { id: string; code?: string; employee_data?: Employee }>();
     const existingAttMap = new Map<string, string>();
     const duplicateEmpAttIds: string[] = [];
-    const selectCols = options?.fastLocalAuthoritative ? 'id, code' : 'id, code, employee_data';
     try {
-      const [empLookupRes, attLookupRes] = await Promise.all([
-        client.from('employees').select(selectCols),
-        client
-          .from('attendance_records')
-          .select('id, worker_code, month, year, worker_type'),
+      const [empLookupRows, attLookupRows] = await Promise.all([
+        fetchAllRowsPaginated(client, 'employees', 'id, code, employee_data'),
+        fetchAllRowsPaginated(client, 'attendance_records', 'id, worker_code, month, year, worker_type'),
       ]);
-      if (empLookupRes.data && Array.isArray(empLookupRes.data)) {
-        empLookupRes.data.forEach((row: any) => {
-          if (row.code) existingByCode.set(String(row.code).trim(), row);
-          if (row.id) existingById.set(String(row.id).trim(), row);
-        });
-      }
-      if (attLookupRes.data && Array.isArray(attLookupRes.data)) {
-        attLookupRes.data.forEach((r: any) => {
-          if (r.worker_code && r.year && r.month) {
-            const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
-            const prevId = existingAttMap.get(key);
-            if (prevId && prevId !== String(r.id)) {
-              duplicateEmpAttIds.push(String(r.id));
-            } else {
-              existingAttMap.set(key, String(r.id));
-            }
+      empLookupRows.forEach((row: any) => {
+        if (row.code) existingByCode.set(String(row.code).trim(), row);
+        if (row.id) existingById.set(String(row.id).trim(), row);
+      });
+      attLookupRows.forEach((r: any) => {
+        if (r.worker_code && r.year && r.month) {
+          const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
+          const prevId = existingAttMap.get(key);
+          if (prevId && prevId !== String(r.id)) {
+            duplicateEmpAttIds.push(String(r.id));
+          } else {
+            existingAttMap.set(key, String(r.id));
           }
-        });
-      }
+        }
+      });
     } catch {}
 
     const payload = employees.map((rawEmp, idx) => {
@@ -798,27 +907,49 @@ export const syncEmployeesToSupabase = async (
         existingData &&
         normalizeEmpName(existingData.fullName) === normalizeEmpName(emp.fullName);
 
-      // Hợp nhất lịch sử chấm công các tháng: Khi người dùng nhấn "Lưu Data", dữ liệu đang có trên màn hình (emp) là chuẩn gốc!
-      const mergedMonthly = samePerson ? { ...(existingData?.monthlyAttendance || {}) } : {};
-      if (!emp.monthlyAttendance?.['2026-11']) {
-        delete mergedMonthly['2026-11'];
-      }
-      Object.entries(emp.monthlyAttendance || {}).forEach(([mKey, mRec]) => {
-        if (!mRec) return;
+      // Hợp nhất lịch sử chấm công cho TẤT CẢ các tháng (không phụ thuộc cứng tháng nào):
+      // Bảo toàn tuyệt đối chấm công thật đang có trên Cloud nếu máy hiện tại chưa có tháng đó hoặc chưa sửa tháng đó!
+      const mergedMonthly: Record<string, any> = samePerson
+        ? { ...(existingData?.monthlyAttendance || {}) }
+        : {};
+      Object.entries(emp.monthlyAttendance || {}).forEach(([mKey, rawMRec]) => {
+        if (!rawMRec) return;
+        const mRec = stripInternalAttendanceFlags(rawMRec);
+        const explicitClear = Boolean((rawMRec as any).__explicitClearMonth);
         const oldRec = mergedMonthly[mKey];
-        const newIsDefault = mRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
+        const newIsDefault =
+          mRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+          mRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
         const newIsGenuine = isGenuineUserEmployeeAttendance(mRec);
+        const newHasDays = isValidDailyAttendanceMap(mRec.days);
         if (!oldRec) {
           mergedMonthly[mKey] = mRec;
-        } else if (newIsGenuine || !newIsDefault) {
-          // Dữ liệu do người dùng chấm hoặc xóa trắng thủ công trên máy hiện tại LUÔN được ưu tiên ghi lên Cloud khi nhấn Lưu Data
-          mergedMonthly[mKey] = {
-            ...mRec,
-            submittedBy: mRec.submittedBy === 'WORKER' ? 'WORKER' : 'MANUAL_USER',
-            lastSubmittedAt: mRec.lastSubmittedAt || new Date().toISOString(),
-          };
-        } else if (!isGenuineUserEmployeeAttendance(oldRec)) {
-          mergedMonthly[mKey] = mRec;
+        } else {
+          const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
+          const oldIsGenuine = isGenuineUserEmployeeAttendance(oldRec);
+          const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
+          const newTs = mRec.lastSubmittedAt ? new Date(mRec.lastSubmittedAt).getTime() : 0;
+
+          if (explicitClear) {
+            mergedMonthly[mKey] = {
+              ...mRec,
+              submittedBy: mRec.submittedBy === 'WORKER' ? 'WORKER' : 'MANUAL_USER',
+              lastSubmittedAt: new Date(Math.max(Date.now(), oldTs + 1000)).toISOString(),
+            };
+          } else if (!newHasDays && oldHasDays && (newIsDefault || (!newTs && oldTs > 0) || (oldTs > newTs + 1500))) {
+            // Giữ lại ngày công thật trên Cloud nếu bản cục bộ trống và cũ hơn (chống máy tính khác ghi đè mất chấm công di động)
+            mergedMonthly[mKey] = oldRec;
+          } else if (oldHasDays && newHasDays && oldTs > newTs + 1500) {
+            mergedMonthly[mKey] = oldRec;
+          } else if (newIsGenuine || !newIsDefault) {
+            mergedMonthly[mKey] = {
+              ...mRec,
+              submittedBy: mRec.submittedBy === 'WORKER' ? 'WORKER' : 'MANUAL_USER',
+              lastSubmittedAt: mRec.lastSubmittedAt || new Date().toISOString(),
+            };
+          } else if (!oldIsGenuine) {
+            mergedMonthly[mKey] = mRec;
+          }
         }
       });
 
@@ -903,39 +1034,44 @@ export const syncEmployeesToSupabase = async (
       usedIds.add(p.id);
     });
 
-    // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert employees (giữ đồng nhất dấu thời gian với employee_data)
+    // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert employees
+    // CHỈ đẩy các tháng có ngày công hợp lệ hoặc có thao tác lưu/xóa thủ công thật sự (TUYỆT ĐỐI KHÔNG gắn dấu thời gian mới cho tháng rỗng chưa chấm!)
     const attPayloads: any[] = [];
     const saveIsoNow = new Date().toISOString();
     payload.forEach((p) => {
       const emp = p.employee_data;
       if (emp?.monthlyAttendance) {
-        Object.entries(emp.monthlyAttendance).forEach(([, mRec]) => {
-          if (mRec && mRec.month && mRec.year) {
-            const mStr = String(mRec.month).padStart(2, '0');
-            const mapKey = `${p.code}_${mRec.year}_${Number(mRec.month)}`;
-            const canonicalAttId = existingAttMap.get(mapKey) || `ATT-EMP-${mRec.year}-${mStr}-${p.code}`;
-            const recIso =
-              mRec.lastSubmittedAt &&
+        Object.entries(emp.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
+          const my = extractMonthYearFromKeyOrRec(mKey, mRec);
+          if (!mRec || !my) return;
+          const hasValidDays = isValidDailyAttendanceMap(mRec.days);
+          const hasRealStamp = Boolean(
+            mRec.lastSubmittedAt &&
               mRec.lastSubmittedAt !== '2026-09-01T00:00:00.000Z' &&
               mRec.lastSubmittedAt !== '2026-10-01T00:00:00.000Z'
-                ? mRec.lastSubmittedAt
-                : saveIsoNow;
+          );
+          if (!hasValidDays && !hasRealStamp) return;
+          const mStr = String(my.month).padStart(2, '0');
+          const mapKey = `${p.code}_${my.year}_${my.month}`;
+          const canonicalAttId = existingAttMap.get(mapKey) || `ATT-EMP-${my.year}-${mStr}-${p.code}`;
+          const recIso = hasRealStamp ? mRec.lastSubmittedAt : saveIsoNow;
+          if (hasValidDays) {
             mRec.lastSubmittedAt = recIso;
-            attPayloads.push({
-              id: canonicalAttId,
-              worker_type: 'PERMANENT',
-              worker_code: p.code,
-              worker_name: p.name,
-              project_code: p.department,
-              month: Number(mRec.month),
-              year: Number(mRec.year),
-              period_key: `${mStr}/${mRec.year}`,
-              total_work_days: Number(mRec.totalWorkDays || 0),
-              total_ot_hours: Number(mRec.totalOtHours || 0),
-              attendance_data: isValidDailyAttendanceMap(mRec.days) ? mRec.days : {},
-              updated_at: recIso,
-            });
           }
+          attPayloads.push({
+            id: canonicalAttId,
+            worker_type: 'PERMANENT',
+            worker_code: p.code,
+            worker_name: p.name,
+            project_code: p.department,
+            month: my.month,
+            year: my.year,
+            period_key: `${mStr}/${my.year}`,
+            total_work_days: Number(mRec.totalWorkDays || 0),
+            total_ot_hours: Number(mRec.totalOtHours || 0),
+            attendance_data: hasValidDays ? mRec.days : {},
+            updated_at: recIso,
+          });
         });
       }
     });
@@ -1152,8 +1288,7 @@ export const loadRawAttendanceRowsFromSupabase = async (): Promise<any[]> => {
   const client = getSupabaseClient();
   if (!client) return [];
   try {
-    const { data } = await client.from('attendance_records').select('*');
-    return Array.isArray(data) ? data : [];
+    return await fetchAllRowsPaginated(client, 'attendance_records', '*');
   } catch {
     return [];
   }
@@ -1317,38 +1452,32 @@ export const syncSeasonalWorkersToSupabase = async (
   }
 
   try {
-    // 1. Tra cứu song song siêu tốc: chỉ lấy (id, code) ~2KB thay vì 250KB JSONB (khi fastLocalAuthoritative) + khóa attendance_records trong 1 lượt mạng duy nhất!
+    // 1. LUÔN tải đầy đủ worker_data + toàn bộ attendance_records (phân trang không giới hạn 1.000 dòng)
+    // để khi bấm "Lưu Data" trên máy tính KHÔNG BAO GIỜ ghi đè mất chấm công Tháng 12 hoặc bất kỳ tháng nào vừa chấm từ di động!
     const existingByCode = new Map<string, { id: string; code: string; worker_data?: SeasonalWorker }>();
     const existingById = new Map<string, { id: string; code: string; worker_data?: SeasonalWorker }>();
     const existingAttMap = new Map<string, string>();
     const duplicateSeaAttIds: string[] = [];
-    const selectCols = options?.fastLocalAuthoritative ? 'id, code' : 'id, code, worker_data';
     try {
-      const [seaLookupRes, attLookupRes] = await Promise.all([
-        client.from('seasonal_workers').select(selectCols),
-        client
-          .from('attendance_records')
-          .select('id, worker_code, month, year, worker_type'),
+      const [seaLookupRows, attLookupRows] = await Promise.all([
+        fetchAllRowsPaginated(client, 'seasonal_workers', 'id, code, worker_data'),
+        fetchAllRowsPaginated(client, 'attendance_records', 'id, worker_code, month, year, worker_type'),
       ]);
-      if (seaLookupRes.data && Array.isArray(seaLookupRes.data)) {
-        seaLookupRes.data.forEach((row: any) => {
-          if (row.code) existingByCode.set(String(row.code).trim(), row);
-          if (row.id) existingById.set(String(row.id).trim(), row);
-        });
-      }
-      if (attLookupRes.data && Array.isArray(attLookupRes.data)) {
-        attLookupRes.data.forEach((r: any) => {
-          if (r.worker_code && r.year && r.month) {
-            const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
-            const prevId = existingAttMap.get(key);
-            if (prevId && prevId !== String(r.id)) {
-              duplicateSeaAttIds.push(String(r.id));
-            } else {
-              existingAttMap.set(key, String(r.id));
-            }
+      seaLookupRows.forEach((row: any) => {
+        if (row.code) existingByCode.set(String(row.code).trim(), row);
+        if (row.id) existingById.set(String(row.id).trim(), row);
+      });
+      attLookupRows.forEach((r: any) => {
+        if (r.worker_code && r.year && r.month) {
+          const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
+          const prevId = existingAttMap.get(key);
+          if (prevId && prevId !== String(r.id)) {
+            duplicateSeaAttIds.push(String(r.id));
+          } else {
+            existingAttMap.set(key, String(r.id));
           }
-        });
-      }
+        }
+      });
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup existing seasonal_workers warning:', lookupErr);
     }
@@ -1430,23 +1559,45 @@ export const syncSeasonalWorkersToSupabase = async (
         return '';
       })();
 
-      // Hợp nhất lịch sử chấm công các tháng giữa Cloud và máy hiện tại (ưu tiên dữ liệu vừa nhấn Lưu Data trên máy hiện tại)
+      // Hợp nhất lịch sử chấm công cho TOÀN BỘ các tháng giữa Cloud và máy hiện tại:
+      // Bảo toàn tuyệt đối chấm công thật đang có trên Cloud nếu máy hiện tại chưa có tháng đó hoặc chưa sửa tháng đó!
       const cleanedExisting =
         samePerson && existingData ? materializeSeasonalMonthlyAttendance(existingData) : undefined;
       const cleanedLocal = materializeSeasonalMonthlyAttendance(w);
       const mergedMonthlyAttendance: Record<string, any> = {
         ...(cleanedExisting?.monthlyAttendance || {}),
       };
-      Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, newRec]) => {
-        if (!newRec) return;
+      Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, rawNewRec]) => {
+        if (!rawNewRec) return;
+        const originalRaw = (w.monthlyAttendance?.[mKey] || rawNewRec) as any;
+        const explicitClear = Boolean(originalRaw?.__explicitClearMonth);
+        const newRec = stripInternalAttendanceFlags(rawNewRec);
         const oldRec = mergedMonthlyAttendance[mKey];
         if (!oldRec) {
           mergedMonthlyAttendance[mKey] = newRec;
         } else {
           const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
-          const oldIsDefault = oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
-          const newIsDefault = newRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
-          if (newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
+          const newHasDays = isValidDailyAttendanceMap(newRec.days);
+          const oldIsDefault =
+            oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+            oldRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
+          const newIsDefault =
+            newRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+            newRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
+          const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
+          const newTs = newRec.lastSubmittedAt ? new Date(newRec.lastSubmittedAt).getTime() : 0;
+
+          if (explicitClear) {
+            mergedMonthlyAttendance[mKey] = {
+              ...newRec,
+              lastSubmittedAt: new Date(Math.max(Date.now(), oldTs + 1000)).toISOString(),
+            };
+          } else if (newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
+            mergedMonthlyAttendance[mKey] = oldRec;
+          } else if (!newHasDays && oldHasDays && (newTs === 0 || oldTs > newTs + 1500)) {
+            // Không để tháng trống/cũ từ máy tính ghi đè mất ngày công thật trên Cloud!
+            mergedMonthlyAttendance[mKey] = oldRec;
+          } else if (oldHasDays && newHasDays && oldTs > newTs + 1500) {
             mergedMonthlyAttendance[mKey] = oldRec;
           } else {
             mergedMonthlyAttendance[mKey] = newRec;
@@ -1544,7 +1695,8 @@ export const syncSeasonalWorkersToSupabase = async (
       };
     });
 
-    // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert seasonal_workers (giữ đồng nhất dấu thời gian với worker_data)
+    // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert seasonal_workers
+    // CHỈ đẩy các tháng có ngày công hợp lệ hoặc có dấu thời gian chỉnh sửa/xóa thực sự (TUYỆT ĐỐI KHÔNG gắn dấu thời gian mới lên tháng rỗng chưa chấm!)
     const attPayloads: any[] = [];
     const activeSeaAttIds = new Set<string>();
     const workerCodeSet = new Set<string>();
@@ -1554,34 +1706,38 @@ export const syncSeasonalWorkersToSupabase = async (
       const workerCode = String(w.code || w.id || `PNC-TV${String(idx + 1).padStart(2, '0')}`).trim();
       workerCodeSet.add(workerCode);
       if (w.monthlyAttendance) {
-        Object.entries(w.monthlyAttendance).forEach(([, mRec]) => {
-          if (mRec && mRec.month && mRec.year) {
-            const mStr = String(mRec.month).padStart(2, '0');
-            const mapKey = `${workerCode}_${Number(mRec.year)}_${Number(mRec.month)}`;
-            const canonicalAttId = existingAttMap.get(mapKey) || `ATT-SEA-${mRec.year}-${mStr}-${workerCode}`;
-            const recIso =
-              mRec.lastSubmittedAt &&
+        Object.entries(w.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
+          const my = extractMonthYearFromKeyOrRec(mKey, mRec);
+          if (!mRec || !my) return;
+          const hasValidDays = isValidDailyAttendanceMap(mRec.days);
+          const hasRealStamp = Boolean(
+            mRec.lastSubmittedAt &&
               mRec.lastSubmittedAt !== '2026-09-01T00:00:00.000Z' &&
               mRec.lastSubmittedAt !== '2026-10-01T00:00:00.000Z'
-                ? mRec.lastSubmittedAt
-                : saveIsoNow;
+          );
+          if (!hasValidDays && !hasRealStamp) return;
+          const mStr = String(my.month).padStart(2, '0');
+          const mapKey = `${workerCode}_${my.year}_${my.month}`;
+          const canonicalAttId = existingAttMap.get(mapKey) || `ATT-SEA-${my.year}-${mStr}-${workerCode}`;
+          const recIso = hasRealStamp ? mRec.lastSubmittedAt : saveIsoNow;
+          if (hasValidDays) {
             mRec.lastSubmittedAt = recIso;
-            activeSeaAttIds.add(canonicalAttId);
-            attPayloads.push({
-              id: canonicalAttId,
-              worker_type: 'SEASONAL',
-              worker_code: workerCode,
-              worker_name: String(w.fullName || 'Công nhân'),
-              project_code: String(w.project || ''),
-              month: Number(mRec.month),
-              year: Number(mRec.year),
-              period_key: `${mStr}/${mRec.year}`,
-              total_work_days: Number(mRec.totalWorkDays || 0),
-              total_ot_hours: Number(mRec.totalOtHours || 0),
-              attendance_data: mRec.days || {},
-              updated_at: recIso,
-            });
           }
+          activeSeaAttIds.add(canonicalAttId);
+          attPayloads.push({
+            id: canonicalAttId,
+            worker_type: 'SEASONAL',
+            worker_code: workerCode,
+            worker_name: String(w.fullName || 'Công nhân'),
+            project_code: String(w.project || ''),
+            month: my.month,
+            year: my.year,
+            period_key: `${mStr}/${my.year}`,
+            total_work_days: Number(mRec.totalWorkDays || 0),
+            total_ot_hours: Number(mRec.totalOtHours || 0),
+            attendance_data: hasValidDays ? mRec.days : {},
+            updated_at: recIso,
+          });
         });
       }
     });
@@ -2066,11 +2222,7 @@ export const loadSeasonalWorkersFromSupabase = async (
       client.from('seasonal_workers').select('*'),
       prefetchedAttendance !== undefined
         ? Promise.resolve(prefetchedAttendance)
-        : client
-            .from('attendance_records')
-            .select('*')
-            .eq('worker_type', 'SEASONAL')
-            .then((r) => (Array.isArray(r.data) ? r.data : [])),
+        : fetchAllRowsPaginated(client, 'attendance_records', '*'),
     ]);
     const { data, error } = seaRes;
 
@@ -3076,7 +3228,10 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       existingWorkerData &&
       normalizeEmpName(existingWorkerData.fullName) === normalizeEmpName(worker.fullName);
 
-    // Hợp nhất dữ liệu chấm công: Không bao giờ để mất các tháng/kỳ đã chấm trước đó, ưu tiên bản ghi có lastSubmittedAt mới hơn
+    // Hợp nhất dữ liệu chấm công cho TOÀN BỘ các tháng:
+    // - Tháng đang trực tiếp bấm "Lưu Data" (targetMonthKey từ periodCode) LUÔN được nâng dấu thời gian vượt trên đồng hồ lệch (clock skew) để KHÔNG BAO GIỜ bị bản ghi cũ trên Cloud bỏ qua!
+    // - Không bao giờ làm mất các tháng/kỳ đã chấm trước đó.
+    const targetMonthKey = parsePeriodCodeToMonthKey(periodCode);
     const cleanedExisting =
       samePerson && existingWorkerData
         ? materializeSeasonalMonthlyAttendance(existingWorkerData)
@@ -3092,31 +3247,45 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       const rawNewRec = (worker.monthlyAttendance?.[mKey] || newRec) as any;
       const explicitClear = Boolean(rawNewRec?.__explicitClearMonth);
       const isSingleDayUpdate = Boolean(rawNewRec?.__singleDayUpdate);
+      const isTargetSaveMonth = Boolean(targetMonthKey && mKey === targetMonthKey);
       const deletedDays: number[] = Array.isArray(rawNewRec?.__deletedDays)
         ? rawNewRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
         : [];
       // Loại bỏ cờ nội bộ trước khi ghi JSONB lên Supabase
-      const cleanNewRec: any = { ...newRec };
-      delete cleanNewRec.__deletedDays;
-      delete cleanNewRec.__explicitClearMonth;
-      delete cleanNewRec.__singleDayUpdate;
+      const cleanNewRec: any = stripInternalAttendanceFlags(newRec);
 
       if (!oldRec) {
+        if (isTargetSaveMonth) {
+          cleanNewRec.lastSubmittedAt = new Date(
+            Math.max(Date.now(), cleanNewRec.lastSubmittedAt ? new Date(cleanNewRec.lastSubmittedAt).getTime() : 0)
+          ).toISOString();
+        }
         mergedMonthlyAttendance[mKey] = cleanNewRec;
       } else {
         const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
         const newHasDays = isValidDailyAttendanceMap(cleanNewRec.days);
-        const oldIsDefault = oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
-        const newIsDefault = cleanNewRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z';
+        const oldIsDefault =
+          oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+          oldRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
+        const newIsDefault =
+          cleanNewRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+          cleanNewRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
         const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
         const newTs = cleanNewRec.lastSubmittedAt ? new Date(cleanNewRec.lastSubmittedAt).getTime() : 0;
         const oldDayCount = oldHasDays ? Object.keys(oldRec.days || {}).length : 0;
         const newDayCount = newHasDays ? Object.keys(cleanNewRec.days || {}).length : 0;
+        const guaranteedNewerIso = new Date(Math.max(Date.now(), oldTs + 1000, newTs)).toISOString();
 
-        if (newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
+        if (!isTargetSaveMonth && newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
           mergedMonthlyAttendance[mKey] = oldRec;
-        } else if (!newIsDefault && oldIsDefault) {
-          mergedMonthlyAttendance[mKey] = cleanNewRec;
+        } else if (explicitClear) {
+          mergedMonthlyAttendance[mKey] = {
+            ...cleanNewRec,
+            days: {},
+            totalWorkDays: 0,
+            totalOtHours: 0,
+            lastSubmittedAt: guaranteedNewerIso,
+          };
         } else if (
           oldHasDays &&
           !explicitClear &&
@@ -3149,7 +3318,18 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
             days: mergedDays,
             totalWorkDays: Math.round(sumWork * 10) / 10,
             totalOtHours: Math.round(sumOt * 10) / 10,
+            lastSubmittedAt: isTargetSaveMonth ? guaranteedNewerIso : cleanNewRec.lastSubmittedAt || guaranteedNewerIso,
           };
+        } else if (isTargetSaveMonth) {
+          // Tháng đang trực tiếp bấm "Lưu Data" LUÔN chiến thắng (chống lỗi đồng hồ thiết bị chạy chậm hơn Cloud làm mất chấm công!)
+          mergedMonthlyAttendance[mKey] = {
+            ...cleanNewRec,
+            lastSubmittedAt: guaranteedNewerIso,
+          };
+        } else if (!newIsDefault && oldIsDefault) {
+          mergedMonthlyAttendance[mKey] = cleanNewRec;
+        } else if (!newHasDays && oldHasDays && (newTs === 0 || oldTs > newTs + 1500)) {
+          mergedMonthlyAttendance[mKey] = oldRec;
         } else if (newTs > 0 && oldTs > 0) {
           mergedMonthlyAttendance[mKey] = newTs >= oldTs ? cleanNewRec : oldRec;
         } else {
@@ -3388,7 +3568,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       payroll_cycle_type: String(mergedWorker.payrollCycleType || '1_WEEK'),
       status: String(mergedWorker.status || 'ACTIVE'),
       net_salary: Number(mergedWorker.netSalary || 0),
-      period_code: String(periodCode || '09/2026'),
+      period_code: String(periodCode || getCurrentPeriodCodeFallback()),
       sort_order: sortOrder,
       worker_data: mergedWorker,
       updated_at: nowSaveIso,
@@ -3454,28 +3634,51 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       lastWorkerErr = res.error;
     }
 
-    // 2. Đồng bộ chi tiết ngày công vào bảng attendance_records trên Supabase bằng 1 lệnh batch upsert duy nhất
+    // 2. Đồng bộ chi tiết ngày công vào bảng attendance_records trên Supabase (tái sử dụng đúng ID cũ của công nhân này để UPDATE an toàn cho mọi tháng!)
     if (mergedWorker.monthlyAttendance && mergedWorker.payrollCycleType !== 'TEAM') {
-      const attBatch: any[] = [];
-      Object.values(mergedWorker.monthlyAttendance).forEach((mRec: any) => {
-        if (mRec && mRec.month && mRec.year) {
-          const mStr = String(mRec.month).padStart(2, '0');
-          const attId = `ATT-SEA-${mRec.year}-${mStr}-${workerCode}`;
-          attBatch.push({
-            id: attId,
-            worker_type: 'SEASONAL',
-            worker_code: workerCode,
-            worker_name: String(mergedWorker.fullName || 'Công nhân'),
-            project_code: String(mergedWorker.project || ''),
-            month: Number(mRec.month),
-            year: Number(mRec.year),
-            period_key: `${mStr}/${mRec.year}`,
-            total_work_days: Number(mRec.totalWorkDays || 0),
-            total_ot_hours: Number(mRec.totalOtHours || 0),
-            attendance_data: mRec.days || {},
-            updated_at: mRec.lastSubmittedAt || nowSaveIso,
+      const existingWorkerAttMap = new Map<string, string>();
+      try {
+        const { data: existingWorkerAtts } = await client
+          .from('attendance_records')
+          .select('id, month, year')
+          .eq('worker_code', workerCode);
+        if (Array.isArray(existingWorkerAtts)) {
+          existingWorkerAtts.forEach((r: any) => {
+            if (r?.id && r?.year && r?.month) {
+              const k = `${Number(r.year)}_${Number(r.month)}`;
+              if (!existingWorkerAttMap.has(k)) {
+                existingWorkerAttMap.set(k, String(r.id));
+              }
+            }
           });
         }
+      } catch {}
+
+      const attBatch: any[] = [];
+      Object.entries(mergedWorker.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
+        const my = extractMonthYearFromKeyOrRec(mKey, mRec);
+        if (!mRec || !my) return;
+        const hasValidDays = isValidDailyAttendanceMap(mRec.days);
+        const isTargetMonth = Boolean(targetMonthKey && mKey === targetMonthKey);
+        if (!hasValidDays && !isTargetMonth) return;
+        const mStr = String(my.month).padStart(2, '0');
+        const attId =
+          existingWorkerAttMap.get(`${my.year}_${my.month}`) ||
+          `ATT-SEA-${my.year}-${mStr}-${workerCode}`;
+        attBatch.push({
+          id: attId,
+          worker_type: 'SEASONAL',
+          worker_code: workerCode,
+          worker_name: String(mergedWorker.fullName || 'Công nhân'),
+          project_code: String(mergedWorker.project || ''),
+          month: my.month,
+          year: my.year,
+          period_key: `${mStr}/${my.year}`,
+          total_work_days: Number(mRec.totalWorkDays || 0),
+          total_ot_hours: Number(mRec.totalOtHours || 0),
+          attendance_data: hasValidDays ? mRec.days : {},
+          updated_at: mRec.lastSubmittedAt || nowSaveIso,
+        });
       });
       if (attBatch.length > 0) {
         await upsertAttendanceRecordsSafe(client, attBatch);
@@ -3676,19 +3879,34 @@ export const syncSingleEmployeeToSupabase = async (
       cleanedExisting &&
       normalizeEmpName(cleanedExisting.fullName) === normalizeEmpName(cleanedLocal.fullName);
 
+    const targetEmpMonthKey = parsePeriodCodeToMonthKey(periodCode);
     const mergedMonthly: Record<string, any> = samePerson
       ? { ...(cleanedExisting?.monthlyAttendance || {}) }
       : {};
-    Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, localRec]: [string, any]) => {
-      if (!localRec) return;
+    Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, rawLocalRec]: [string, any]) => {
+      if (!rawLocalRec) return;
+      const localRec = stripInternalAttendanceFlags(rawLocalRec);
+      const isTargetSaveMonth = Boolean(targetEmpMonthKey && mKey === targetEmpMonthKey);
       const existingRec = mergedMonthly[mKey];
       if (!existingRec) {
-        mergedMonthly[mKey] = localRec;
+        mergedMonthly[mKey] = isTargetSaveMonth
+          ? {
+              ...localRec,
+              lastSubmittedAt: new Date(
+                Math.max(Date.now(), localRec.lastSubmittedAt ? new Date(localRec.lastSubmittedAt).getTime() : 0)
+              ).toISOString(),
+            }
+          : localRec;
         return;
       }
       const exTs = existingRec.lastSubmittedAt ? new Date(existingRec.lastSubmittedAt).getTime() : 0;
       const locTs = localRec.lastSubmittedAt ? new Date(localRec.lastSubmittedAt).getTime() : 0;
-      if (locTs >= exTs || isGenuineUserEmployeeAttendance(localRec)) {
+      if (isTargetSaveMonth) {
+        mergedMonthly[mKey] = {
+          ...localRec,
+          lastSubmittedAt: new Date(Math.max(Date.now(), exTs + 1000, locTs)).toISOString(),
+        };
+      } else if (locTs >= exTs || isGenuineUserEmployeeAttendance(localRec)) {
         mergedMonthly[mKey] = localRec;
       }
     });
@@ -3740,7 +3958,7 @@ export const syncSingleEmployeeToSupabase = async (
       total_insurance: Number(mergedEmployee.totalInsurance || 0),
       union_fee: 0,
       net_salary: Number(mergedEmployee.netSalary || 0),
-      period_code: String(periodCode || '09/2026'),
+      period_code: String(periodCode || getCurrentPeriodCodeFallback()),
       employee_data: mergedEmployee,
       updated_at: new Date().toISOString(),
     };
@@ -3823,26 +4041,49 @@ export const syncSingleEmployeeToSupabase = async (
     }
 
     if (mergedEmployee.monthlyAttendance) {
-      const attBatch: any[] = [];
-      Object.values(mergedEmployee.monthlyAttendance).forEach((mRec: any) => {
-        if (mRec && mRec.month && mRec.year) {
-          const mStr = String(mRec.month).padStart(2, '0');
-          const attId = `ATT-EMP-${mRec.year}-${mStr}-${empCode}`;
-          attBatch.push({
-            id: attId,
-            worker_type: 'PERMANENT',
-            worker_code: empCode,
-            worker_name: String(mergedEmployee.fullName || 'Nhân viên'),
-            project_code: String(mergedEmployee.department || ''),
-            month: Number(mRec.month),
-            year: Number(mRec.year),
-            period_key: `${mStr}/${mRec.year}`,
-            total_work_days: Number(mRec.totalWorkDays || 0),
-            total_ot_hours: Number(mRec.totalOtHours || 0),
-            attendance_data: isValidDailyAttendanceMap(mRec.days) ? mRec.days : {},
-            updated_at: mRec.lastSubmittedAt || new Date().toISOString(),
+      const existingEmpAttMap = new Map<string, string>();
+      try {
+        const { data: existingEmpAtts } = await client
+          .from('attendance_records')
+          .select('id, month, year')
+          .eq('worker_code', empCode);
+        if (Array.isArray(existingEmpAtts)) {
+          existingEmpAtts.forEach((r: any) => {
+            if (r?.id && r?.year && r?.month) {
+              const k = `${Number(r.year)}_${Number(r.month)}`;
+              if (!existingEmpAttMap.has(k)) {
+                existingEmpAttMap.set(k, String(r.id));
+              }
+            }
           });
         }
+      } catch {}
+
+      const attBatch: any[] = [];
+      Object.entries(mergedEmployee.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
+        const my = extractMonthYearFromKeyOrRec(mKey, mRec);
+        if (!mRec || !my) return;
+        const hasValidDays = isValidDailyAttendanceMap(mRec.days);
+        const isTargetMonth = Boolean(targetEmpMonthKey && mKey === targetEmpMonthKey);
+        if (!hasValidDays && !isTargetMonth) return;
+        const mStr = String(my.month).padStart(2, '0');
+        const attId =
+          existingEmpAttMap.get(`${my.year}_${my.month}`) ||
+          `ATT-EMP-${my.year}-${mStr}-${empCode}`;
+        attBatch.push({
+          id: attId,
+          worker_type: 'PERMANENT',
+          worker_code: empCode,
+          worker_name: String(mergedEmployee.fullName || 'Nhân viên'),
+          project_code: String(mergedEmployee.department || ''),
+          month: my.month,
+          year: my.year,
+          period_key: `${mStr}/${my.year}`,
+          total_work_days: Number(mRec.totalWorkDays || 0),
+          total_ot_hours: Number(mRec.totalOtHours || 0),
+          attendance_data: hasValidDays ? mRec.days : {},
+          updated_at: mRec.lastSubmittedAt || new Date().toISOString(),
+        });
       });
       if (attBatch.length > 0) {
         await upsertAttendanceRecordsSafe(client, attBatch);
@@ -4212,11 +4453,11 @@ export const scanRecoverableSupabaseHistory = async (
   }
 
   try {
-    const [seaRes, empRes, prRes, attRes, advRes, projRes] = await Promise.all([
+    const [seaRes, empRes, prRes, attRows, advRes, projRes] = await Promise.all([
       client.from('seasonal_workers').select('*'),
       client.from('employees').select('id, code, name'),
       client.from('payroll_records').select('*'),
-      client.from('attendance_records').select('*'),
+      fetchAllRowsPaginated(client, 'attendance_records', '*'),
       client.from('salary_advances').select('*'),
       client.from('projects').select('id, code, name'),
     ]);
@@ -4224,7 +4465,6 @@ export const scanRecoverableSupabaseHistory = async (
     const seaRows = Array.isArray(seaRes.data) ? seaRes.data : [];
     const empRows = Array.isArray(empRes.data) ? empRes.data : [];
     const prRows = Array.isArray(prRes.data) ? prRes.data : [];
-    const attRows = Array.isArray(attRes.data) ? attRes.data : [];
     const advRows = Array.isArray(advRes.data) ? advRes.data : [];
     const projRows = Array.isArray(projRes.data) ? projRes.data : [];
 
@@ -4721,7 +4961,7 @@ export const recoverMissingAttendanceFromLocalCacheAndCloud = async (
   const client = getSupabaseClient();
   if (client) {
     try {
-      const { data } = await client.from('attendance_records').select('*');
+      const data = await fetchAllRowsPaginated(client, 'attendance_records', '*');
       if (Array.isArray(data)) {
         data.forEach((att: any) => {
           if (!att || String(att.worker_type || 'SEASONAL').toUpperCase() === 'PERMANENT') return;
