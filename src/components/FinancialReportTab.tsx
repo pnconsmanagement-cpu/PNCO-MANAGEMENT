@@ -185,7 +185,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let netSalary = 0;
 
       weeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period, advances);
+        const wPeriod = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
         const days = Number(wPeriod.actualWorkDays || 0);
         const ot = Number(wPeriod.overtimeHours || 0);
         if (days > 0 || ot > 0) {
@@ -237,7 +237,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let netSalary = 0;
 
       biWeeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period, advances);
+        const wPeriod = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
         const days = Number(wPeriod.actualWorkDays || 0);
         const ot = Number(wPeriod.overtimeHours || 0);
         if (days > 0 || ot > 0) {
@@ -1058,7 +1058,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let weeklyNet = 0;
       mWeeklyPeriods.forEach((period) => {
         mWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period, advances);
+          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
           const d = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (d > 0 || ot > 0) {
@@ -1075,7 +1075,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       let biWeeklyNet = 0;
       mBiWeeklyPeriods.forEach((period) => {
         mBiWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period, advances);
+          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
           const d = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (d > 0 || ot > 0) {

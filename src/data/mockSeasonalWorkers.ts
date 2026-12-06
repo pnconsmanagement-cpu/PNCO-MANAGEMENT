@@ -306,9 +306,34 @@ export function doesAdvanceBelongToMonth(
  * - Ứng ngày nào trong tuần/đợt/tháng thì CHỈ xuất hiện trừ tạm ứng trong đúng tuần/đợt/tháng đó
  * - Không bao giờ kéo sang tuần sau / đợt sau / tháng sau
  */
+/**
+ * Quy đổi chuỗi ngày 'DD/MM' thuộc một kỳ tuần/đợt (pYear, pMonth) về đúng (year, month, day, monthKey)
+ * Hỗ trợ đầy đủ tuần giáp hạt giữa 2 tháng (vd: '30/11' trong Tuần 1 30/11-06/12 của Tháng 12)
+ * và giáp hạt giữa 2 năm (vd: '28/12' trong Tuần 1 của Tháng 01 hoặc '01/01' trong Tuần 5 của Tháng 12).
+ */
+function resolveDateInPeriod(
+  dateStr: string,
+  pYear: number,
+  pMonth: number
+): { year: number; month: number; day: number; monthKey: string } | null {
+  const parts = String(dateStr || '').split('/');
+  const day = parseInt(parts[0], 10);
+  const month = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
+  if (isNaN(day) || isNaN(month)) return null;
+  let year = pYear;
+  if (pMonth === 1 && month === 12) {
+    year = pYear - 1;
+  } else if (pMonth === 12 && month === 1) {
+    year = pYear + 1;
+  }
+  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+  return { year, month, day, monthKey };
+}
+
 export function doesAdvanceBelongToPeriod(
   adv: SalaryAdvance,
-  period: PayrollPeriodOption
+  period: PayrollPeriodOption,
+  strictMonthOnly: boolean = false
 ): boolean {
   if (!adv || adv.status === 'REJECTED') return false;
   const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
@@ -320,13 +345,23 @@ export function doesAdvanceBelongToPeriod(
 
   const parsed = parseSalaryAdvanceDate(adv);
   if (parsed) {
-    // Khớp đúng tháng/năm của kỳ để không bị trừ trùng ở các tuần giáp hạt (vd: 26/10-01/11 hoặc 30/11-06/12)
-    if (parsed.year !== pYear || parsed.month !== pMonth) {
+    if (strictMonthOnly && (parsed.year !== pYear || parsed.month !== pMonth)) {
       return false;
     }
-    const ddMm = `${String(parsed.day).padStart(2, '0')}/${String(parsed.month).padStart(2, '0')}`;
     if (period.dates && period.dates.length > 0) {
-      return period.dates.includes(ddMm);
+      return period.dates.some((dateStr) => {
+        const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
+        if (!resolved) return false;
+        if (strictMonthOnly && resolved.month !== pMonth) return false;
+        return (
+          resolved.year === parsed.year &&
+          resolved.month === parsed.month &&
+          resolved.day === parsed.day
+        );
+      });
+    }
+    if (parsed.year !== pYear || parsed.month !== pMonth) {
+      return false;
     }
     return parsed.day >= period.startDay && parsed.day <= period.endDay;
   }
@@ -344,7 +379,8 @@ export function sumWorkerAdvancesForPeriod(
   advances: SalaryAdvance[],
   targetType: 'PERMANENT' | 'SEASONAL',
   worker: { id?: string; code?: string },
-  period: PayrollPeriodOption
+  period: PayrollPeriodOption,
+  strictMonthOnly: boolean = false
 ): number {
   if (!advances || advances.length === 0) return 0;
   return advances.reduce((sum, adv) => {
@@ -357,7 +393,7 @@ export function sumWorkerAdvancesForPeriod(
       (worker.id && adv.workerId === worker.id) ||
       (worker.code && adv.workerCode === worker.code);
     if (!workerMatches) return sum;
-    if (!doesAdvanceBelongToPeriod(adv, period)) return sum;
+    if (!doesAdvanceBelongToPeriod(adv, period, strictMonthOnly)) return sum;
     return sum + Math.max(0, Number(adv.amount) || 0);
   }, 0);
 }
@@ -2121,8 +2157,10 @@ export function resolveWorkerTimesheetForReceipt(
 export function getWorkerForPeriod(
   rawWorker: SeasonalWorker,
   period: PayrollPeriodOption,
-  salaryAdvances?: SalaryAdvance[]
+  salaryAdvances?: SalaryAdvance[],
+  options?: { strictMonthOnly?: boolean }
 ): SeasonalWorker {
+  const strictMonthOnly = Boolean(options?.strictMonthOnly);
   const worker = sanitizeSeasonalWorkerAttendance(rawWorker);
   const pKey = period.periodKey;
   const existingRecord = worker.periodRecords?.[pKey];
@@ -2133,7 +2171,7 @@ export function getWorkerForPeriod(
   // Tạm ứng chính xác của riêng kỳ này (tuần/2 tuần/tháng), tuyệt đối không kéo tạm ứng từ kỳ khác sang
   const periodAdvanceFromVouchers =
     salaryAdvances !== undefined
-      ? sumWorkerAdvancesForPeriod(salaryAdvances, 'SEASONAL', worker, period)
+      ? sumWorkerAdvancesForPeriod(salaryAdvances, 'SEASONAL', worker, period, strictMonthOnly)
       : undefined;
 
   // Đồng bộ đơn giá ngày công thống nhất giữa Hồ sơ công nhân, Danh sách nhân viên và Bản lương
@@ -2203,22 +2241,23 @@ export function getWorkerForPeriod(
   const configuredTravel = Math.max(0, Number(worker.travelSafetyAllowance || 0));
   const configuredBonus = Math.max(0, Number(worker.otherBonus || 0));
 
-  // Kiểm tra nếu đã có dữ liệu chấm công từ bảng chấm công tháng / di động (monthlyAttendance)
-  const monthlyDays = worker.monthlyAttendance?.[monthKey]?.days;
-  const hasMonthlyAttendanceForMonth = monthlyDays !== undefined;
+  // Kiểm tra dữ liệu chấm công từ bảng chấm công tháng / di động (monthlyAttendance)
+  // Hỗ trợ đầy đủ tuần giáp hạt giữa 2 tháng (vd: ngày 30/11 trong Tuần 1 30/11-06/12 của Tháng 12)
+  // Khi strictMonthOnly = true (Báo cáo tài chính tổng hợp năm/tháng), chỉ tính ngày thuộc đúng tháng pMonth để không cộng trùng giữa 2 tháng.
+  const hasMonthlyAttendanceForMonth = worker.monthlyAttendance?.[monthKey]?.days !== undefined;
   let hasMonthlyDataForPeriod = false;
   let monthlyWorkDays = 0;
   let monthlyOtHours = 0;
 
-  if (monthlyDays && period.dates && period.dates.length > 0) {
+  if (worker.monthlyAttendance && period.dates && period.dates.length > 0) {
     period.dates.forEach((dateStr) => {
-      const parts = dateStr.split('/');
-      const dayNum = parseInt(parts[0], 10);
-      const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
-      // CỰC KỲ QUAN TRỌNG: Chỉ lấy ngày thuộc đúng tháng pMonth (không lấy ngày của tháng trước/tháng sau ở tuần giáp hạt như Tuần 1 26/10-01/11 hoặc Tuần 6 30/11-06/12)
-      if (itemMonth === pMonth && monthlyDays[dayNum] !== undefined) {
+      const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
+      if (!resolved) return;
+      if (strictMonthOnly && resolved.month !== pMonth) return;
+      const targetDays = worker.monthlyAttendance?.[resolved.monthKey]?.days;
+      if (targetDays && targetDays[resolved.day] !== undefined) {
         hasMonthlyDataForPeriod = true;
-        const dRec = monthlyDays[dayNum];
+        const dRec = targetDays[resolved.day];
         if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
           monthlyWorkDays +=
             dRec.statusType === 'LATE' && !(Number(dRec.workUnits || 0) > 0)
@@ -2231,16 +2270,17 @@ export function getWorkerForPeriod(
   }
 
   const hasRecordedMonthlyDays =
-    hasMonthlyDataForPeriod && monthlyDays && (monthlyWorkDays > 0 || monthlyOtHours > 0);
+    hasMonthlyDataForPeriod && (monthlyWorkDays > 0 || monthlyOtHours > 0);
 
   // 1. Nếu có dữ liệu từ bảng chấm công tháng (monthlyAttendance) với công > 0 trong tuần/kỳ này
-  if (hasRecordedMonthlyDays && monthlyDays) {
+  if (hasRecordedMonthlyDays && worker.monthlyAttendance) {
     const timesheetFromMonthly: WeeklyDayAttendance[] = period.dates.map((dateStr) => {
-      const parts = dateStr.split('/');
-      const dayNum = parseInt(parts[0], 10);
-      const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
+      const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
       const { dayOfWeek, dayName, isSunday } = getDayOfWeekInfo(dateStr, pYear, pMonth);
-      const dayDetail = itemMonth === pMonth ? monthlyDays[dayNum] : undefined;
+      const dayDetail =
+        resolved && (!strictMonthOnly || resolved.month === pMonth)
+          ? worker.monthlyAttendance?.[resolved.monthKey]?.days?.[resolved.day]
+          : undefined;
 
       const workUnits =
         dayDetail && dayDetail.statusType !== 'ABSENT' && dayDetail.statusType !== 'LEAVE'

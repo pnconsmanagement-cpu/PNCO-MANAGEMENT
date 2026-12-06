@@ -814,15 +814,25 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     }, 5500);
   };
 
+  const oneWeekPeriodsForBadge = useMemo(
+    () => getPayrollPeriods(currentYear, currentMonth, '1_WEEK'),
+    [currentYear, currentMonth]
+  );
+
   // Số lượng nhân viên thời vụ ĐÃ CÓ CHẤM CÔNG hoặc CÓ TẠM ỨNG theo từng Tab Chu kỳ lương đã khai báo
   const oneWeekWorkersCount = useMemo(
     () =>
-      activeSeasonalWorkers.filter(
-        (w) =>
-          (w.payrollCycleType || '1_MONTH') === '1_WEEK' &&
-          ((w.actualWorkDays || 0) > 0 || (w.overtimeHours || 0) > 0 || (w.advancePayment || 0) > 0)
-      ).length,
-    [activeSeasonalWorkers]
+      activeSeasonalWorkers.filter((w) => {
+        if ((w.payrollCycleType || '1_MONTH') !== '1_WEEK') return false;
+        if ((w.actualWorkDays || 0) > 0 || (w.overtimeHours || 0) > 0 || (w.advancePayment || 0) > 0) {
+          return true;
+        }
+        return oneWeekPeriodsForBadge.some((p) => {
+          const wp = getWorkerForPeriod(w, p, salaryAdvances);
+          return (wp.actualWorkDays || 0) > 0 || (wp.overtimeHours || 0) > 0;
+        });
+      }).length,
+    [activeSeasonalWorkers, oneWeekPeriodsForBadge, salaryAdvances]
   );
   const twoWeeksWorkersCount = useMemo(
     () =>
