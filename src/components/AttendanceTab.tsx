@@ -40,6 +40,7 @@ import {
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { updateWorkerMonthlyAttendance } from '../utils/seasonalAttendanceHelper';
+import { searchIncludes } from '../utils/searchText';
 
 interface AttendanceTabProps {
   employees: Employee[];
@@ -297,10 +298,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       ).filter((e) => {
         if (!keyword) return true;
         return (
-          (e.fullName || '').toLowerCase().includes(keyword) ||
-          (e.code || '').toLowerCase().includes(keyword) ||
-          (e.department || '').toLowerCase().includes(keyword) ||
-          (e.phone || '').toLowerCase().includes(keyword)
+          searchIncludes(e.fullName, keyword) ||
+          searchIncludes(e.code, keyword) ||
+          searchIncludes(e.department, keyword) ||
+          searchIncludes(e.phone, keyword)
         );
       });
 
@@ -366,11 +367,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       ).filter((w) => {
         if (!keyword) return true;
         return (
-          (w.fullName || '').toLowerCase().includes(keyword) ||
-          (w.code || '').toLowerCase().includes(keyword) ||
-          (w.project || '').toLowerCase().includes(keyword) ||
-          (w.trade || '').toLowerCase().includes(keyword) ||
-          (w.phone || '').toLowerCase().includes(keyword)
+          searchIncludes(w.fullName, keyword) ||
+          searchIncludes(w.code, keyword) ||
+          searchIncludes(w.project, keyword) ||
+          searchIncludes(w.trade, keyword) ||
+          searchIncludes(w.phone, keyword)
         );
       });
 

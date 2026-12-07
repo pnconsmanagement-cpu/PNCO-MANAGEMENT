@@ -22,6 +22,7 @@ import {
 import * as XLSX from 'xlsx';
 import { TeamWorker, Project, CompanyConfig } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
+import { searchIncludes } from '../utils/searchText';
 
 interface TeamWorkersTabProps {
   workers: TeamWorker[];
@@ -251,10 +252,10 @@ export const TeamWorkersTab: React.FC<TeamWorkersTabProps> = ({
   const filteredWorkers = useMemo(() => {
     return workers.filter((w) => {
       const matchSearch =
-        w.teamName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        w.leaderName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        w.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        w.project.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        searchIncludes(w.teamName, searchTerm) ||
+        searchIncludes(w.leaderName, searchTerm) ||
+        searchIncludes(w.code, searchTerm) ||
+        searchIncludes(w.project, searchTerm) ||
         w.phone.includes(searchTerm);
 
       const matchProject = projectFilter === 'ALL' || w.project === projectFilter;

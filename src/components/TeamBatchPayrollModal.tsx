@@ -20,6 +20,7 @@ import {
   getTeamWorkerVouchersForMonth,
   buildTeamPeriodRecordFromVouchers,
 } from '../data/mockSeasonalWorkers';
+import { searchIncludes } from '../utils/searchText';
 
 export interface TeamPayrollPeriodWorkerRow {
   worker: SeasonalWorker;
@@ -241,11 +242,11 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
       }
       if (!q) return true;
       return (
-        (w.code || '').toLowerCase().includes(q) ||
-        (w.fullName || '').toLowerCase().includes(q) ||
-        (w.phone || '').toLowerCase().includes(q) ||
-        (w.bankAccount || '').toLowerCase().includes(q) ||
-        (w.trade || '').toLowerCase().includes(q)
+        searchIncludes(w.code, q) ||
+        searchIncludes(w.fullName, q) ||
+        searchIncludes(w.phone, q) ||
+        searchIncludes(w.bankAccount, q) ||
+        searchIncludes(w.trade, q)
       );
     });
   }, [teamWorkersList, searchQuery, tradeFilter]);

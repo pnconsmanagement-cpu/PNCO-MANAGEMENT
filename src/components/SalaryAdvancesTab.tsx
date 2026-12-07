@@ -29,6 +29,7 @@ import {
   syncSalaryAdvancesToSupabase,
   loadSalaryAdvancesFromSupabase,
 } from '../services/supabaseService';
+import { normalizeSearchText, searchIncludes } from '../utils/searchText';
 
 interface SalaryAdvancesTabProps {
   advances: SalaryAdvance[];
@@ -240,17 +241,6 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
   const [formReason, setFormReason] = useState('Tạm ứng tiền sinh hoạt công trường giữa kỳ');
   const [formMethod, setFormMethod] = useState<'BANK' | 'CASH'>('BANK');
   const [formNotes, setFormNotes] = useState('');
-
-  const normalizeSearchText = (str?: string): string => {
-    if (!str) return '';
-    return str
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'D')
-      .toLowerCase()
-      .trim();
-  };
 
   const selectedWorkerRowRef = React.useRef<HTMLTableRowElement | null>(null);
 
@@ -591,12 +581,12 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
       const q = searchTerm.toLowerCase();
       const matchSearch =
         !q ||
-        (adv.workerName || '').toLowerCase().includes(q) ||
-        (adv.workerCode || '').toLowerCase().includes(q) ||
-        (adv.advanceCode || '').toLowerCase().includes(q) ||
-        (adv.departmentOrProject || '').toLowerCase().includes(q) ||
-        (adv.reason || '').toLowerCase().includes(q) ||
-        (adv.periodKey || '').toLowerCase().includes(q);
+        searchIncludes(adv.workerName, q) ||
+        searchIncludes(adv.workerCode, q) ||
+        searchIncludes(adv.advanceCode, q) ||
+        searchIncludes(adv.departmentOrProject, q) ||
+        searchIncludes(adv.reason, q) ||
+        searchIncludes(adv.periodKey, q);
 
       const matchStatus = statusFilter === 'ALL' || adv.status === statusFilter;
       return matchSearch && matchStatus;

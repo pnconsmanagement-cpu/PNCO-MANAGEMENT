@@ -75,6 +75,7 @@ import {
   TeamPayrollPeriodGroup,
   TeamPayrollPeriodWorkerRow,
 } from './TeamBatchPayrollModal';
+import { searchIncludes } from '../utils/searchText';
 
 interface PayrollTableTabProps {
   employees: Employee[];
@@ -1001,17 +1002,17 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     if (!term) return teamPayrollPeriodGroups;
     return teamPayrollPeriodGroups.filter((g) => {
       if (
-        g.displayCode.toLowerCase().includes(term) ||
-        g.paymentDateDisplay.toLowerCase().includes(term) ||
-        g.paymentDate.toLowerCase().includes(term) ||
-        g.project.toLowerCase().includes(term)
+        searchIncludes(g.displayCode, term) ||
+        searchIncludes(g.paymentDateDisplay, term) ||
+        searchIncludes(g.paymentDate, term) ||
+        searchIncludes(g.project, term)
       ) {
         return true;
       }
       return g.rows.some(
         (r) =>
-          r.worker.fullName.toLowerCase().includes(term) ||
-          r.worker.code.toLowerCase().includes(term)
+          searchIncludes(r.worker.fullName, term) ||
+          searchIncludes(r.worker.code, term)
       );
     });
   }, [teamPayrollPeriodGroups, searchTerm]);
@@ -1034,10 +1035,10 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     if (!q) return activeViewingPeriodGroup.rows;
     return activeViewingPeriodGroup.rows.filter(
       (r) =>
-        r.worker.fullName.toLowerCase().includes(q) ||
-        r.worker.code.toLowerCase().includes(q) ||
-        (r.worker.trade && r.worker.trade.toLowerCase().includes(q)) ||
-        (r.worker.bankAccount && r.worker.bankAccount.toLowerCase().includes(q))
+        searchIncludes(r.worker.fullName, q) ||
+        searchIncludes(r.worker.code, q) ||
+        (r.worker.trade && searchIncludes(r.worker.trade, q)) ||
+        (r.worker.bankAccount && searchIncludes(r.worker.bankAccount, q))
     );
   }, [activeViewingPeriodGroup, detailModalSearchTerm]);
 
@@ -1369,11 +1370,11 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         const term = searchTerm.toLowerCase();
         return (
           !term ||
-          w.fullName.toLowerCase().includes(term) ||
-          w.code.toLowerCase().includes(term) ||
-          (w.project && w.project.toLowerCase().includes(term)) ||
-          (w.activeBatchCode && w.activeBatchCode.toLowerCase().includes(term)) ||
-          (w.activeVoucherIndex && `đợt ${w.activeVoucherIndex}`.includes(term))
+          searchIncludes(w.fullName, term) ||
+          searchIncludes(w.code, term) ||
+          (w.project && searchIncludes(w.project, term)) ||
+          (w.activeBatchCode && searchIncludes(w.activeBatchCode, term)) ||
+          (w.activeVoucherIndex && searchIncludes(`đợt ${w.activeVoucherIndex}`, term))
         );
       });
     }
@@ -1457,9 +1458,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       const term = searchTerm.toLowerCase();
       return (
         !term ||
-        w.fullName.toLowerCase().includes(term) ||
-        w.code.toLowerCase().includes(term) ||
-        (w.project && w.project.toLowerCase().includes(term))
+        searchIncludes(w.fullName, term) ||
+        searchIncludes(w.code, term) ||
+        (w.project && searchIncludes(w.project, term))
       );
     });
   }, [
@@ -1486,10 +1487,10 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         const term = searchTerm.toLowerCase();
         return (
           !term ||
-          t.teamName.toLowerCase().includes(term) ||
-          t.leaderName.toLowerCase().includes(term) ||
-          t.code.toLowerCase().includes(term) ||
-          (t.project && t.project.toLowerCase().includes(term))
+          searchIncludes(t.teamName, term) ||
+          searchIncludes(t.leaderName, term) ||
+          searchIncludes(t.code, term) ||
+          (t.project && searchIncludes(t.project, term))
         );
       })
       .map((t) => {
@@ -1575,9 +1576,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         const term = searchTerm.toLowerCase();
         const matchSearch =
           !term ||
-          e.fullName.toLowerCase().includes(term) ||
-          e.code.toLowerCase().includes(term) ||
-          e.title.toLowerCase().includes(term);
+          searchIncludes(e.fullName, term) ||
+          searchIncludes(e.code, term) ||
+          searchIncludes(e.title, term);
         return matchDept && matchSearch;
       })
       .map((emp) => {
