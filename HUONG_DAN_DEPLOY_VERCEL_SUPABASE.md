@@ -80,3 +80,14 @@ Bạn cũng có thể kết nối hoặc thay đổi Supabase bất cứ lúc n�
 4. Bấm **"Kiểm tra kết nối"** -> Hệ thống sẽ kiểm tra tự động xem cả 7 bảng đã sẵn sàng chưa.
 5. Bấm **"Đẩy dữ liệu mẫu lên Supabase"** để nạp dữ liệu đầy đủ ban đầu của Công ty Phúc Nguyên lên Cloud.
 6. Kích hoạt tính năng **Đồng bộ thời gian thực (Supabase Realtime)** để khi chấm công trên điện thoại hoặc máy tính khác, dữ liệu sẽ tự nhảy tức thì!
+
+---
+
+## PHẦN BỔ SUNG: BẬT SAO LƯU TỰ ĐỘNG (LỊCH SỬ THAY ĐỔI)
+
+Chạy file `supabase_history.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao).
+Sau đó, mỗi khi một dòng dữ liệu bị **sửa hoặc xóa**, bản cũ sẽ tự lưu vào bảng `data_history` trong 90 ngày.
+
+Trong app: mở **Cấu hình Supabase Cloud** → mục **Sao lưu dữ liệu Cloud & Khôi phục từ lịch sử**:
+- **Tải bản sao lưu Cloud (.json)**: tải nguyên vẹn toàn bộ 8 bảng đang lưu trên Supabase. Nên tải định kỳ (ví dụ cuối mỗi kỳ lương) và cất ở Google Drive/USB.
+- **Xem lịch sử thay đổi**: liệt kê 50 thay đổi gần nhất, bấm **Khôi phục** để đưa một dòng về phiên bản cũ.

@@ -1317,6 +1317,25 @@ export default function App() {
   const singleWorkerSyncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const realtimeDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Danh sách ID tổ đội / dự án / phiếu ứng mà máy này đã thấy trên Cloud ở lần đồng bộ gần nhất.
+  // Dùng để biết chính xác dòng nào người dùng đã XÓA trên máy này (có trong lần trước, nay không còn),
+  // thay vì xóa mọi dòng "không có trên máy này" (có thể là dòng máy khác vừa thêm).
+  const lastCloudIdsRef = useRef<{ team: Set<string>; proj: Set<string>; adv: Set<string> }>({
+    team: new Set(),
+    proj: new Set(),
+    adv: new Set(),
+  });
+  const cloudRowIdOf = {
+    team: (t: TeamWorker) => String(t.id || t.code || '').trim(),
+    proj: (p: Project) => String(p.id || p.code || '').trim(),
+    adv: (a: SalaryAdvance) => String(a.id || a.advanceCode || '').trim(),
+  };
+  const collectDeletedIds = <T,>(prev: Set<string>, current: T[], idOf: (x: T) => string): string[] => {
+    if (prev.size === 0) return [];
+    const currentIds = new Set((current || []).map(idOf).filter(Boolean));
+    return Array.from(prev).filter((id) => id && !currentIds.has(id));
+  };
+
   const markCloudPartsAsSynced = (
     cfg: CompanyConfig,
     emps: Employee[],
@@ -1325,6 +1344,11 @@ export default function App() {
     projs: Project[],
     advs: SalaryAdvance[]
   ) => {
+    lastCloudIdsRef.current = {
+      team: new Set((teams || []).map(cloudRowIdOf.team).filter(Boolean)),
+      proj: new Set((projs || []).map(cloudRowIdOf.proj).filter(Boolean)),
+      adv: new Set((advs || []).map(cloudRowIdOf.adv).filter(Boolean)),
+    };
     lastCloudPartsRef.current = {
       initialized: true,
       cfg: serializeConfigSnapshot(cfg),
@@ -2207,6 +2231,21 @@ export default function App() {
       // CHỈ đánh dấu phần dữ liệu THỰC SỰ TẢI ĐƯỢC TỪ CLOUD là đã đồng bộ!
       // Tuyệt đối không đánh dấu danh sách cục bộ (ví dụ 69 thợ trên máy khi Cloud mới có 12 thợ mẫu hoặc lỗi tải) là đã có trên Cloud!
       const prevCloudParts = lastCloudPartsRef.current;
+      // Ghi nhớ ID các dòng thực sự đang có trên Cloud (để sau này chỉ xóa đúng dòng người dùng bấm Xóa)
+      lastCloudIdsRef.current = {
+        team:
+          cloudTeams !== null
+            ? new Set((cloudTeams || []).map(cloudRowIdOf.team).filter(Boolean))
+            : lastCloudIdsRef.current.team,
+        proj:
+          cloudProj && cloudProj.length > 0
+            ? new Set(cloudProj.map(cloudRowIdOf.proj).filter(Boolean))
+            : lastCloudIdsRef.current.proj,
+        adv:
+          cloudAdvs !== null
+            ? new Set((cloudAdvs || []).map(cloudRowIdOf.adv).filter(Boolean))
+            : lastCloudIdsRef.current.adv,
+      };
       lastCloudPartsRef.current = {
         initialized:
           prevCloudParts.initialized ||
@@ -3664,11 +3703,19 @@ export default function App() {
               })
             : Promise.resolve(okRes),
           teamChanged
-            ? syncTeamWorkersToSupabase(latestTeams, cfgToSync.periodCode)
+            ? syncTeamWorkersToSupabase(latestTeams, cfgToSync.periodCode, {
+                deletedIds: collectDeletedIds(lastCloudIdsRef.current.team, latestTeams, cloudRowIdOf.team),
+              })
             : Promise.resolve(okRes),
-          projChanged ? syncProjectsToSupabase(latestProjects) : Promise.resolve(okRes),
+          projChanged
+            ? syncProjectsToSupabase(latestProjects, {
+                deletedIds: collectDeletedIds(lastCloudIdsRef.current.proj, latestProjects, cloudRowIdOf.proj),
+              })
+            : Promise.resolve(okRes),
           advChanged
-            ? syncSalaryAdvancesToSupabase(latestAdvances, cfgToSync.periodCode)
+            ? syncSalaryAdvancesToSupabase(latestAdvances, cfgToSync.periodCode, {
+                deletedIds: collectDeletedIds(lastCloudIdsRef.current.adv, latestAdvances, cloudRowIdOf.adv),
+              })
             : Promise.resolve(okRes),
         ]);
 

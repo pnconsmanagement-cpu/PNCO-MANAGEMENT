@@ -2650,9 +2650,24 @@ export interface FullSyncResult {
 /**
  * Đồng bộ danh sách Nhân viên Tổ Đội lên Supabase (Sheet: team_workers)
  */
+/**
+ * Xóa đúng những dòng được chỉ định (người dùng đã bấm Xóa). Không bao giờ xóa hàng loạt theo kiểu "không có trên máy này".
+ */
+const deleteExplicitRowsFromSupabase = async (
+  client: SupabaseClient,
+  table: 'team_workers' | 'projects' | 'salary_advances',
+  ids?: string[]
+): Promise<void> => {
+  const clean = Array.from(new Set((ids || []).map((x) => String(x || '').trim()).filter(Boolean)));
+  if (clean.length === 0) return;
+  const { error } = await client.from(table).delete().in('id', clean);
+  if (error) console.error(`Delete ${table} failed:`, error);
+};
+
 export const syncTeamWorkersToSupabase = async (
   teamWorkers: TeamWorker[],
-  periodCode?: string
+  periodCode?: string,
+  options?: { deletedIds?: string[] }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -2660,8 +2675,10 @@ export const syncTeamWorkersToSupabase = async (
   }
 
   try {
+    // CHỐNG MẤT DỮ LIỆU: chỉ xóa trên Cloud những dòng người dùng đã thực sự bấm Xóa trên máy này.
+    // Danh sách trống hoặc thiếu dòng (máy mới, máy chưa tải bản mới) KHÔNG còn làm xóa dữ liệu của máy khác.
+    await deleteExplicitRowsFromSupabase(client, 'team_workers', options?.deletedIds);
     if (teamWorkers.length === 0) {
-      await client.from('team_workers').delete().neq('id', '__KEEP_NONE__');
       return { success: true, count: 0, message: 'Không có tổ đội nào để đồng bộ.' };
     }
 
@@ -2696,17 +2713,6 @@ export const syncTeamWorkersToSupabase = async (
       team_data: t,
       updated_at: new Date().toISOString(),
     }));
-
-    try {
-      const { data: existingRows } = await client.from('team_workers').select('id');
-      if (existingRows && Array.isArray(existingRows)) {
-        const activeIds = new Set(payload.map((p) => p.id));
-        const staleIds = existingRows.map((r: any) => String(r.id)).filter((id) => !activeIds.has(id));
-        if (staleIds.length > 0) {
-          await client.from('team_workers').delete().in('id', staleIds);
-        }
-      }
-    } catch {}
 
     const { error } = await client.from('team_workers').upsert(payload, {
       onConflict: 'id',
@@ -2780,14 +2786,16 @@ export const loadTeamWorkersFromSupabase = async (
  * Đồng bộ danh sách Dự Án lên Supabase (Sheet: projects)
  */
 export const syncProjectsToSupabase = async (
-  projects: Project[]
+  projects: Project[],
+  options?: { deletedIds?: string[] }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
 
   try {
+    // CHỐNG MẤT DỮ LIỆU: chỉ xóa những dự án người dùng đã bấm Xóa trên máy này.
+    await deleteExplicitRowsFromSupabase(client, 'projects', options?.deletedIds);
     if (projects.length === 0) {
-      await client.from('projects').delete().neq('id', '__KEEP_NONE__');
       return { success: true, count: 0, message: 'Danh sách rỗng.' };
     }
 
@@ -2807,17 +2815,6 @@ export const syncProjectsToSupabase = async (
       description: String(p.description || ''),
       updated_at: new Date().toISOString(),
     }));
-
-    try {
-      const { data: existingRows } = await client.from('projects').select('id');
-      if (existingRows && Array.isArray(existingRows)) {
-        const activeIds = new Set(payload.map((p) => p.id));
-        const staleIds = existingRows.map((r: any) => String(r.id)).filter((id) => !activeIds.has(id));
-        if (staleIds.length > 0) {
-          await client.from('projects').delete().in('id', staleIds);
-        }
-      }
-    } catch {}
 
     const { error } = await client.from('projects').upsert(payload, { onConflict: 'id' });
     if (error) {
@@ -2866,14 +2863,16 @@ export const loadProjectsFromSupabase = async (): Promise<Project[] | null> => {
  */
 export const syncSalaryAdvancesToSupabase = async (
   advances: SalaryAdvance[],
-  periodCode?: string
+  periodCode?: string,
+  options?: { deletedIds?: string[] }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
 
   try {
+    // CHỐNG MẤT DỮ LIỆU: chỉ xóa những phiếu ứng người dùng đã bấm Xóa trên máy này.
+    await deleteExplicitRowsFromSupabase(client, 'salary_advances', options?.deletedIds);
     if (advances.length === 0) {
-      await client.from('salary_advances').delete().neq('id', '__KEEP_NONE__');
       return { success: true, count: 0, message: 'Danh sách rỗng.' };
     }
 
@@ -2919,17 +2918,16 @@ export const syncSalaryAdvancesToSupabase = async (
       };
     });
 
-    // Xóa các dòng cũ đã bị xóa trên giao diện HOẶC bị trùng advance_code nhưng khác id trước khi upsert
+    // Chỉ dọn các dòng bị trùng advance_code nhưng khác id (tránh lỗi UNIQUE) trước khi upsert.
+    // Dòng không có trên máy này KHÔNG bị xóa nữa (có thể do máy khác vừa thêm).
     try {
       const { data: existingRows } = await client.from('salary_advances').select('id, advance_code');
       if (existingRows && Array.isArray(existingRows)) {
-        const activeIds = new Set(payload.map((p) => p.id));
         const idByCode = new Map(payload.map((p) => [p.advance_code, p.id]));
         const staleIds = existingRows
           .filter((r: any) => {
             const rId = String(r.id);
             const rCode = String(r.advance_code || '');
-            if (!activeIds.has(rId)) return true;
             const targetIdForCode = idByCode.get(rCode);
             if (targetIdForCode && targetIdForCode !== rId) return true;
             return false;
@@ -5251,3 +5249,108 @@ export const recoverMissingAttendanceFromLocalCacheAndCloud = async (
 
 
 
+
+// =====================================================================
+// SAO LƯU CLOUD & LỊCH SỬ THAY ĐỔI (bảng data_history — xem supabase_history.sql)
+// =====================================================================
+
+export const CLOUD_BACKUP_TABLES = [
+  'company_config',
+  'employees',
+  'seasonal_workers',
+  'team_workers',
+  'projects',
+  'payroll_records',
+  'salary_advances',
+  'attendance_records',
+] as const;
+
+export type CloudBackupTable = (typeof CLOUD_BACKUP_TABLES)[number];
+
+/**
+ * Tải NGUYÊN VẸN toàn bộ 8 bảng trên Supabase (đúng dữ liệu đang lưu trên Cloud, không phải bản trên máy này).
+ */
+export const exportFullCloudBackup = async (): Promise<{
+  success: boolean;
+  data?: { exportedAt: string; source: string; tables: Record<string, any[]> };
+  counts?: Record<string, number>;
+  error?: string;
+}> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Chưa cấu hình Supabase.' };
+  try {
+    const tables: Record<string, any[]> = {};
+    const counts: Record<string, number> = {};
+    for (const table of CLOUD_BACKUP_TABLES) {
+      const { error: probeErr } = await client.from(table).select('id').limit(1);
+      if (probeErr) {
+        return { success: false, error: `Không đọc được bảng ${table}: ${probeErr.message}` };
+      }
+      const rows = await fetchAllRowsPaginated(client, table, '*');
+      tables[table] = rows;
+      counts[table] = rows.length;
+    }
+    return {
+      success: true,
+      data: { exportedAt: new Date().toISOString(), source: 'supabase', tables },
+      counts,
+    };
+  } catch (e: any) {
+    return { success: false, error: e?.message || String(e) };
+  }
+};
+
+export interface DataHistoryEntry {
+  id: number;
+  table_name: CloudBackupTable | string;
+  row_id: string;
+  operation: 'UPDATE' | 'DELETE' | string;
+  old_data: Record<string, any>;
+  changed_at: string;
+}
+
+/**
+ * Đọc các thay đổi gần nhất từ bảng data_history.
+ */
+export const loadRecentDataHistory = async (
+  limit: number = 50,
+  onlyDeletes: boolean = false
+): Promise<{ success: boolean; entries: DataHistoryEntry[]; error?: string; missingTable?: boolean }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, entries: [], error: 'Chưa cấu hình Supabase.' };
+  let query: any = client
+    .from('data_history')
+    .select('id, table_name, row_id, operation, old_data, changed_at')
+    .order('changed_at', { ascending: false })
+    .limit(limit);
+  if (onlyDeletes) query = query.eq('operation', 'DELETE');
+  const { data, error } = await query;
+  if (error) {
+    const missing = /data_history|does not exist|schema cache/i.test(error.message || '');
+    return { success: false, entries: [], error: error.message, missingTable: missing };
+  }
+  return { success: true, entries: (data || []) as DataHistoryEntry[] };
+};
+
+/**
+ * Khôi phục 1 dòng về đúng phiên bản cũ đã lưu trong data_history.
+ * (Bản hiện tại trước khi khôi phục cũng tự được lưu vào lịch sử nhờ trigger, nên có thể hoàn tác.)
+ */
+export const restoreDataHistoryEntry = async (
+  entry: DataHistoryEntry
+): Promise<{ success: boolean; error?: string }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Chưa cấu hình Supabase.' };
+  if (!(CLOUD_BACKUP_TABLES as readonly string[]).includes(entry.table_name)) {
+    return { success: false, error: `Bảng không hợp lệ: ${entry.table_name}` };
+  }
+  if (!entry.old_data || typeof entry.old_data !== 'object' || !entry.old_data.id) {
+    return { success: false, error: 'Bản ghi lịch sử không có dữ liệu để khôi phục.' };
+  }
+  const row: Record<string, any> = { ...entry.old_data };
+  if ('updated_at' in row) row.updated_at = new Date().toISOString();
+  const { error } = await client.from(entry.table_name).upsert(row, { onConflict: 'id' });
+  if (error) return { success: false, error: error.message };
+  notifyCloudSyncInstant([entry.table_name], false);
+  return { success: true };
+};

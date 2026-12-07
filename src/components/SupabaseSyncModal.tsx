@@ -45,6 +45,10 @@ import {
   scanRecoverableSupabaseHistory,
   syncSeasonalWorkersToSupabase,
   isDefaultMockSeasonalWorkerList,
+  exportFullCloudBackup,
+  loadRecentDataHistory,
+  restoreDataHistoryEntry,
+  DataHistoryEntry,
   ConnectionHealth,
   FullSyncResult,
 } from '../services/supabaseService';
@@ -146,6 +150,106 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
   };
 
   const [confirmClearConfig, setConfirmClearConfig] = useState(false);
+
+  // ===== Sao lưu Cloud & Lịch sử thay đổi =====
+  const [cloudBackupMsg, setCloudBackupMsg] = useState<string | null>(null);
+  const [isCloudBackupBusy, setIsCloudBackupBusy] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<DataHistoryEntry[] | null>(null);
+  const [historyOnlyDeletes, setHistoryOnlyDeletes] = useState(false);
+  const [restoringHistoryId, setRestoringHistoryId] = useState<number | null>(null);
+
+  const HISTORY_TABLE_LABELS: Record<string, string> = {
+    company_config: 'Thông tin công ty',
+    employees: 'NV chính thức',
+    seasonal_workers: 'NV thời vụ',
+    team_workers: 'Tổ đội',
+    projects: 'Dự án',
+    payroll_records: 'Bản lương',
+    salary_advances: 'Phiếu tạm ứng',
+    attendance_records: 'Chấm công',
+  };
+
+  const describeHistoryRow = (h: DataHistoryEntry): string => {
+    const d = h.old_data || {};
+    const name = d.name || d.worker_name || d.team_name || d.full_name || d.advance_code || '';
+    const code = d.code || d.worker_code || d.advance_code || h.row_id;
+    const period =
+      d.month && d.year ? ` • T${d.month}/${d.year}` : d.period_key ? ` • ${d.period_key}` : '';
+    return `${name ? `${name} ` : ''}(${code})${period}`;
+  };
+
+  const handleDownloadCloudBackup = async () => {
+    setIsCloudBackupBusy(true);
+    setCloudBackupMsg('Đang tải toàn bộ dữ liệu trên Supabase...');
+    try {
+      const res = await exportFullCloudBackup();
+      if (!res.success || !res.data) {
+        setCloudBackupMsg(`Lỗi tải bản sao lưu: ${res.error || 'không rõ'}`);
+        return;
+      }
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      a.href = url;
+      a.download = `PNCONS_SaoLuu_Cloud_${stamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      const c = res.counts || {};
+      setCloudBackupMsg(
+        `✓ Đã tải bản sao lưu Cloud: ${c.employees || 0} NV chính thức • ${c.seasonal_workers || 0} NV thời vụ • ${c.team_workers || 0} tổ đội • ${c.projects || 0} dự án • ${c.salary_advances || 0} phiếu ứng • ${c.attendance_records || 0} bản chấm công. Hãy lưu file này ở nơi an toàn (Google Drive, USB...).`
+      );
+    } catch (e: any) {
+      setCloudBackupMsg(`Lỗi tải bản sao lưu: ${e?.message || String(e)}`);
+    } finally {
+      setIsCloudBackupBusy(false);
+    }
+  };
+
+  const handleLoadHistory = async (onlyDeletes: boolean = historyOnlyDeletes) => {
+    setIsCloudBackupBusy(true);
+    try {
+      const res = await loadRecentDataHistory(50, onlyDeletes);
+      if (!res.success) {
+        setHistoryEntries(null);
+        setCloudBackupMsg(
+          res.missingTable
+            ? 'Chưa bật lịch sử thay đổi trên Supabase. Bấm "Copy toàn bộ mã SQL" ở cuối cửa sổ này, dán vào SQL Editor của Supabase và bấm Run (chạy 1 lần).'
+            : `Lỗi đọc lịch sử: ${res.error}`
+        );
+        return;
+      }
+      setHistoryEntries(res.entries);
+      if (res.entries.length === 0) setCloudBackupMsg('Chưa có thay đổi nào được ghi lại.');
+      else setCloudBackupMsg(null);
+    } finally {
+      setIsCloudBackupBusy(false);
+    }
+  };
+
+  const handleRestoreHistory = async (h: DataHistoryEntry) => {
+    const label = `${HISTORY_TABLE_LABELS[h.table_name] || h.table_name}: ${describeHistoryRow(h)}`;
+    if (!window.confirm(`Khôi phục phiên bản lúc ${new Date(h.changed_at).toLocaleString('vi-VN')}?\n\n${label}\n\nBản hiện tại vẫn được lưu lại trong lịch sử nên có thể hoàn tác.`)) {
+      return;
+    }
+    setRestoringHistoryId(h.id);
+    try {
+      const res = await restoreDataHistoryEntry(h);
+      if (!res.success) {
+        setCloudBackupMsg(`Lỗi khôi phục: ${res.error}`);
+        return;
+      }
+      setCloudBackupMsg(`✓ Đã khôi phục ${label}. Đang tải lại dữ liệu từ Cloud...`);
+      await handleLoadFromCloud();
+      await handleLoadHistory();
+    } finally {
+      setRestoringHistoryId(null);
+    }
+  };
 
   const handleExportBackupJson = () => {
     try {
@@ -935,7 +1039,62 @@ BEGIN
     EXECUTE format('CREATE POLICY "Public access to %I" ON public.%I FOR ALL TO anon USING (true) WITH CHECK (true);', tbl, tbl);
   END LOOP;
 END
-$$;`;
+$$;
+
+-- =====================================================================
+-- SAO LƯU TỰ ĐỘNG: LỊCH SỬ THAY ĐỔI DỮ LIỆU (data_history)
+-- Mỗi khi 1 dòng bị SỬA hoặc XÓA ở 8 bảng chính, bản CŨ của dòng đó được
+-- tự động lưu vào bảng data_history (giữ 90 ngày) để có thể khôi phục.
+-- Chạy được nhiều lần, không ảnh hưởng dữ liệu đang có.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS public.data_history (
+  id BIGSERIAL PRIMARY KEY,
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  old_data JSONB NOT NULL,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_data_history_time ON public.data_history(changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_data_history_row ON public.data_history(table_name, row_id, changed_at DESC);
+
+CREATE OR REPLACE FUNCTION public.pncons_log_history() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  -- Bỏ qua lần lưu không đổi gì (chỉ khác updated_at) để bảng lịch sử không phình to
+  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - 'updated_at') = (to_jsonb(NEW) - 'updated_at') THEN
+    RETURN NEW;
+  END IF;
+  INSERT INTO public.data_history(table_name, row_id, operation, old_data)
+  VALUES (TG_TABLE_NAME, COALESCE(to_jsonb(OLD)->>'id', ''), TG_OP, to_jsonb(OLD));
+  -- Thỉnh thoảng dọn bản ghi cũ hơn 90 ngày
+  IF random() < 0.01 THEN
+    DELETE FROM public.data_history WHERE changed_at < now() - interval '90 days';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DO $$
+DECLARE
+  tbl text;
+BEGIN
+  FOR tbl IN SELECT unnest(ARRAY['company_config', 'employees', 'seasonal_workers', 'team_workers', 'projects', 'payroll_records', 'salary_advances', 'attendance_records'])
+  LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_pncons_history ON public.%I;', tbl);
+    EXECUTE format('CREATE TRIGGER trg_pncons_history AFTER UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.pncons_log_history();', tbl);
+  END LOOP;
+END
+$$;
+
+-- Ứng dụng chỉ được ĐỌC lịch sử, không được sửa / xóa lịch sử
+ALTER TABLE public.data_history ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Read data history" ON public.data_history;
+CREATE POLICY "Read data history" ON public.data_history FOR SELECT TO anon USING (true);
+REVOKE INSERT, UPDATE, DELETE ON public.data_history FROM anon;`;
 
     navigator.clipboard.writeText(sqlContent);
     setCopiedSql(true);
@@ -1064,6 +1223,91 @@ $$;`;
               </div>
             )}
           </div>
+
+          {/* SAO LƯU CLOUD & LỊCH SỬ THAY ĐỔI */}
+          {isSupabaseConfigured() && (
+            <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-emerald-950 text-xs flex items-center gap-1.5">
+                    <DownloadCloud className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Sao lưu dữ liệu Cloud & Khôi phục từ lịch sử</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800 mt-0.5">
+                    Tải nguyên bản toàn bộ dữ liệu đang lưu trên Supabase, hoặc khôi phục 1 dòng bị sửa / xóa nhầm (giữ 90 ngày).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isCloudBackupBusy}
+                    onClick={handleDownloadCloudBackup}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Tải bản sao lưu Cloud (.json)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCloudBackupBusy}
+                    onClick={() => handleLoadHistory()}
+                    className="px-3 py-1.5 bg-white hover:bg-emerald-100 disabled:opacity-60 text-emerald-900 border border-emerald-300 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${isCloudBackupBusy ? 'animate-spin' : ''}`} />
+                    <span>Xem lịch sử thay đổi</span>
+                  </button>
+                </div>
+              </div>
+              {cloudBackupMsg && (
+                <div className="p-2.5 bg-white border border-emerald-300 text-emerald-950 rounded-lg text-xs font-semibold">
+                  {cloudBackupMsg}
+                </div>
+              )}
+              {historyEntries && historyEntries.length > 0 && (
+                <div className="bg-white border border-emerald-200 rounded-lg">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-emerald-100">
+                    <span className="text-[11px] font-bold text-emerald-900">
+                      {historyEntries.length} thay đổi gần nhất (bản TRƯỚC khi sửa / xóa)
+                    </span>
+                    <label className="text-[11px] text-emerald-900 flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={historyOnlyDeletes}
+                        onChange={(e) => {
+                          setHistoryOnlyDeletes(e.target.checked);
+                          void handleLoadHistory(e.target.checked);
+                        }}
+                      />
+                      Chỉ dòng bị xóa
+                    </label>
+                  </div>
+                  <div className="max-h-64 overflow-y-auto divide-y divide-emerald-50">
+                    {historyEntries.map((h) => (
+                      <div key={h.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 truncate">
+                            <span className={h.operation === 'DELETE' ? 'text-red-600' : 'text-amber-600'}>
+                              {h.operation === 'DELETE' ? 'Đã xóa' : 'Đã sửa'}
+                            </span>{' '}
+                            • {HISTORY_TABLE_LABELS[h.table_name] || h.table_name} • {describeHistoryRow(h)}
+                          </div>
+                          <div className="text-slate-500">{new Date(h.changed_at).toLocaleString('vi-VN')}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={restoringHistoryId !== null}
+                          onClick={() => handleRestoreHistory(h)}
+                          className="shrink-0 px-2 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-md font-bold cursor-pointer"
+                        >
+                          {restoringHistoryId === h.id ? 'Đang khôi phục...' : 'Khôi phục'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Form Nhập Thông Tin Kết Nối */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
