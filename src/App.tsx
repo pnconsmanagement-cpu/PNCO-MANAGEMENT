@@ -1339,6 +1339,29 @@ export default function App() {
     adv: new Set(),
     sea: new Set(),
   });
+  // Ảnh chụp từng nhân viên / thợ đúng như bản đang có trên Cloud ở lần tải hoặc lưu gần nhất.
+  // Khi lưu, ai giống hệt ảnh chụp (máy này không sửa gì) sẽ không bị ghi đè lên Cloud,
+  // để không đè mất thay đổi mà máy khác vừa lưu.
+  const lastCloudSeaSnapRef = useRef<Map<string, string>>(new Map());
+  const lastCloudEmpSnapRef = useRef<Map<string, string>>(new Map());
+  const snapshotRowsById = (list: Array<{ id?: string }>): Map<string, string> => {
+    const m = new Map<string, string>();
+    (list || []).forEach((x) => {
+      const id = String(x?.id || '').trim();
+      if (id) m.set(id, JSON.stringify(x));
+    });
+    return m;
+  };
+  const collectUntouchedIds = (list: Array<{ id?: string }>, snap: Map<string, string>): Set<string> => {
+    const out = new Set<string>();
+    if (snap.size === 0) return out;
+    (list || []).forEach((x) => {
+      const id = String(x?.id || '').trim();
+      if (id && snap.get(id) === JSON.stringify(x)) out.add(id);
+    });
+    return out;
+  };
+
   const cloudRowIdOf = {
     team: (t: TeamWorker) => String(t.id || t.code || '').trim(),
     proj: (p: Project) => String(p.id || p.code || '').trim(),
@@ -2285,6 +2308,15 @@ export default function App() {
       const localHasUnpushedSea = !appliedSeaFromCloud && localSeaHasRealWorkers;
       const rescuedAnyLocalAttendance =
         rescuedLocalSeasonalCount > 0 || rescuedLocalEmployeeCount > 0;
+
+      // Ghi nhớ bản Cloud của từng người (chỉ khi không phải gộp dữ liệu cũ chưa lưu của máy này)
+      if (!rescuedAnyLocalAttendance) {
+        if (appliedSeaFromCloud) lastCloudSeaSnapRef.current = snapshotRowsById(appliedSea);
+        if (appliedEmpFromCloud) lastCloudEmpSnapRef.current = snapshotRowsById(appliedEmp);
+      } else {
+        lastCloudSeaSnapRef.current = new Map();
+        lastCloudEmpSnapRef.current = new Map();
+      }
 
       const currentMemorySnapshot = serializeDataSnapshot(
         latestConfig,
@@ -3498,6 +3530,7 @@ export default function App() {
     try {
       const saveStamp = Date.now();
       const latestCfg = configRef.current;
+      const empsBeforeSaveStamp = employeesRef.current;
       const latestEmps = employeesRef.current.map((e) => ({
         ...e,
         updatedAt: e.updatedAt || saveStamp,
@@ -3713,6 +3746,7 @@ export default function App() {
             ? syncEmployeesToSupabase(latestEmps, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasEmpExplicitDelete,
+                untouchedIds: collectUntouchedIds(empsBeforeSaveStamp, lastCloudEmpSnapRef.current),
               })
             : Promise.resolve(okRes),
           seaChanged
@@ -3720,6 +3754,7 @@ export default function App() {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasSeaExplicitDelete,
                 knownCloudIds: lastCloudIdsRef.current.sea,
+                untouchedIds: collectUntouchedIds(latestSeas, lastCloudSeaSnapRef.current),
               })
             : Promise.resolve(okRes),
           teamChanged
@@ -3830,6 +3865,7 @@ export default function App() {
             syncEmployeeForMonth(e, curM, curY, cfgToSync.standardWorkDays || 26)
           );
           finalSavedEmps = syncedMergedEmps;
+          lastCloudEmpSnapRef.current = snapshotRowsById(syncedMergedEmps);
           employeesRef.current = syncedMergedEmps;
           setEmployees(syncedMergedEmps);
           try {
@@ -3842,6 +3878,7 @@ export default function App() {
             syncSeasonalWorkerForMonth(w, curM, curY)
           );
           finalSavedSeas = syncedMergedSeas;
+          lastCloudSeaSnapRef.current = snapshotRowsById(syncedMergedSeas);
           seasonalWorkersRef.current = syncedMergedSeas;
           setSeasonalWorkers(syncedMergedSeas);
           try {

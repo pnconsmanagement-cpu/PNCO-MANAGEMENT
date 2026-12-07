@@ -105,6 +105,28 @@ export const materializeSeasonalMonthlyAttendance = (
  * Tải TOÀN BỘ dòng của một bảng Supabase bằng phân trang (.range), tránh bị giới hạn 1.000 dòng mặc định của PostgREST
  * khi dữ liệu chấm công tích lũy qua nhiều tháng / nhiều năm (Tháng 12, năm 2027...).
  */
+/**
+ * Tải các dòng có cột `column` thuộc danh sách `values` (chia nhỏ 100 giá trị / lần).
+ * Dùng để CHỈ tải chi tiết những dòng thật sự cần, thay vì tải toàn bộ bảng mỗi lần lưu.
+ */
+const fetchRowsByValues = async (
+  client: SupabaseClient,
+  table: string,
+  selectCols: string,
+  column: string,
+  values: string[]
+): Promise<any[]> => {
+  const unique = Array.from(new Set(values.map((v) => String(v || '').trim()).filter(Boolean)));
+  if (unique.length === 0) return [];
+  const out: any[] = [];
+  for (let i = 0; i < unique.length; i += 100) {
+    const chunk = unique.slice(i, i + 100);
+    const rows = await fetchAllRowsPaginated(client, table, selectCols, (q) => q.in(column, chunk));
+    out.push(...rows);
+  }
+  return out;
+};
+
 const fetchAllRowsPaginated = async (
   client: SupabaseClient,
   table: string,
@@ -1058,7 +1080,7 @@ export const loadCompanyConfigFromSupabase = async (): Promise<CompanyConfig | n
 export const syncEmployeesToSupabase = async (
   employees: Employee[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
+  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean; untouchedIds?: Set<string> }
 ): Promise<{ success: boolean; count: number; message: string; error?: string; mergedEmployees?: Employee[] }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -1077,14 +1099,19 @@ export const syncEmployeesToSupabase = async (
     const cloudAttByWorker = new Map<string, any[]>();
     const duplicateEmpAttIds: string[] = [];
     try {
-      const [empLookupRows, attLookupRows] = await Promise.all([
-        fetchAllRowsPaginated(client, 'employees', 'id, code, employee_data'),
-        fetchAllRowsPaginated(
-          client,
-          'attendance_records',
-          'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at'
-        ),
-      ]);
+      const empLookupRows = await fetchAllRowsPaginated(client, 'employees', 'id, code, employee_data');
+      // Chỉ tải bản chấm công của nhân viên chính thức (theo mã), không tải cả bảng chấm công của thợ thời vụ
+      const empCodesForAtt = [
+        ...employees.map((e) => String(e.code || '').trim()),
+        ...empLookupRows.map((r: any) => String(r.code || '').trim()),
+      ];
+      const attLookupRows = await fetchRowsByValues(
+        client,
+        'attendance_records',
+        'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at',
+        'worker_code',
+        empCodesForAtt
+      );
       empLookupRows.forEach((row: any) => {
         if (row.code) existingByCode.set(String(row.code).trim(), row);
         if (row.id) existingById.set(String(row.id).trim(), row);
@@ -1108,7 +1135,7 @@ export const syncEmployeesToSupabase = async (
       });
     } catch {}
 
-    const payload = employees.map((rawEmp, idx) => {
+    let payload = employees.map((rawEmp, idx) => {
       const emp = sanitizeEmployeeMonthlyAttendance(rawEmp);
       const sortOrder = typeof emp.sortOrder === 'number' ? emp.sortOrder : idx + 1;
       const empCode = String(emp.code || `PNC${String(idx + 1).padStart(4, '0')}`).trim();
@@ -1243,11 +1270,33 @@ export const syncEmployeesToSupabase = async (
       usedIds.add(p.id);
     });
 
+    // CHỈ GHI NHỮNG NHÂN VIÊN CÓ THAY ĐỔI TRÊN MÁY NÀY:
+    // Nhân viên mà máy này KHÔNG sửa gì kể từ lần tải/lưu Cloud gần nhất (untouchedIds) sẽ KHÔNG bị ghi đè,
+    // mà lấy luôn bản mới nhất trên Cloud (có thể vừa được máy khác sửa). Nhờ vậy 2 máy không đè dữ liệu của nhau.
+    const skipEmpWriteIds = new Set<string>();
+    const untouchedEmpIds = options?.untouchedIds;
+    if (untouchedEmpIds && untouchedEmpIds.size > 0) {
+      payload.forEach((p, i) => {
+        const srcId = String(employees[i]?.id || '').trim();
+        if (!srcId || !untouchedEmpIds.has(srcId)) return;
+        const cloudRow: any = existingById.get(String(p.id));
+        if (!cloudRow?.employee_data || String(cloudRow.code || '').trim() !== p.code) return;
+        if (normalizeEmpName(cloudRow.employee_data.fullName) !== normalizeEmpName(employees[i]?.fullName)) return;
+        skipEmpWriteIds.add(p.id);
+        p.employee_data = sanitizeEmployeeMonthlyAttendance({
+          ...cloudRow.employee_data,
+          id: p.id,
+          code: p.code,
+        });
+      });
+    }
+
     // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert employees
     // CHỈ đẩy các tháng có ngày công hợp lệ hoặc có thao tác lưu/xóa thủ công thật sự (TUYỆT ĐỐI KHÔNG gắn dấu thời gian mới cho tháng rỗng chưa chấm!)
     const attPayloads: any[] = [];
     const saveIsoNow = new Date().toISOString();
     payload.forEach((p) => {
+      if (skipEmpWriteIds.has(p.id)) return;
       const emp = p.employee_data;
       if (emp?.monthlyAttendance) {
         Object.entries(emp.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
@@ -1321,6 +1370,9 @@ export const syncEmployeesToSupabase = async (
           : Promise.resolve(),
       ]).catch(() => {});
     }
+
+    const allEmpPayload = payload;
+    payload = payload.filter((p) => !skipEmpWriteIds.has(p.id));
 
     const syncEmpAttPromise = upsertAttendanceRecordsSafe(client, attPayloads);
 
@@ -1478,7 +1530,7 @@ export const syncEmployeesToSupabase = async (
       success: true,
       count: payload.length,
       message: `Đã đồng bộ ${payload.length} nhân viên chính thức lên Supabase.`,
-      mergedEmployees: payload.map((p) => p.employee_data),
+      mergedEmployees: allEmpPayload.map((p) => p.employee_data),
     };
   } catch (e: any) {
     console.error('Sync employees exception:', e);
@@ -1662,7 +1714,12 @@ export const loadEmployeesFromSupabase = async (
 export const syncSeasonalWorkersToSupabase = async (
   inputWorkers: SeasonalWorker[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean; knownCloudIds?: Set<string> }
+  options?: {
+    fastLocalAuthoritative?: boolean;
+    allowDeleteMissing?: boolean;
+    knownCloudIds?: Set<string>;
+    untouchedIds?: Set<string>;
+  }
 ): Promise<{ success: boolean; count: number; message: string; error?: string; mergedWorkers?: SeasonalWorker[] }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -1681,15 +1738,67 @@ export const syncSeasonalWorkersToSupabase = async (
     const existingAttMap = new Map<string, string>();
     const cloudSeaAttByWorker = new Map<string, any[]>();
     const duplicateSeaAttIds: string[] = [];
+    // Vị trí các thợ KHÔNG sửa trên máy này -> không tải chi tiết và không ghi lên Cloud
+    const skipWorkerRefs = new Set<SeasonalWorker>();
     try {
-      const [seaLookupRows, attLookupRows] = await Promise.all([
-        fetchAllRowsPaginated(client, 'seasonal_workers', 'id, code, worker_data'),
-        fetchAllRowsPaginated(
+      // TĂNG TỐC: bước 1 chỉ tải danh sách nhẹ (id, mã, tên) của toàn bộ thợ;
+      // bước 2 chỉ tải chi tiết (worker_data + chấm công) của những thợ máy này có sửa và cần ghi.
+      const seaIdRows = await fetchAllRowsPaginated(client, 'seasonal_workers', 'id, code, name, project');
+      const idRowMap = new Map<string, any>();
+      const codeRowMap = new Map<string, any>();
+      seaIdRows.forEach((r: any) => {
+        if (r.id) idRowMap.set(String(r.id).trim(), r);
+        if (r.code) codeRowMap.set(String(r.code).trim(), r);
+      });
+      const untouchedForLookup = options?.untouchedIds;
+      const needDetailIds = new Set<string>();
+      const needAttCodes = new Set<string>();
+      const localIdCount = new Map<string, number>();
+      const localCodeCount = new Map<string, number>();
+      workers.forEach((w) => {
+        const wId = String(w.id || '').trim();
+        const wCode = String(w.code || '').trim();
+        if (wId) localIdCount.set(wId, (localIdCount.get(wId) || 0) + 1);
+        if (wCode) localCodeCount.set(wCode, (localCodeCount.get(wCode) || 0) + 1);
+      });
+      workers.forEach((w) => {
+        const wId = String(w.id || '').trim();
+        const wCode = String(w.code || '').trim();
+        const byId = wId ? idRowMap.get(wId) : undefined;
+        if (
+          wId &&
+          wCode &&
+          untouchedForLookup?.has(wId) &&
+          byId &&
+          String(byId.code || '').trim() === wCode &&
+          normalizeEmpName(byId.name) === normalizeEmpName(w.fullName) &&
+          localIdCount.get(wId) === 1 &&
+          localCodeCount.get(wCode) === 1
+        ) {
+          skipWorkerRefs.add(w);
+          return; // Thợ không sửa trên máy này -> không cần tải chi tiết
+        }
+        if (wCode) needAttCodes.add(wCode);
+        const byCode = wCode ? codeRowMap.get(wCode) : undefined;
+        [byId, byCode].forEach((r) => {
+          if (!r) return;
+          needDetailIds.add(String(r.id).trim());
+          if (r.code) needAttCodes.add(String(r.code).trim());
+        });
+      });
+      const [detailRows, attLookupRows] = await Promise.all([
+        fetchRowsByValues(client, 'seasonal_workers', 'id, code, name, project, worker_data', 'id', Array.from(needDetailIds)),
+        fetchRowsByValues(
           client,
           'attendance_records',
-          'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at'
+          'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at',
+          'worker_code',
+          Array.from(needAttCodes)
         ),
       ]);
+      const detailById = new Map<string, any>();
+      detailRows.forEach((r: any) => detailById.set(String(r.id).trim(), r));
+      const seaLookupRows = seaIdRows.map((r: any) => detailById.get(String(r.id).trim()) || r);
       seaLookupRows.forEach((row: any) => {
         if (row.code) existingByCode.set(String(row.code).trim(), row);
         if (row.id) existingById.set(String(row.id).trim(), row);
@@ -1771,7 +1880,7 @@ export const syncSeasonalWorkersToSupabase = async (
     const usedIds = new Set<string>();
     const usedCodes = new Set<string>();
 
-    const payload = workers.map((w, idx) => {
+    let payload = workers.map((w, idx) => {
       const sortOrder = typeof w.sortOrder === 'number' ? w.sortOrder : idx + 1;
       let workerCode = String(w.code || `PNC-TV${String(idx + 1).padStart(2, '0')}`).trim();
       const rawId = String(w.id || '').trim();
@@ -1953,6 +2062,26 @@ export const syncSeasonalWorkersToSupabase = async (
       };
     });
 
+    // CHỈ GHI NHỮNG THỢ CÓ THAY ĐỔI TRÊN MÁY NÀY (xem giải thích ở syncEmployeesToSupabase):
+    // thợ không bị sửa trên máy này thì giữ nguyên bản mới nhất trên Cloud, không ghi đè.
+    const skipSeaWriteIds = new Set<string>();
+    if (skipWorkerRefs.size > 0) {
+      payload.forEach((p, i) => {
+        if (!skipWorkerRefs.has(workers[i])) return;
+        const srcId = String(workers[i]?.id || '').trim();
+        const cloudRow: any = existingById.get(String(p.id));
+        if (!cloudRow || p.id !== srcId || String(cloudRow.code || '').trim() !== p.code) {
+          console.warn('[Supabase Sync] Bỏ qua tối ưu cho thợ', workers[i]?.code, '(không khớp id/mã)');
+          return;
+        }
+        skipSeaWriteIds.add(p.id);
+        // Không ghi đè: giữ nguyên bản trên máy (bản mới nhất từ Cloud sẽ tự tải về khi máy khác lưu)
+        materializedWorkers[i] = cloudRow.worker_data
+          ? materializeSeasonalMonthlyAttendance({ ...cloudRow.worker_data, id: p.id, code: p.code }, periodCode)
+          : workers[i];
+      });
+    }
+
     // Chuẩn bị sẵn dữ liệu attendance_records để chạy SONG SONG cùng lúc với upsert seasonal_workers
     // CHỈ đẩy các tháng có ngày công hợp lệ hoặc có dấu thời gian chỉnh sửa/xóa thực sự (TUYỆT ĐỐI KHÔNG gắn dấu thời gian mới lên tháng rỗng chưa chấm!)
     const attPayloads: any[] = [];
@@ -1961,6 +2090,7 @@ export const syncSeasonalWorkersToSupabase = async (
     const saveIsoNow = new Date().toISOString();
     materializedWorkers.forEach((w, idx) => {
       if (w.payrollCycleType === 'TEAM') return;
+      if (skipSeaWriteIds.has(String(w.id))) return;
       const workerCode = String(w.code || w.id || `PNC-TV${String(idx + 1).padStart(2, '0')}`).trim();
       workerCodeSet.add(workerCode);
       if (w.monthlyAttendance) {
@@ -2037,6 +2167,8 @@ export const syncSeasonalWorkersToSupabase = async (
           : Promise.resolve(),
       ]).catch(() => {});
     }
+
+    payload = payload.filter((p) => !skipSeaWriteIds.has(p.id));
 
     const syncSeaAttPromise = upsertAttendanceRecordsSafe(client, attPayloads);
 
