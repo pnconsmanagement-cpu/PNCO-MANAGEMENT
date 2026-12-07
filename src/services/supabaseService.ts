@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { isBackendApiAvailable } from './backendSyncService';
 import {
   CompanyConfig,
   Employee,
@@ -721,7 +722,7 @@ export const setSupabaseConfig = (url: string, anonKey: string): void => {
   cachedClient = null; // Reset cached client
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pncons-supabase-config-changed'));
-    fetch('/api/supabase-config', {
+    if (isBackendApiAvailable()) fetch('/api/supabase-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ supabaseUrl: cleanUrl, supabaseAnonKey: cleanKey }),
@@ -736,7 +737,7 @@ export const syncSupabaseCredentialsToServer = (): void => {
   if (typeof window === 'undefined') return;
   const { url, anonKey } = getSupabaseConfig();
   if (url && anonKey && url.startsWith('https://')) {
-    fetch('/api/supabase-config', {
+    if (isBackendApiAvailable()) fetch('/api/supabase-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ supabaseUrl: url, supabaseAnonKey: anonKey }),
@@ -754,7 +755,7 @@ export const clearSupabaseConfig = (): void => {
   cachedClient = null;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('pncons-supabase-config-changed'));
-    fetch('/api/supabase-config', {
+    if (isBackendApiAvailable()) fetch('/api/supabase-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ supabaseUrl: '', supabaseAnonKey: '' }),
@@ -1659,14 +1660,15 @@ export const loadEmployeesFromSupabase = async (
  * Đồng bộ danh sách Công nhân thời vụ lên Supabase
  */
 export const syncSeasonalWorkersToSupabase = async (
-  workers: SeasonalWorker[],
+  inputWorkers: SeasonalWorker[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
+  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean; knownCloudIds?: Set<string> }
 ): Promise<{ success: boolean; count: number; message: string; error?: string; mergedWorkers?: SeasonalWorker[] }> => {
   const client = getSupabaseClient();
   if (!client) {
     return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
   }
+  let workers = inputWorkers;
   if (workers.length === 0) {
     return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.' };
   }
@@ -1711,6 +1713,33 @@ export const syncSeasonalWorkersToSupabase = async (
       });
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup existing seasonal_workers warning:', lookupErr);
+    }
+
+    // CHỐNG "HỒI SINH" THỢ ĐÃ BỊ XÓA Ở MÁY KHÁC:
+    // Thợ mà máy này đã từng thấy trên Cloud (knownCloudIds) nhưng nay không còn trên Cloud (theo cả id lẫn mã)
+    // nghĩa là máy khác đã xóa -> KHÔNG đẩy lên lại, đồng thời loại khỏi danh sách trả về để máy này cũng bỏ đi.
+    // Có giới hạn an toàn: nếu số thợ "biến mất" quá nhiều (có thể do lỗi tải Cloud) thì bỏ qua bước này.
+    const knownIds = options?.knownCloudIds;
+    if (knownIds && knownIds.size > 0 && existingById.size > 0) {
+      const removedElsewhere = new Set<SeasonalWorker>();
+      workers.forEach((w) => {
+        const wId = String(w.id || '').trim();
+        const wCode = String(w.code || '').trim();
+        if (!wId || !knownIds.has(wId)) return;
+        if (existingById.has(wId) || (wCode && existingByCode.has(wCode))) return;
+        removedElsewhere.add(w);
+      });
+      const safeLimit = Math.max(3, Math.floor(workers.length * 0.2));
+      if (removedElsewhere.size > 0 && removedElsewhere.size <= safeLimit) {
+        console.warn(
+          `[Supabase Sync] Bỏ qua ${removedElsewhere.size} thợ đã bị xóa trên Cloud từ máy khác:`,
+          Array.from(removedElsewhere).map((w) => w.code || w.id)
+        );
+        workers = workers.filter((w) => !removedElsewhere.has(w));
+        if (workers.length === 0) {
+          return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.', mergedWorkers: [] };
+        }
+      }
     }
 
     // CHỐNG XÓA DỮ LIỆU THẬT TRÊN CLOUD: Nếu danh sách gửi lên chỉ là 12 công nhân mẫu mặc định trong khi bảng seasonal_workers trên Supabase đang có dữ liệu thật -> Chặn tuyệt đối!

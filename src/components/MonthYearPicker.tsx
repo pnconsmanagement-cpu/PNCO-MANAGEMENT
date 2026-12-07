@@ -1,6 +1,6 @@
 import React from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
-import { getRealCurrentDateInfo } from '../utils/payrollCalculator';
+import { getRealCurrentDateInfo, getYearOptions } from '../utils/payrollCalculator';
 
 interface MonthYearPickerProps {
   month: number; // 1 - 12
@@ -19,7 +19,7 @@ export const MonthYearPicker: React.FC<MonthYearPickerProps> = ({
 }) => {
   const { realMonth, realYear, monthStr: realMonthStr, realDateFormatted } = getRealCurrentDateInfo();
   const months = Array.from({ length: 12 }, (_, i) => i + 1);
-  const years = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030];
+  const years = getYearOptions(year, 2023);
 
   const handlePrevMonth = () => {
     if (month === 1) {

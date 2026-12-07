@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { getYearOptions } from '../utils/payrollCalculator';
 import {
   Calendar,
   ChevronLeft,
@@ -443,7 +444,7 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
               onChange={(e) => onChangeMonthYear?.(month, Number(e.target.value))}
               className="bg-transparent font-mono font-bold text-[11px] text-slate-800 focus:outline-none cursor-pointer"
             >
-              {[2024, 2025, 2026, 2027, 2028].map((y) => (
+              {getYearOptions(year).map((y) => (
                 <option key={y} value={y}>
                   {y}
                 </option>

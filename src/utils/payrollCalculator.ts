@@ -674,3 +674,16 @@ export function syncEmployeeForMonth(
     selectedForAttendance: false,
   });
 }
+
+/**
+ * Danh sách năm cho các ô chọn năm: tự động tính theo năm hiện tại (không còn ghi cứng 2026–2028),
+ * luôn bao gồm năm đang chọn để không bao giờ bị "mất" lựa chọn khi sang năm mới.
+ */
+export function getYearOptions(selectedYear?: number, startYear: number = 2024): number[] {
+  const nowYear = new Date().getFullYear();
+  const from = Math.min(startYear, selectedYear || startYear);
+  const to = Math.max(nowYear + 2, selectedYear || nowYear);
+  const years: number[] = [];
+  for (let y = from; y <= to; y++) years.push(y);
+  return years;
+}

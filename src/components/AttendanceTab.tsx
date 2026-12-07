@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getYearOptions } from '../utils/payrollCalculator';
 import * as XLSX from 'xlsx';
 import {
   CompanyConfig,
@@ -1071,7 +1072,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               onChange={(e) => onChangeMonthYear(currentMonth, Number(e.target.value))}
               className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
             >
-              {[2024, 2025, 2026, 2027, 2028].map((y) => (
+              {getYearOptions(currentYear).map((y) => (
                 <option key={y} value={y}>
                   {y}
                 </option>

@@ -26,7 +26,7 @@ import {
   sumWorkerAdvancesForTimeRange,
   getTeamWorkerVouchersForMonth,
 } from '../data/mockSeasonalWorkers';
-import { syncEmployeeForMonth, recomputeEmployeePayroll } from '../utils/payrollCalculator';
+import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
 
 interface FinancialReportTabProps {
   employees?: Employee[];
@@ -1396,7 +1396,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 onChange={(e) => handleSelectMonthYear(selectedMonth, parseInt(e.target.value, 10))}
                 className="bg-transparent font-bold text-slate-700 text-xs py-0.5 px-1 outline-none cursor-pointer font-mono"
               >
-                {[2025, 2026, 2027].map((y) => (
+                {getYearOptions(selectedYear, 2025).map((y) => (
                   <option key={y} value={y}>
                     {y}
                   </option>

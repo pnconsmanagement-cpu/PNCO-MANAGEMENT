@@ -93,6 +93,7 @@ import {
 } from './utils/payrollCalculator';
 import { ensureEmployeeContract } from './utils/contractHelper';
 import { updateWorkerMonthlyAttendance } from './utils/seasonalAttendanceHelper';
+import { STORAGE_FULL_EVENT } from './utils/safeLocalStorage';
 import {
   fetchServerData,
   saveAllToServer,
@@ -938,6 +939,18 @@ export default function App() {
   const dirtyEmployeeCodesRef = useRef<Set<string>>(new Set());
   const dirtyOtherTablesRef = useRef<boolean>(false);
 
+  // Cảnh báo khi bộ nhớ trình duyệt đầy (dữ liệu vẫn được lưu lên Supabase bình thường)
+  useEffect(() => {
+    const onStorageFull = () => {
+      setSaveToastMessage(
+        'Bộ nhớ trình duyệt trên máy này đã đầy — dữ liệu vẫn được lưu lên Supabase Cloud. Nên xóa dữ liệu duyệt web cũ của trang này nếu máy chạy chậm.'
+      );
+      setTimeout(() => setSaveToastMessage(null), 9000);
+    };
+    window.addEventListener(STORAGE_FULL_EVENT, onStorageFull);
+    return () => window.removeEventListener(STORAGE_FULL_EVENT, onStorageFull);
+  }, []);
+
   useEffect(() => {
     const onCfgChange = () => setSupabaseConfigVersion((v) => v + 1);
     window.addEventListener('pncons-supabase-config-changed', onCfgChange);
@@ -1320,10 +1333,11 @@ export default function App() {
   // Danh sách ID tổ đội / dự án / phiếu ứng mà máy này đã thấy trên Cloud ở lần đồng bộ gần nhất.
   // Dùng để biết chính xác dòng nào người dùng đã XÓA trên máy này (có trong lần trước, nay không còn),
   // thay vì xóa mọi dòng "không có trên máy này" (có thể là dòng máy khác vừa thêm).
-  const lastCloudIdsRef = useRef<{ team: Set<string>; proj: Set<string>; adv: Set<string> }>({
+  const lastCloudIdsRef = useRef<{ team: Set<string>; proj: Set<string>; adv: Set<string>; sea: Set<string> }>({
     team: new Set(),
     proj: new Set(),
     adv: new Set(),
+    sea: new Set(),
   });
   const cloudRowIdOf = {
     team: (t: TeamWorker) => String(t.id || t.code || '').trim(),
@@ -1348,6 +1362,8 @@ export default function App() {
       team: new Set((teams || []).map(cloudRowIdOf.team).filter(Boolean)),
       proj: new Set((projs || []).map(cloudRowIdOf.proj).filter(Boolean)),
       adv: new Set((advs || []).map(cloudRowIdOf.adv).filter(Boolean)),
+      // Danh sách thợ thời vụ chỉ cập nhật từ dữ liệu THỰC SỰ có trên Cloud (xem reloadLatestFromCloud & runSingleManualSync)
+      sea: lastCloudIdsRef.current.sea,
     };
     lastCloudPartsRef.current = {
       initialized: true,
@@ -2245,6 +2261,9 @@ export default function App() {
           cloudAdvs !== null
             ? new Set((cloudAdvs || []).map(cloudRowIdOf.adv).filter(Boolean))
             : lastCloudIdsRef.current.adv,
+        sea: appliedSeaFromCloud
+          ? new Set((cloudSea || []).map((w) => String(w.id || '').trim()).filter(Boolean))
+          : lastCloudIdsRef.current.sea,
       };
       lastCloudPartsRef.current = {
         initialized:
@@ -3700,6 +3719,7 @@ export default function App() {
             ? syncSeasonalWorkersToSupabase(latestSeas, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasSeaExplicitDelete,
+                knownCloudIds: lastCloudIdsRef.current.sea,
               })
             : Promise.resolve(okRes),
           teamChanged
@@ -3738,6 +3758,12 @@ export default function App() {
         } else {
           mergedEmpsFromCloud = (empRes as any).mergedEmployees;
           mergedSeasFromCloud = (seaRes as any).mergedWorkers;
+          if (seaChanged && Array.isArray(mergedSeasFromCloud)) {
+            // Toàn bộ danh sách vừa đẩy lên thành công -> đây là danh sách đang có trên Cloud
+            lastCloudIdsRef.current.sea = new Set(
+              mergedSeasFromCloud.map((w) => String(w.id || '').trim()).filter(Boolean)
+            );
+          }
           const finalEmpsForSnap = mergedEmpsFromCloud || latestEmps;
           const finalSeasForSnap = mergedSeasFromCloud || latestSeas;
 
@@ -3853,7 +3879,7 @@ export default function App() {
       setHasUnsavedChanges(true);
       endSyncTask('error');
       setSaveToastMessage(
-        `Đã lưu trên trình duyệt nhưng lỗi kết nối máy chủ: ${err?.message || 'Kiểm tra mạng'}`
+        `CHƯA LƯU ĐƯỢC lên Supabase Cloud: ${err?.message || String(err) || 'Kiểm tra mạng'}. Dữ liệu vẫn còn trên máy này — vui lòng bấm "Lưu Data" lại.`
       );
       setTimeout(() => setSaveToastMessage(null), 7000);
       return false;

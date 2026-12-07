@@ -20,6 +20,20 @@ let pollingInterval: any = null;
 /**
  * Lấy URL gốc của API Backend
  */
+/**
+ * Máy chủ Express (server.ts, các đường dẫn /api/*) CHỈ chạy khi chạy bằng `npm run dev/start`
+ * hoặc trên Cloud Run. Trên Vercel chỉ có giao diện tĩnh: mọi lời gọi /api/* đều vô ích
+ * (trả về trang index.html), nên bỏ qua hẳn để lưu nhanh hơn và không polling vô ích mỗi 2 giây.
+ */
+export function isBackendApiAvailable(): boolean {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname || '';
+  if (host.endsWith('.vercel.app')) return false;
+  const flag = (import.meta as any).env?.VITE_DISABLE_BACKEND_API;
+  if (flag === 'true' || flag === '1') return false;
+  return true;
+}
+
 export function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
     const origin = window.location.origin || '';
@@ -43,6 +57,7 @@ export function getApiBaseUrl(): string {
  * Lấy toàn bộ dữ liệu mới nhất từ máy chủ
  */
 export async function fetchServerData(updateLocalTimestamp: boolean = true): Promise<ServerSyncData | null> {
+  if (!isBackendApiAvailable()) return null;
   try {
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/sync`, {
@@ -79,6 +94,7 @@ export async function saveAllToServer(
   teamWorkers?: TeamWorker[],
   salaryAdvances?: SalaryAdvance[]
 ): Promise<boolean> {
+  if (!isBackendApiAvailable()) return false;
   try {
     const baseUrl = getApiBaseUrl();
     let enrichedConfig: any = { ...config };
@@ -128,6 +144,7 @@ export async function saveAllToServer(
  * Lưu chấm công công nhân từ điện thoại lên máy chủ ngay lập tức
  */
 export async function saveAttendanceToServer(worker: SeasonalWorker): Promise<boolean> {
+  if (!isBackendApiAvailable()) return false;
   try {
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/attendance/mark`, {
@@ -156,6 +173,7 @@ export async function saveAttendanceToServer(worker: SeasonalWorker): Promise<bo
  * Cập nhật một công nhân lên máy chủ
  */
 export async function saveSingleWorkerToServer(worker: SeasonalWorker): Promise<boolean> {
+  if (!isBackendApiAvailable()) return false;
   try {
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/seasonal-workers/update`, {
@@ -190,6 +208,7 @@ export function subscribeToSync(listener: (data: ServerSyncData) => void): () =>
  */
 function startPolling() {
   if (isPollingActive) return;
+  if (!isBackendApiAvailable()) return;
   isPollingActive = true;
 
   const checkUpdates = async () => {

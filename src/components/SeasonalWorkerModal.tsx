@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { getYearOptions } from '../utils/payrollCalculator';
 import {
   X,
   Save,
@@ -91,7 +92,7 @@ const MONTHS_LIST = [
   { value: 12, label: 'Tháng 12' },
 ];
 
-const YEARS_LIST = [2025, 2026, 2027, 2028];
+
 
 const getNextWorkerCode = (existingCodes: string[]): string => {
   let maxNum = 0;
@@ -1440,7 +1441,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                         onChange={(e) => handleYearChange(parseInt(e.target.value, 10))}
                         className="bg-transparent font-black text-purple-950 text-xs py-0.5 pl-1 pr-1 border-none focus:ring-0 cursor-pointer font-mono"
                       >
-                        {YEARS_LIST.map((y) => (
+                        {getYearOptions(attendanceYear, 2025).map((y) => (
                           <option key={y} value={y}>
                             {y}
                           </option>
@@ -1605,7 +1606,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                         onChange={(e) => handleYearChange(parseInt(e.target.value, 10))}
                         className="bg-transparent font-black text-slate-800 text-xs py-1 pl-1 pr-2 border-none focus:ring-0 cursor-pointer font-mono"
                       >
-                        {YEARS_LIST.map((y) => (
+                        {getYearOptions(attendanceYear, 2025).map((y) => (
                           <option key={y} value={y}>
                             {y}
                           </option>
