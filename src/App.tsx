@@ -67,6 +67,7 @@ import {
   syncSeasonalWorkerForMonth,
   ensureSeasonalHistoricalMonths,
   doesAdvanceBelongToMonth,
+  parseSalaryAdvanceDate,
   getTeamWorkerVouchersForMonth,
   archiveTeamVouchersInPeriodRecords,
   resolveSeasonalCycleChoice,
@@ -4280,9 +4281,10 @@ export default function App() {
             (a.workerId === w.id || a.workerCode === w.code) &&
             doesAdvanceMatchMonthYear(a, mo, yr)
         );
-        if (!alreadyHas) {
+        const newSeaId = `adv-sea-${yr}${String(mo).padStart(2, '0')}-${w.code || w.id}`;
+        if (!alreadyHas && !nextList.some((a) => a.id === newSeaId)) {
           nextList.push({
-            id: `adv-sea-${yr}${String(mo).padStart(2, '0')}-${w.code || w.id}`,
+            id: newSeaId,
             advanceCode: generateNextUniqueAdvanceCode(nextList, yr),
             targetType: 'SEASONAL',
             workerId: w.id,
@@ -4322,9 +4324,10 @@ export default function App() {
             (a.workerId === e.id || a.workerCode === e.code) &&
             doesAdvanceMatchMonthYear(a, mo, yr)
         );
-        if (!alreadyHas) {
+        const newEmpId = `adv-emp-${yr}${String(mo).padStart(2, '0')}-${e.code || e.id}`;
+        if (!alreadyHas && !nextList.some((a) => a.id === newEmpId)) {
           nextList.push({
-            id: `adv-emp-${yr}${String(mo).padStart(2, '0')}-${e.code || e.id}`,
+            id: newEmpId,
             advanceCode: generateNextUniqueAdvanceCode(nextList, yr),
             targetType: 'PERMANENT',
             workerId: e.id,
@@ -4449,6 +4452,10 @@ export default function App() {
       const nextPeriodRecords = { ...(w.periodRecords || {}) };
       if (nextPeriodRecords[monthPeriodKey]) {
         const rec = nextPeriodRecords[monthPeriodKey];
+        // Số tạm ứng tháng này trong hồ sơ thợ khác với các phiếu ứng → đánh dấu cần lưu để Supabase cập nhật theo
+        if (Number(rec.advancePayment || 0) !== sumAdv) {
+          markUnsaved('SEASONAL', w.code || w.id);
+        }
         const recDed = (rec.personalIncomeTax || 0) + sumAdv;
         nextPeriodRecords[monthPeriodKey] = {
           ...rec,
@@ -4484,16 +4491,109 @@ export default function App() {
     setSalaryAdvances(updated);
     syncAdvancesIntoWorkers(updated);
   };
+  // Khi một phiếu ứng được chuyển sang tháng khác: cập nhật lại tạm ứng đã lưu trong hồ sơ thợ/nhân viên
+  // ở THÁNG CŨ (theo đúng các phiếu còn lại của tháng đó) và đánh dấu người đó cần lưu lên Supabase.
+  // Nếu không, hồ sơ tháng cũ vẫn giữ số tiền ứng cũ và lần tải lại sau app sẽ tự tạo lại phiếu ở tháng cũ.
+  const clearMovedAdvanceFromOldMonth = (
+    oldAdv: SalaryAdvance,
+    nextAdvances: SalaryAdvance[],
+    oldM: number,
+    oldY: number
+  ) => {
+    const mStr = String(oldM).padStart(2, '0');
+    const prefix = `${oldY}-${mStr}`;
+    const isPerm = oldAdv.targetType === 'PERMANENT';
+    const matchesWorker = (id?: string, code?: string) =>
+      (Boolean(oldAdv.workerId) && (id === oldAdv.workerId || code === oldAdv.workerId)) ||
+      (Boolean(oldAdv.workerCode) && (code === oldAdv.workerCode || id === oldAdv.workerCode));
+    const sumOldMonth = nextAdvances
+      .filter(
+        (a) =>
+          (isPerm ? a.targetType === 'PERMANENT' : a.targetType === 'SEASONAL' || a.targetType === 'TEAM') &&
+          ((Boolean(oldAdv.workerId) && a.workerId === oldAdv.workerId) ||
+            (Boolean(oldAdv.workerCode) && a.workerCode === oldAdv.workerCode)) &&
+          doesAdvanceMatchMonthYear(a, oldM, oldY)
+      )
+      .reduce((s, a) => s + (Number(a.amount) || 0), 0);
+
+    const fixRecords = (recs: Record<string, any> | undefined, onlyMonthKey: boolean) => {
+      if (!recs) return { recs, changed: false };
+      let changed = false;
+      const next = { ...recs };
+      Object.keys(next).forEach((k) => {
+        const hit = onlyMonthKey ? k === `${prefix}_MONTH` : k.startsWith(prefix);
+        if (!hit || !next[k]) return;
+        const rec = next[k];
+        if (Number(rec.advancePayment || 0) === sumOldMonth) return;
+        const ded = (Number(rec.personalIncomeTax) || 0) + sumOldMonth;
+        next[k] = {
+          ...rec,
+          advancePayment: sumOldMonth,
+          totalDeductions: ded,
+          netSalary: Math.max(0, (Number(rec.totalIncome) || 0) - ded),
+        };
+        changed = true;
+      });
+      return { recs: next, changed };
+    };
+
+    if (isPerm) {
+      let touched = false;
+      const nextEmps = employeesRef.current.map((e) => {
+        if (!matchesWorker(e.id, e.code)) return e;
+        const r = fixRecords((e as any).periodRecords, false);
+        if (!r.changed) return e;
+        touched = true;
+        markUnsaved('EMPLOYEE', e.code || e.id);
+        return { ...e, periodRecords: r.recs, updatedAt: Date.now() } as Employee;
+      });
+      if (touched) {
+        employeesRef.current = nextEmps;
+        setEmployees(nextEmps);
+      }
+    } else {
+      let touched = false;
+      const nextSeas = seasonalWorkersRef.current.map((w) => {
+        if (!matchesWorker(w.id, w.code)) return w;
+        const r = fixRecords(w.periodRecords as any, true);
+        if (!r.changed) return w;
+        touched = true;
+        markUnsaved('SEASONAL', w.code || w.id);
+        return { ...w, periodRecords: r.recs as any, updatedAt: Date.now() };
+      });
+      if (touched) {
+        seasonalWorkersRef.current = nextSeas;
+        setSeasonalWorkers(nextSeas);
+      }
+    }
+
+    // Chặn việc tự tạo lại phiếu ở tháng cũ trên máy này khi tháng cũ không còn phiếu nào
+    if (sumOldMonth === 0) {
+      const grp = isPerm ? 'PERMANENT' : 'SEASONAL';
+      addDeletedKeys(DELETED_ADV_STORAGE_KEY, [`${grp}:${oldAdv.workerCode || oldAdv.workerId}:${mStr}/${oldY}`]);
+    }
+  };
+
   const handleUpdateSalaryAdvance = (adv: SalaryAdvance) => {
     markUnsaved();
     const grp = adv.targetType === 'PERMANENT' ? 'PERMANENT' : 'SEASONAL';
     removeDeletedKeys(DELETED_ADV_STORAGE_KEY, [
       `${grp}:${adv.workerCode || adv.workerId}:${adv.periodKey}`,
     ]);
+    const oldAdv = salaryAdvancesRef.current.find((item) => item.id === adv.id);
     const updated = salaryAdvancesRef.current.map((item) => (item.id === adv.id ? adv : item));
     salaryAdvancesRef.current = updated;
     setSalaryAdvances(updated);
     syncAdvancesIntoWorkers(updated);
+    if (oldAdv) {
+      const oldDate = parseSalaryAdvanceDate(oldAdv);
+      const pk = String(oldAdv.periodKey || '').match(/^(\d{1,2})\/(\d{4})$/);
+      const oldM = oldDate ? oldDate.month : pk ? Number(pk[1]) : 0;
+      const oldY = oldDate ? oldDate.year : pk ? Number(pk[2]) : 0;
+      if (oldM && oldY && !doesAdvanceMatchMonthYear(adv, oldM, oldY)) {
+        clearMovedAdvanceFromOldMonth(oldAdv, updated, oldM, oldY);
+      }
+    }
   };
   const handleDeleteSalaryAdvance = (id: string) => {
     markUnsaved();

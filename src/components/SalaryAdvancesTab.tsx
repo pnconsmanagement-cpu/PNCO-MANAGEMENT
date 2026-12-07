@@ -553,17 +553,22 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
   // Chỉ hiện phiếu ứng thuộc đúng Tháng/Năm đang chọn (cùng quy tắc với khấu trừ ở Bản Lương)
   const viewMonth = config.month || new Date().getMonth() + 1;
   const viewYear = config.year || new Date().getFullYear();
-  const monthAdvances = useMemo(
-    () =>
-      advances.filter((adv) =>
-        doesAdvanceBelongToMonth(
-          adv.status === 'REJECTED' ? { ...adv, status: 'PENDING' } : adv,
-          viewMonth,
-          viewYear
-        )
-      ),
-    [advances, viewMonth, viewYear]
-  );
+  const monthAdvances = useMemo(() => {
+    // Bỏ phiếu trùng mã nội bộ (id) để bảng không hiện dòng cũ còn sót lại
+    const seenIds = new Set<string>();
+    return advances.filter((adv) => {
+      const key = String(adv.id || '');
+      if (key) {
+        if (seenIds.has(key)) return false;
+        seenIds.add(key);
+      }
+      return doesAdvanceBelongToMonth(
+        adv.status === 'REJECTED' ? { ...adv, status: 'PENDING' } : adv,
+        viewMonth,
+        viewYear
+      );
+    });
+  }, [advances, viewMonth, viewYear]);
   const viewPeriodLabel = `${String(viewMonth).padStart(2, '0')}/${viewYear}`;
 
   // Danh sách theo phân hệ đang xem (Chính thức hoặc Thời vụ/Tổ đội) trong tháng đang chọn
