@@ -5144,7 +5144,10 @@ export const scanRecoverableSupabaseHistory = async (
         // id có dạng "PR-TEAMKL-11_2026-...". KHÔNG được mặc định về tháng đang xem (trước đây làm
         // toàn bộ kỳ lương các tháng cũ bị dồn sang tháng hiện tại với ngày 28).
         const periodCodeStr = String(row.period_code || pData.periodCode || '');
+        // Dòng lưu từ tháng bị chép nhầm vẫn mang id phiếu gốc trong payroll_data.activeVoucher -> ưu tiên tháng gốc đó.
+        const origVoucherId = String(pData?.activeVoucher?.id || '');
         const pm =
+          origVoucherId.match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/) ||
           periodCodeStr.match(/(?:^|\D)(\d{1,2})\/(\d{4})(?:\D|$)/) ||
           rowId.match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/);
         if (!pm) return;
@@ -5168,7 +5171,7 @@ export const scanRecoverableSupabaseHistory = async (
         const totInc = salAmt + bonAmt;
         const netSal = Math.max(0, Number(row.net_salary ?? pData.netSalary ?? totInc - taxAmt - advAmt));
         if (salAmt > 0 || bonAmt > 0 || netSal > 0) {
-          const vId = rowId || `TVOUCHER-REC-${monthKey}-${list.length + 1}`;
+          const vId = (/^PR-TEAMKL-/.test(origVoucherId) ? origVoucherId : '') || rowId || `TVOUCHER-REC-${monthKey}-${list.length + 1}`;
           if (!list.some((v) => v.id === vId)) {
             list.push({
               id: vId,
