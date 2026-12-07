@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Users, HardHat, Building, CalendarCheck, Table2, CreditCard, CheckCircle2, Save, X } from 'lucide-react';
+import { Users, HardHat, Building, CalendarCheck, Calendar, Table2, CreditCard, CheckCircle2, Save, X } from 'lucide-react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { MetricCards } from './components/MetricCards';
@@ -5854,41 +5854,51 @@ export default function App() {
                           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
                           <span>Hôm nay: {realDateInfo.realDateStr}</span>
                         </span>
-                        <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                          <button
-                            type="button"
-                            onClick={() => handleChangeMonthYear(9, config.year || realDateInfo.realYear)}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
-                              config.month === 9
-                                ? 'bg-amber-600 text-white shadow-2xs'
-                                : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                            }`}
-                          >
-                            Tháng 9
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleChangeMonthYear(10, config.year || realDateInfo.realYear)}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
-                              config.month === 10
-                                ? 'bg-amber-600 text-white shadow-2xs'
-                                : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                            }`}
-                          >
-                            Tháng 10
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleChangeMonthYear(realDateInfo.realMonth, realDateInfo.realYear)}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition cursor-pointer ${
-                              config.month === realDateInfo.realMonth && config.year === realDateInfo.realYear
-                                ? 'bg-emerald-600 text-white shadow-2xs'
-                                : 'text-emerald-700 hover:bg-emerald-50'
-                            }`}
-                          >
-                            Tháng {realDateInfo.realMonthPadded}/{realDateInfo.realYear} (Hiện tại)
-                          </button>
-                        </div>
+                        {(() => {
+                          // Dropdown chọn tháng: 24 tháng gần nhất tính đến tháng hiện tại (+ tháng đang chọn nếu nằm ngoài)
+                          const curM = config.month || realDateInfo.realMonth;
+                          const curY = config.year || realDateInfo.realYear;
+                          const opts: { m: number; y: number }[] = [];
+                          let om = realDateInfo.realMonth;
+                          let oy = realDateInfo.realYear;
+                          for (let i = 0; i < 24; i++) {
+                            opts.push({ m: om, y: oy });
+                            om -= 1;
+                            if (om === 0) {
+                              om = 12;
+                              oy -= 1;
+                            }
+                          }
+                          if (!opts.some((o) => o.m === curM && o.y === curY)) {
+                            opts.unshift({ m: curM, y: curY });
+                          }
+                          const isCurrent = curM === realDateInfo.realMonth && curY === realDateInfo.realYear;
+                          return (
+                            <label className="inline-flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-slate-300 shadow-2xs">
+                              <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                              <span className="font-bold text-slate-700">Tháng:</span>
+                              <select
+                                value={`${curY}-${curM}`}
+                                onChange={(e) => {
+                                  const [y, m] = e.target.value.split('-').map(Number);
+                                  if (y && m) handleChangeMonthYear(m, y);
+                                }}
+                                className={`text-[11px] font-black rounded px-1.5 py-0.5 border cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 ${
+                                  isCurrent
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-amber-600 text-white border-amber-600'
+                                }`}
+                              >
+                                {opts.map((o) => (
+                                  <option key={`${o.y}-${o.m}`} value={`${o.y}-${o.m}`} className="bg-white text-slate-800">
+                                    Tháng {String(o.m).padStart(2, '0')}/{o.y}
+                                    {o.m === realDateInfo.realMonth && o.y === realDateInfo.realYear ? ' (Hiện tại)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}
