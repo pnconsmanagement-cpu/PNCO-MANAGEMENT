@@ -19,7 +19,7 @@ CREATE OR REPLACE FUNCTION public.pncons_log_history() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   -- Bỏ qua lần lưu không đổi gì (chỉ khác updated_at) để bảng lịch sử không phình to
-  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - 'updated_at') = (to_jsonb(NEW) - 'updated_at') THEN
+  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - 'updated_at' - 'pncons_touched_at') = (to_jsonb(NEW) - 'updated_at' - 'pncons_touched_at') THEN
     RETURN NEW;
   END IF;
   INSERT INTO public.data_history(table_name, row_id, operation, old_data)
