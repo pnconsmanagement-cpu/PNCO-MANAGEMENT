@@ -3177,7 +3177,19 @@ export default function App() {
         finalWorker.advancePayment ??
         0
     );
-    syncDirectWorkerAdvanceIntoList(
+    // Chỉ đồng bộ sang Bản Ứng Lương khi người dùng THỰC SỰ sửa số tiền ứng trong lần cập nhật này.
+    // Trước đây mỗi lần chấm công/sửa thợ, số ứng cũ (của tuần/tháng trước) bị chép thành phiếu ứng mới mang ngày hôm nay
+    // -> tạm ứng tuần trước bị trừ lặp lại vào lương tuần này.
+    const prevStoredWorker = idx !== -1 ? prev[idx] : undefined;
+    const prevAdv = prevStoredWorker
+      ? Number(
+          prevStoredWorker.periodRecords?.[monthPeriodKey]?.advancePayment ??
+            prevStoredWorker.advancePayment ??
+            0
+        )
+      : 0;
+    const advanceExplicitlyChanged = Math.round(targetAdv) !== Math.round(prevAdv);
+    if (advanceExplicitlyChanged) syncDirectWorkerAdvanceIntoList(
       'SEASONAL',
       finalWorker.id,
       finalWorker.code,
@@ -3404,7 +3416,13 @@ export default function App() {
     }
 
     // Đồng bộ 2 chiều: nếu người dùng nhập/sửa trực tiếp tiền Tạm ứng trong hồ sơ NV chính thức, tự động tạo/cập nhật phiếu trong salaryAdvances
-    if (updated.advancePayment !== undefined) {
+    const prevStoredEmp = matchIdx !== -1 ? prevList[matchIdx] : undefined;
+    const empAdvanceChanged =
+      updated.advancePayment !== undefined &&
+      (!prevStoredEmp ||
+        Math.round(Number(updated.advancePayment || 0)) !==
+          Math.round(Number(prevStoredEmp.advancePayment || 0)));
+    if (empAdvanceChanged) {
       syncDirectWorkerAdvanceIntoList(
         'PERMANENT',
         updated.id,
@@ -4305,23 +4323,19 @@ export default function App() {
 
     const mStr = String(mo).padStart(2, '0');
     const periodKeyStr = `${mStr}/${yr}`;
-    const dayStr = String(Math.min(new Date().getDate(), 28)).padStart(2, '0');
+    // Ngày ứng = hôm nay nếu đang xem đúng tháng hiện tại; nếu đang xem tháng khác thì không đoán ngày (ngày 01 của tháng đó)
+    const nowD = new Date();
+    const isViewingCurrentMonth = nowD.getMonth() + 1 === mo && nowD.getFullYear() === yr;
+    const dayStr = String(isViewingCurrentMonth ? nowD.getDate() : 1).padStart(2, '0');
     let nextAdvances: SalaryAdvance[];
 
-    if (cleanTarget === 0) {
-      const matchIds = new Set(matching.map((x) => x.id));
-      nextAdvances = curList.filter((a) => !matchIds.has(a.id));
-      addDeletedKeys(DELETED_ADV_STORAGE_KEY, [`${targetType}:${workerCode || workerId}:${periodKeyStr}`]);
+    // AN TOÀN DỮ LIỆU: không bao giờ tự động xóa hoặc gộp phiếu ứng đã có.
+    // Muốn bỏ / gộp phiếu thì làm trực tiếp tại Bản Ứng Lương.
+    if (cleanTarget === 0 || matching.length > 1) {
+      return;
     } else if (matching.length === 1) {
       const targetId = matching[0].id;
       nextAdvances = curList.map((a) => (a.id === targetId ? { ...a, amount: cleanTarget } : a));
-      removeDeletedKeys(DELETED_ADV_STORAGE_KEY, [`${targetType}:${workerCode || workerId}:${periodKeyStr}`]);
-    } else if (matching.length > 1) {
-      const firstId = matching[0].id;
-      const otherIds = new Set(matching.slice(1).map((x) => x.id));
-      nextAdvances = curList
-        .filter((a) => !otherIds.has(a.id))
-        .map((a) => (a.id === firstId ? { ...a, amount: cleanTarget } : a));
       removeDeletedKeys(DELETED_ADV_STORAGE_KEY, [`${targetType}:${workerCode || workerId}:${periodKeyStr}`]);
     } else {
       const created: SalaryAdvance = {
