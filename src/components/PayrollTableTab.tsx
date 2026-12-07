@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import DebouncedSearchInput from './DebouncedSearchInput';
 import * as XLSX from 'xlsx';
 import {
   Download,
@@ -77,6 +76,7 @@ import {
   TeamPayrollPeriodWorkerRow,
 } from './TeamBatchPayrollModal';
 import { searchIncludes } from '../utils/searchText';
+import DebouncedSearchInput from './DebouncedSearchInput';
 
 interface PayrollTableTabProps {
   employees: Employee[];
