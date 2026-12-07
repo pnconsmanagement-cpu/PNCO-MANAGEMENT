@@ -600,8 +600,42 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   }, [permanentStats, seasonalStats, teamStats, advances, reportMonths, selectedYear, selectedProjectFilter]);
 
   // Phân tích chi phí theo từng dự án (cộng số thật của các tháng trong kỳ)
+  // Các năm có dữ liệu chấm công / bản lương (để cộng dồn chi phí dự án qua tất cả các tháng)
+  const dataYears = useMemo(() => {
+    const years = new Set<number>([selectedYear]);
+    const collect = (obj: any) => {
+      if (!obj || typeof obj !== 'object') return;
+      Object.keys(obj).forEach((k) => {
+        const mt = k.match(/^(\d{4})-\d{2}/);
+        if (mt) {
+          const yy = Number(mt[1]);
+          if (yy >= 2000 && yy <= 2100) years.add(yy);
+        }
+      });
+    };
+    seasonalWorkers.forEach((w: any) => {
+      collect(w.monthlyAttendance);
+      collect(w.periodRecords);
+    });
+    employees.forEach((e: any) => collect(e.monthlyAttendance));
+    return Array.from(years).sort((a, b) => a - b);
+  }, [seasonalWorkers, employees, selectedYear]);
+
+  // Toàn bộ dòng chi của mọi tháng có dữ liệu (lũy kế từ trước đến nay)
+  const allTimeItems = useMemo(
+    () =>
+      dataYears.flatMap((yy) =>
+        yy === selectedYear
+          ? itemsByMonth.flat()
+          : Array.from({ length: 12 }, (_, idx) => computeMonthItems(idx + 1, yy)).flat()
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dataYears, itemsByMonth, selectedYear]
+  );
+
+  // Chi phí thực tế theo dự án = cộng dồn tiền nhân công của TẤT CẢ các tháng (không phụ thuộc kỳ đang xem)
   const projectExpenses = useMemo(() => {
-    const periodItems = reportMonths.flatMap((m) => itemsByMonth[m - 1] || []);
+    const periodItems = allTimeItems;
     return projects.map((p) => {
       const matchProj = (projStr?: string) => {
         if (!projStr) return false;
@@ -633,7 +667,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
         remainingBudget: Math.max(0, p.laborBudget - actualCost),
       };
     });
-  }, [projects, itemsByMonth, reportMonths]);
+  }, [projects, allTimeItems]);
 
   // Xuất file Excel Báo Cáo Tài Chính (kèm Sheet Thống Kê Lương Tuần / 2 Tuần / Tháng)
   const handleExportExcel = async () => {
@@ -727,7 +761,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       'Tên Công Trình': p.name,
       'Chủ Đầu Tư': p.investor,
       'Dự Toán Nhân Công (VNĐ)': p.laborBudget,
-      'Chi Phí Nhân Lực Thực Tế (VNĐ)': p.totalLaborCost,
+      'Chi Phí Nhân Lực Thực Tế Lũy Kế (VNĐ)': p.totalLaborCost,
       'Tỷ Lệ Giải Ngân (%)': `${p.budgetPercent}%`,
       'Ngân Sách Còn Lại (VNĐ)': p.remainingBudget,
       'Trạng Thái': p.status === 'IN_PROGRESS' ? 'Đang thi công' : 'Hoàn thành',
@@ -3162,7 +3196,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 <th className="p-3 border-r border-slate-200 min-w-[200px]">Tên Công Trình</th>
                 <th className="p-3 border-r border-slate-200 min-w-[150px]">Chủ Đầu Tư / Địa Điểm</th>
                 <th className="p-3 border-r border-slate-200 text-right min-w-[130px]">Dự Toán Nhân Công</th>
-                <th className="p-3 border-r border-slate-200 text-right min-w-[130px]">Chi Phí Thực Tế</th>
+                <th className="p-3 border-r border-slate-200 text-right min-w-[130px]">Chi Phí Thực Tế (Lũy Kế)</th>
                 <th className="p-3 border-r border-slate-200 text-center min-w-[120px]">Tiến Độ Giải Ngân</th>
                 <th className="p-3 border-r border-slate-200 text-right min-w-[130px]">Ngân Sách Còn Lại</th>
                 <th className="p-3 text-center w-28">Trạng Thái</th>
