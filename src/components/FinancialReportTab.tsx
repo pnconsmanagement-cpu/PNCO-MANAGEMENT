@@ -26,7 +26,7 @@ import {
   sumWorkerAdvancesForTimeRange,
   getTeamWorkerVouchersForMonth,
   doesAdvanceBelongToMonth,
-  resolveDateInPeriod,
+  getWeekOwnerMonth,
 } from '../data/mockSeasonalWorkers';
 import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
 
@@ -39,20 +39,6 @@ interface FinancialReportTabProps {
   config: CompanyConfig;
   onChangeMonthYear?: (month: number, year: number) => void;
 }
-
-// Tuần lương vắt qua 2 tháng thuộc về tháng chứa ngày Thứ Năm của tuần (tháng có nhiều ngày hơn),
-// để mỗi tuần chỉ được cộng đúng 1 lần trong báo cáo tháng / quý / năm.
-const getWeekOwnerMonth = (
-  period: { dates?: string[] },
-  pYear: number,
-  pMonth: number
-): { year: number; month: number; key: string } => {
-  const thursday = period.dates && period.dates.length >= 4 ? period.dates[3] : undefined;
-  const resolved = thursday ? resolveDateInPeriod(thursday, pYear, pMonth) : null;
-  const year = resolved ? resolved.year : pYear;
-  const month = resolved ? resolved.month : pMonth;
-  return { year, month, key: `${year}-${month}` };
-};
 
 type SystemKey = '1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT';
 
