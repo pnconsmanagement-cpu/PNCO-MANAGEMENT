@@ -5616,7 +5616,7 @@ export default function App() {
                         <span className={`px-2 py-0.5 rounded-full text-xs font-black ${
                           permanentSubTab === 'ADVANCES' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-200 text-slate-700'
                         }`}>
-                          {salaryAdvances.filter((a) => a.targetType === 'PERMANENT').length}
+                          {salaryAdvances.filter((a) => a.targetType === 'PERMANENT' && doesAdvanceMatchMonthYear(a, config.month || realDateInfo.realMonth, config.year || realDateInfo.realYear)).length}
                         </span>
                       </button>
                     </div>
@@ -5844,7 +5844,7 @@ export default function App() {
                           <span className={`px-2 py-0.5 rounded-full text-xs font-black ${
                             seasonalSubTab === 'ADVANCES' ? 'bg-slate-900 text-amber-300' : 'bg-slate-200 text-slate-700'
                           }`}>
-                            {salaryAdvances.filter((a) => a.targetType === 'SEASONAL' || a.targetType === 'TEAM').length}
+                            {salaryAdvances.filter((a) => (a.targetType === 'SEASONAL' || a.targetType === 'TEAM') && doesAdvanceMatchMonthYear(a, config.month || realDateInfo.realMonth, config.year || realDateInfo.realYear)).length}
                           </span>
                         </button>
                       </div>

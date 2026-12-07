@@ -30,6 +30,7 @@ import {
   loadSalaryAdvancesFromSupabase,
 } from '../services/supabaseService';
 import { normalizeSearchText, searchIncludes } from '../utils/searchText';
+import { doesAdvanceBelongToMonth } from '../data/mockSeasonalWorkers';
 
 interface SalaryAdvancesTabProps {
   advances: SalaryAdvance[];
@@ -549,9 +550,25 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
     );
   };
 
-  // Danh sách theo phân hệ đang xem (Chính thức hoặc Thời vụ/Tổ đội)
+  // Chỉ hiện phiếu ứng thuộc đúng Tháng/Năm đang chọn (cùng quy tắc với khấu trừ ở Bản Lương)
+  const viewMonth = config.month || new Date().getMonth() + 1;
+  const viewYear = config.year || new Date().getFullYear();
+  const monthAdvances = useMemo(
+    () =>
+      advances.filter((adv) =>
+        doesAdvanceBelongToMonth(
+          adv.status === 'REJECTED' ? { ...adv, status: 'PENDING' } : adv,
+          viewMonth,
+          viewYear
+        )
+      ),
+    [advances, viewMonth, viewYear]
+  );
+  const viewPeriodLabel = `${String(viewMonth).padStart(2, '0')}/${viewYear}`;
+
+  // Danh sách theo phân hệ đang xem (Chính thức hoặc Thời vụ/Tổ đội) trong tháng đang chọn
   const scopedAdvancesByGroup = useMemo(() => {
-    return advances.filter((adv) => {
+    return monthAdvances.filter((adv) => {
       let isWorkerActive = true;
       if (adv.targetType === 'PERMANENT') {
         const emp = employees.find((e) => e.id === adv.workerId || e.code === adv.workerCode);
@@ -573,7 +590,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
       }
       return adv.targetType === targetTypeFilter;
     });
-  }, [advances, employees, seasonalWorkers, teamWorkers, targetTypeFilter]);
+  }, [monthAdvances, employees, seasonalWorkers, teamWorkers, targetTypeFilter]);
 
   // Lọc danh sách hiển thị trên bảng theo từ khóa & trạng thái
   const filteredAdvances = useMemo(() => {
@@ -909,7 +926,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
           <div>
             <div className="text-slate-500 font-medium">Tổng tiền đã tạm ứng</div>
             <div className="text-xl font-black text-rose-700 mt-0.5">{formatVND(totalAmount)}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{scopedAdvancesByGroup.length} phiếu tạm ứng</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">{scopedAdvancesByGroup.length} phiếu tạm ứng • Tháng {viewPeriodLabel}</div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
             <DollarSign className="w-5 h-5" />
@@ -933,7 +950,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
           <div>
             <div className="text-slate-500 font-medium">Đã duyệt chi (Chờ trừ lương)</div>
             <div className="text-xl font-black text-amber-700 mt-0.5">{formatVND(approvedAmount)}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">Kỳ đang xem: {config.periodCode}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">Kỳ đang xem: {viewPeriodLabel}</div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
             <Clock className="w-5 h-5" />
@@ -944,10 +961,10 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
           <div>
             <div className="text-slate-500 font-medium">Cơ cấu đối tượng ứng</div>
             <div className="text-xs font-bold text-slate-800 mt-1 space-y-0.5">
-              <div>Chính thức: {advances.filter((a) => a.targetType === 'PERMANENT').length} phiếu</div>
+              <div>Chính thức: {monthAdvances.filter((a) => a.targetType === 'PERMANENT').length} phiếu</div>
               <div className="text-amber-800">
                 Thời vụ & Tổ đội:{' '}
-                {advances.filter((a) => a.targetType === 'SEASONAL' || a.targetType === 'TEAM').length} phiếu
+                {monthAdvances.filter((a) => a.targetType === 'SEASONAL' || a.targetType === 'TEAM').length} phiếu
               </div>
             </div>
           </div>
@@ -1027,7 +1044,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
               {filteredAdvances.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="p-8 text-center text-slate-400">
-                    Chưa có khoản tạm ứng nào trong danh sách. Bấm "Tạo Phiếu Tạm Ứng Mới" để thêm.
+                    Chưa có khoản tạm ứng nào trong Tháng {viewPeriodLabel}. Bấm "Tạo Phiếu Tạm Ứng Mới" để thêm.
                   </td>
                 </tr>
               ) : (
