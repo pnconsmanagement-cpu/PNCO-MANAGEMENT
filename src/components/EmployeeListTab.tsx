@@ -48,6 +48,7 @@ import {
   getRealCurrentDateInfo,
 } from '../utils/payrollCalculator';
 import { getContractStatusInfo } from '../utils/contractHelper';
+import { searchIncludes } from '../utils/searchText';
 
 interface EmployeeListTabProps {
   employees: Employee[];
@@ -191,13 +192,13 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
   const filteredEmployees = useMemo(() => {
     return employees.filter((emp) => {
       const matchSearch =
-        emp.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        emp.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        emp.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (emp.contractType && emp.contractType.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (emp.contractDuration && emp.contractDuration.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (emp.contractNumber && emp.contractNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
-        (emp.email && emp.email.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        searchIncludes(emp.fullName, searchTerm) ||
+        searchIncludes(emp.code, searchTerm) ||
+        searchIncludes(emp.title, searchTerm) ||
+        (emp.contractType && searchIncludes(emp.contractType, searchTerm)) ||
+        (emp.contractDuration && searchIncludes(emp.contractDuration, searchTerm)) ||
+        (emp.contractNumber && searchIncludes(emp.contractNumber, searchTerm)) ||
+        (emp.email && searchIncludes(emp.email, searchTerm)) ||
         (emp.phone && emp.phone.includes(searchTerm));
 
       const matchDept = selectedDept === 'ALL' || emp.department === selectedDept;

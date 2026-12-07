@@ -64,6 +64,7 @@ import {
   openSeasonalWorkersBatchInNewTab,
   downloadSeasonalWorkersBatchHTML,
 } from '../utils/printPayrollReceipt';
+import { searchIncludes } from '../utils/searchText';
 
 export type WorkerSortField = 'default' | 'code' | 'name' | 'dailyRate' | 'actualWorkDays' | 'netSalary';
 export type SortDirection = 'asc' | 'desc';
@@ -309,13 +310,13 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
         const match =
-          w.fullName.toLowerCase().includes(term) ||
-          w.code.toLowerCase().includes(term) ||
+          searchIncludes(w.fullName, term) ||
+          searchIncludes(w.code, term) ||
           w.phone.includes(term) ||
           w.idCard.includes(term) ||
-          w.trade.toLowerCase().includes(term) ||
-          w.project.toLowerCase().includes(term) ||
-          w.teamName.toLowerCase().includes(term);
+          searchIncludes(w.trade, term) ||
+          searchIncludes(w.project, term) ||
+          searchIncludes(w.teamName, term);
         if (!match) return false;
       }
 
