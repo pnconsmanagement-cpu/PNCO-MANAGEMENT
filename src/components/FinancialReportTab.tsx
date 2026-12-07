@@ -26,6 +26,7 @@ import {
   sumWorkerAdvancesForTimeRange,
   getTeamWorkerVouchersForMonth,
   doesAdvanceBelongToMonth,
+  resolveDateInPeriod,
 } from '../data/mockSeasonalWorkers';
 import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
 
@@ -38,6 +39,20 @@ interface FinancialReportTabProps {
   config: CompanyConfig;
   onChangeMonthYear?: (month: number, year: number) => void;
 }
+
+// Tuần lương vắt qua 2 tháng thuộc về tháng chứa ngày Thứ Năm của tuần (tháng có nhiều ngày hơn),
+// để mỗi tuần chỉ được cộng đúng 1 lần trong báo cáo tháng / quý / năm.
+const getWeekOwnerMonth = (
+  period: { dates?: string[] },
+  pYear: number,
+  pMonth: number
+): { year: number; month: number; key: string } => {
+  const thursday = period.dates && period.dates.length >= 4 ? period.dates[3] : undefined;
+  const resolved = thursday ? resolveDateInPeriod(thursday, pYear, pMonth) : null;
+  const year = resolved ? resolved.year : pYear;
+  const month = resolved ? resolved.month : pMonth;
+  return { year, month, key: `${year}-${month}` };
+};
 
 type SystemKey = '1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT';
 
@@ -172,13 +187,18 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     const seasonalAllow = (w: SeasonalWorker) =>
       Number(w.mealAllowance || 0) + Number(w.travelSafetyAllowance || 0) + Number(w.otherBonus || 0);
 
-    // 1 & 2. Hệ lương 1 tuần / 2 tuần: tính theo từng kỳ, chỉ lấy ngày thuộc đúng tháng
+    // 1 & 2. Hệ lương 1 tuần / 2 tuần: tính trọn kỳ giống hệt Bản Lương.
+    // Tuần vắt 2 tháng chỉ tính 1 lần, vào tháng chứa Thứ Năm của tuần (tháng có từ 4 ngày trở lên).
     (['1_WEEK', '2_WEEKS'] as const).forEach((cycle) => {
-      const workers = mSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === cycle);
+      // Dùng đúng dữ liệu gốc như Bản Lương (không đồng bộ lại theo tháng) để số liệu từng kỳ trùng khớp
+      const workers = seasonalWorkers.filter(
+        (w) => (w.status || 'ACTIVE') === 'ACTIVE' && (w.payrollCycleType || '1_MONTH') === cycle
+      );
       if (workers.length === 0) return;
       getPayrollPeriods(y, m, cycle).forEach((period) => {
+        if (cycle === '1_WEEK' && getWeekOwnerMonth(period, y, m).key !== `${y}-${m}`) return;
         workers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
+          const wp = getWorkerForPeriod(w, period, advances);
           const days = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (days <= 0 && ot <= 0) return;
@@ -387,7 +407,12 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           id: period.periodKey,
           systemType: '1_WEEK',
           systemLabel: 'Lương 1 Tuần',
-          periodLabel: period.shortLabel,
+          periodLabel: (() => {
+            const owner = getWeekOwnerMonth(period, selectedYear, selectedMonth);
+            return owner.key === `${selectedYear}-${selectedMonth}`
+              ? period.shortLabel
+              : `${period.shortLabel} (tính ở T${owner.month}/${owner.year})`;
+          })(),
           dateRangeLabel: `${period.dates[0]} - ${period.dates[period.dates.length - 1]}`,
         }
       )
