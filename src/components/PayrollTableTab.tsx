@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import DebouncedSearchInput from './DebouncedSearchInput';
 import * as XLSX from 'xlsx';
 import {
   Download,
@@ -2051,7 +2052,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
 
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-                  <input
+                  <DebouncedSearchInput
                     type="text"
                     placeholder={
                       seasonalCycleTab === 'TEAM'
@@ -2059,7 +2060,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                         : 'Tìm tên thợ, mã, dự án...'
                     }
                     value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    onValueChange={setSearchTerm}
                     className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-56 focus:outline-sky-600"
                   />
                 </div>
@@ -2640,11 +2641,11 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-              <input
+              <DebouncedSearchInput
                 type="text"
                 placeholder="Tìm kiếm..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onValueChange={setSearchTerm}
                 className="pl-8 pr-3 py-1 text-xs border border-slate-300 rounded w-44 focus:outline-sky-600"
               />
             </div>
