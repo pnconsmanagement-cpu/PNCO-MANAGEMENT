@@ -5,7 +5,13 @@ import {
   WeeklyDayAttendance,
   SeasonalPeriodRecord,
 } from '../types';
-import { getDayOfWeekInfo, recomputeSeasonalWorkerPayroll, getPayrollPeriods, getUnifiedWorkerDailyRate } from '../data/mockSeasonalWorkers';
+import {
+  getDayOfWeekInfo,
+  recomputeSeasonalWorkerPayroll,
+  getPayrollPeriods,
+  getUnifiedWorkerDailyRate,
+  getMonthlyDayDetailForDate,
+} from '../data/mockSeasonalWorkers';
 import { getSupabaseConfig, isSupabaseConfigured } from '../services/supabaseService';
 
 export interface CalendarDayCell {
@@ -285,11 +291,8 @@ export function updateWorkerMonthlyAttendance(
     let pWeightedOtHours = 0;
 
     const timesheet: WeeklyDayAttendance[] = period.dates.map((dateStr) => {
-      const parts = dateStr.split('/');
-      const dayNum = parseInt(parts[0], 10);
-      const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : month;
       const { dayOfWeek, dayName, isSunday } = getDayOfWeekInfo(dateStr, year, month);
-      const d = itemMonth === month ? cleanDays[dayNum] : undefined;
+      const d = getMonthlyDayDetailForDate(monthlyAttendance, dateStr, year, month, false);
       const st = d?.statusType;
       const workUnits =
         d && st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY'
@@ -427,36 +430,31 @@ export function updateWorkerMonthlyAttendance(
   if (updatedWorker.weeklyTimesheet && updatedWorker.weeklyTimesheet.length > 0) {
     const updatedTimesheet: WeeklyDayAttendance[] = updatedWorker.weeklyTimesheet.map((dayItem) => {
       if (dayItem.dateLabel) {
-        const parts = dayItem.dateLabel.split('/');
-        const dayNum = parseInt(parts[0], 10);
-        const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : month;
-        if (itemMonth === month && !isNaN(dayNum)) {
-          const d = cleanDays[dayNum];
-          if (d) {
-            const st = d.statusType;
-            return {
-              ...dayItem,
-              workUnits:
-                st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY'
-                  ? st === 'LATE'
-                    ? d.workUnits > 0
-                      ? d.workUnits
-                      : 1
-                    : d.workUnits
-                  : 0,
-              otHours: st !== 'ABSENT' && st !== 'LEAVE' ? d.otHours : 0,
-              note: d.note,
-              shiftType: d.shiftType,
-            };
-          } else {
-            return {
-              ...dayItem,
-              workUnits: 0,
-              otHours: 0,
-              note: dayItem.dayOfWeek === 'CN' ? 'Nghỉ Chủ Nhật' : 'Nghỉ ca',
-              shiftType: 'DAY',
-            };
-          }
+        const d = getMonthlyDayDetailForDate(monthlyAttendance, dayItem.dateLabel, year, month, false);
+        if (d) {
+          const st = d.statusType;
+          return {
+            ...dayItem,
+            workUnits:
+              st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY'
+                ? st === 'LATE'
+                  ? Number(d.workUnits || 0) > 0
+                    ? Number(d.workUnits)
+                    : 1
+                  : Number(d.workUnits || 0)
+                : 0,
+            otHours: st !== 'ABSENT' && st !== 'LEAVE' ? Number(d.otHours || 0) : 0,
+            note: d.note,
+            shiftType: d.shiftType,
+          };
+        } else {
+          return {
+            ...dayItem,
+            workUnits: 0,
+            otHours: 0,
+            note: dayItem.dayOfWeek === 'CN' ? 'Nghỉ Chủ Nhật' : 'Nghỉ ca',
+            shiftType: 'DAY',
+          };
         }
       }
       return dayItem;

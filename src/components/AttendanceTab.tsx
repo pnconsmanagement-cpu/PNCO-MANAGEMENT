@@ -490,7 +490,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             days: finalMap,
             lastSubmittedAt: stampIso,
             submittedBy: 'MANUAL_USER',
-          };
+            ...(mergeMeta?.singleDayUpdate ? { __singleDayUpdate: true } : {}),
+            ...(mergeMeta?.deletedDays && mergeMeta.deletedDays.length > 0
+              ? { __deletedDays: mergeMeta.deletedDays }
+              : {}),
+            ...(mergeMeta?.explicitClearMonth ? { __explicitClearMonth: true } : {}),
+          } as any;
 
           const nextEmp: Employee = recomputeEmployeePayroll({
             ...syncedEmp,
@@ -613,7 +618,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       } else {
         mergedMap[day] = nextDetail;
       }
-      applyWorkerDaysMapUpdate(workerCode, mergedMap, true);
+      applyWorkerDaysMapUpdate(workerCode, mergedMap, true, {
+        singleDayUpdate: true,
+        deletedDays: nextDetail === null ? [day] : [],
+      });
     } else {
       const targetSea = modifiedSeasonal.find((w) => w.code === workerCode);
       const rawExisting = targetSea?.monthlyAttendance?.[monthKey]?.days || {};
@@ -774,7 +782,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 days: {},
                 lastSubmittedAt: new Date().toISOString(),
                 submittedBy: 'MANUAL_USER' as any,
-              },
+                __explicitClearMonth: true,
+              } as any,
             },
           });
           updatedSingleEmp = nextEmp;

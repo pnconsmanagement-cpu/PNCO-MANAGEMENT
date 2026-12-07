@@ -15,7 +15,12 @@ import {
   MonthlyAttendanceRecord,
   SeasonalCycleType,
 } from '../types';
-import { getPayrollPeriods, getDayOfWeekInfo } from '../data/mockSeasonalWorkers';
+import {
+  getPayrollPeriods,
+  getDayOfWeekInfo,
+  resolveDateInPeriod,
+  getMonthlyDayDetailForDate,
+} from '../data/mockSeasonalWorkers';
 
 interface CompactDailyAttendancePanelProps {
   workerCode: string;
@@ -80,78 +85,115 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
     };
   }, [monthlyAttendance, monthKey, month, year]);
 
-  // Build list of days for the active period
+  // Build list of days for the active period (hỗ trợ đầy đủ ngày giáp tháng như 30/11 trong Tuần 1 của Tháng 12)
   const periodDays = useMemo(() => {
     const dates = activePeriod?.dates || [];
     return dates.map((dateLabel) => {
-      const parts = dateLabel.split('/');
-      const dayNum = parseInt(parts[0], 10);
-      const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : month;
-      const isSameMonth = itemMonth === month;
+      const resolved = resolveDateInPeriod(dateLabel, year, month);
+      const isSameMonth = resolved.month === month && resolved.year === year;
       const dayInfo = getDayOfWeekInfo(dateLabel, year, month);
-      const saved: DailyAttendanceDetail | undefined = isSameMonth
-        ? currentMonthRecord.days?.[dayNum]
-        : undefined;
+      const saved: DailyAttendanceDetail | undefined = getMonthlyDayDetailForDate(
+        monthlyAttendance,
+        dateLabel,
+        year,
+        month,
+        false
+      );
+      const effectiveWorkUnits =
+        saved && saved.statusType !== 'ABSENT' && saved.statusType !== 'LEAVE' && saved.statusType !== 'OT_ONLY'
+          ? saved.statusType === 'LATE' && !(Number(saved.workUnits || 0) > 0)
+            ? 1
+            : Number(saved.workUnits || 0)
+          : 0;
+      const effectiveOtHours =
+        saved && saved.statusType !== 'ABSENT' && saved.statusType !== 'LEAVE'
+          ? Number(saved.otHours || 0)
+          : 0;
       return {
-        dayNum,
+        dayNum: resolved.day,
+        targetMonth: resolved.month,
+        targetYear: resolved.year,
+        targetMonthKey: resolved.monthKey,
         isSameMonth,
         dateLabel,
-        dateStr: `${dateLabel}/${year}`,
+        dateStr: `${dateLabel}/${resolved.year}`,
         dayOfWeek: dayInfo.dayOfWeek,
         dayName: dayInfo.dayName,
         isSunday: dayInfo.isSunday,
-        workUnits: saved?.workUnits ?? 0,
-        otHours: saved?.otHours ?? 0,
+        workUnits: effectiveWorkUnits,
+        otHours: effectiveOtHours,
         note: saved?.note ?? (dayInfo.isSunday ? 'Nghỉ Chủ Nhật' : 'Nghỉ ca'),
       };
     });
-  }, [activePeriod, currentMonthRecord, year, month]);
+  }, [activePeriod, monthlyAttendance, year, month]);
 
-  const applyDaysUpdate = (
-    updatedDaysMap: { [dayNumber: number]: DailyAttendanceDetail },
+  const applyMultiMonthDaysUpdate = (
+    touchedMonths: Record<
+      string,
+      {
+        year: number;
+        month: number;
+        days: { [dayNumber: number]: DailyAttendanceDetail };
+      }
+    >,
     targetCycleType: SeasonalCycleType = cycleType
   ) => {
-    let totalMonthWorkDays = 0;
-    let totalMonthOtHours = 0;
-    Object.values(updatedDaysMap).forEach((d) => {
-      totalMonthWorkDays += Number(d.workUnits || 0);
-      totalMonthOtHours += Number(d.otHours || 0);
-    });
-    totalMonthWorkDays = Math.round(totalMonthWorkDays * 10) / 10;
+    const nextMonthly: { [key: string]: MonthlyAttendanceRecord } = {
+      ...monthlyAttendance,
+    };
 
-    // Calculate workdays & OT for active period (or full month if 1_MONTH)
-    let activeWorkDays = totalMonthWorkDays;
-    let activeOtHours = totalMonthOtHours;
+    Object.entries(touchedMonths).forEach(([mKey, mData]) => {
+      let totalMonthWorkDays = 0;
+      let totalMonthOtHours = 0;
+      Object.values(mData.days).forEach((d) => {
+        if (d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE' && d.statusType !== 'OT_ONLY') {
+          totalMonthWorkDays +=
+            d.statusType === 'LATE' && !(Number(d.workUnits || 0) > 0)
+              ? 1
+              : Number(d.workUnits || 0);
+        }
+        if (d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE') {
+          totalMonthOtHours += Number(d.otHours || 0);
+        }
+      });
+      totalMonthWorkDays = Math.round(totalMonthWorkDays * 10) / 10;
+
+      nextMonthly[mKey] = {
+        ...(nextMonthly[mKey] || {}),
+        monthKey: mKey,
+        month: mData.month,
+        year: mData.year,
+        totalWorkDays: totalMonthWorkDays,
+        totalOtHours: totalMonthOtHours,
+        days: mData.days,
+        lastSubmittedAt: new Date().toISOString(),
+        submittedBy: 'ADMIN',
+      };
+    });
+
+    // Calculate workdays & OT for active period (hỗ trợ cả ngày giáp tháng)
+    let activeWorkDays = Number(nextMonthly[monthKey]?.totalWorkDays || 0);
+    let activeOtHours = Number(nextMonthly[monthKey]?.totalOtHours || 0);
     if (targetCycleType !== '1_MONTH' && activePeriod?.dates) {
       let pDays = 0;
       let pOt = 0;
       activePeriod.dates.forEach((dLabel) => {
-        const parts = dLabel.split('/');
-        const dNum = parseInt(parts[0], 10);
-        const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : month;
-        const rec = itemMonth === month ? updatedDaysMap[dNum] : undefined;
+        const rec = getMonthlyDayDetailForDate(nextMonthly, dLabel, year, month, false);
         if (rec) {
-          pDays += Number(rec.workUnits || 0);
-          pOt += Number(rec.otHours || 0);
+          if (rec.statusType !== 'ABSENT' && rec.statusType !== 'LEAVE' && rec.statusType !== 'OT_ONLY') {
+            pDays +=
+              rec.statusType === 'LATE' && !(Number(rec.workUnits || 0) > 0)
+                ? 1
+                : Number(rec.workUnits || 0);
+          }
+          if (rec.statusType !== 'ABSENT' && rec.statusType !== 'LEAVE') {
+            pOt += Number(rec.otHours || 0);
+          }
         }
       });
       activeWorkDays = Math.round(pDays * 10) / 10;
       activeOtHours = pOt;
     }
-
-    const nextMonthly: { [key: string]: MonthlyAttendanceRecord } = {
-      ...monthlyAttendance,
-      [monthKey]: {
-        monthKey,
-        month,
-        year,
-        totalWorkDays: totalMonthWorkDays,
-        totalOtHours: totalMonthOtHours,
-        days: updatedDaysMap,
-        lastSubmittedAt: new Date().toISOString(),
-        submittedBy: 'ADMIN',
-      },
-    };
 
     onUpdateAttendance({
       monthlyAttendance: nextMonthly,
@@ -162,12 +204,36 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
     });
   };
 
+  const getEditableMonthBucket = (
+    buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    >,
+    dateLabel: string
+  ) => {
+    const resolved = resolveDateInPeriod(dateLabel, year, month);
+    if (!buckets[resolved.monthKey]) {
+      buckets[resolved.monthKey] = {
+        year: resolved.year,
+        month: resolved.month,
+        days: { ...(monthlyAttendance?.[resolved.monthKey]?.days || {}) },
+      };
+    }
+    return { resolved, bucket: buckets[resolved.monthKey] };
+  };
+
   const handleSetDayWorkUnits = (dayNum: number, dateLabel: string, isSunday: boolean, units: number) => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
-    const prev = nextDays[dayNum];
-    nextDays[dayNum] = {
-      day: dayNum,
-      dateStr: `${dateLabel}/${year}`,
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
+    const { resolved, bucket } = getEditableMonthBucket(buckets, dateLabel);
+    const prev =
+      bucket.days[resolved.day] ||
+      getMonthlyDayDetailForDate(monthlyAttendance, dateLabel, year, month, false);
+    bucket.days[resolved.day] = {
+      day: resolved.day,
+      dateStr: `${dateLabel}/${resolved.year}`,
       workUnits: units,
       statusType: units === 1 ? 'FULL' : units === 0.5 ? 'HALF' : 'ABSENT',
       otHours: prev?.otHours ?? 0,
@@ -181,58 +247,76 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
           : 'Nghỉ ca',
       updatedAt: new Date().toISOString(),
     };
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   const handleStepDayOT = (dayNum: number, dateLabel: string, delta: number) => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
-    const prev = nextDays[dayNum];
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
+    const { resolved, bucket } = getEditableMonthBucket(buckets, dateLabel);
+    const prev =
+      bucket.days[resolved.day] ||
+      getMonthlyDayDetailForDate(monthlyAttendance, dateLabel, year, month, false);
     const nextOt = Math.max(0, Math.min(24, (prev?.otHours || 0) + delta));
-    nextDays[dayNum] = {
-      day: dayNum,
-      dateStr: `${dateLabel}/${year}`,
-      workUnits: prev?.workUnits ?? (nextOt > 0 ? 1 : 0),
-      statusType: (prev?.workUnits ?? (nextOt > 0 ? 1 : 0)) === 1 ? 'FULL' : 'ABSENT',
+    const nextUnits = prev?.workUnits ?? (nextOt > 0 ? 1 : 0);
+    bucket.days[resolved.day] = {
+      day: resolved.day,
+      dateStr: `${dateLabel}/${resolved.year}`,
+      workUnits: nextUnits,
+      statusType: nextUnits === 1 ? 'FULL' : nextUnits === 0.5 ? 'HALF' : nextOt > 0 ? 'OT_ONLY' : 'ABSENT',
       otHours: nextOt,
       note: prev?.note || 'Tăng ca',
       updatedAt: new Date().toISOString(),
     };
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   const handleDayNote = (dayNum: number, dateLabel: string, note: string) => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
-    const prev = nextDays[dayNum];
-    nextDays[dayNum] = {
-      day: dayNum,
-      dateStr: `${dateLabel}/${year}`,
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
+    const { resolved, bucket } = getEditableMonthBucket(buckets, dateLabel);
+    const prev =
+      bucket.days[resolved.day] ||
+      getMonthlyDayDetailForDate(monthlyAttendance, dateLabel, year, month, false);
+    bucket.days[resolved.day] = {
+      day: resolved.day,
+      dateStr: `${dateLabel}/${resolved.year}`,
       workUnits: prev?.workUnits ?? 0,
+      statusType: prev?.statusType,
       otHours: prev?.otHours ?? 0,
       note,
       updatedAt: new Date().toISOString(),
     };
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   // Quick Action 1: 26 công (Tiêu chuẩn tháng - trừ Chủ Nhật)
   const handleQuickStandardDays = () => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
     let count = 0;
     periodDays.forEach((d) => {
+      const { resolved, bucket } = getEditableMonthBucket(buckets, d.dateLabel);
       if (!d.isSunday && count < standardWorkDays) {
         count += 1;
-        nextDays[d.dayNum] = {
-          day: d.dayNum,
+        bucket.days[resolved.day] = {
+          day: resolved.day,
           dateStr: d.dateStr,
           workUnits: 1,
           statusType: 'FULL',
-          otHours: nextDays[d.dayNum]?.otHours || 0,
+          otHours: bucket.days[resolved.day]?.otHours || 0,
           note: 'Đi làm đủ ca',
           updatedAt: new Date().toISOString(),
         };
       } else {
-        nextDays[d.dayNum] = {
-          day: d.dayNum,
+        bucket.days[resolved.day] = {
+          day: resolved.day,
           dateStr: d.dateStr,
           workUnits: 0,
           statusType: 'ABSENT',
@@ -242,48 +326,62 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
         };
       }
     });
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   // Quick Action 2: Đủ cả kỳ / cả tháng
   const handleQuickFullAllDays = () => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
     periodDays.forEach((d) => {
-      nextDays[d.dayNum] = {
-        day: d.dayNum,
+      const { resolved, bucket } = getEditableMonthBucket(buckets, d.dateLabel);
+      bucket.days[resolved.day] = {
+        day: resolved.day,
         dateStr: d.dateStr,
         workUnits: 1,
         statusType: 'FULL',
-        otHours: nextDays[d.dayNum]?.otHours || 0,
+        otHours: bucket.days[resolved.day]?.otHours || 0,
         note: 'Đi làm đủ ca',
         updatedAt: new Date().toISOString(),
       };
     });
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   // Quick Action 3: +2h OT/ngày (cho những ngày có đi làm)
   const handleQuickAdd2hOT = () => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
     periodDays.forEach((d) => {
-      const cur = nextDays[d.dayNum];
+      const { resolved, bucket } = getEditableMonthBucket(buckets, d.dateLabel);
+      const cur =
+        bucket.days[resolved.day] ||
+        getMonthlyDayDetailForDate(monthlyAttendance, d.dateLabel, year, month, false);
       if (cur && cur.workUnits > 0) {
-        nextDays[d.dayNum] = {
+        bucket.days[resolved.day] = {
           ...cur,
           otHours: 2,
           updatedAt: new Date().toISOString(),
         };
       }
     });
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   // Quick Action 4: Xóa trắng (0 công)
   const handleQuickClear = () => {
-    const nextDays = { ...(currentMonthRecord.days || {}) };
+    const buckets: Record<
+      string,
+      { year: number; month: number; days: { [dayNumber: number]: DailyAttendanceDetail } }
+    > = {};
     periodDays.forEach((d) => {
-      nextDays[d.dayNum] = {
-        day: d.dayNum,
+      const { resolved, bucket } = getEditableMonthBucket(buckets, d.dateLabel);
+      bucket.days[resolved.day] = {
+        day: resolved.day,
         dateStr: d.dateStr,
         workUnits: 0,
         statusType: 'ABSENT',
@@ -292,7 +390,7 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
         updatedAt: new Date().toISOString(),
       };
     });
-    applyDaysUpdate(nextDays);
+    applyMultiMonthDaysUpdate(buckets);
   };
 
   const activeSummary = useMemo(() => {
@@ -470,14 +568,13 @@ export const CompactDailyAttendancePanel: React.FC<CompactDailyAttendancePanelPr
             const isSelected = p.id === activePeriod?.id;
             let pWorkDays = 0;
             p.dates.forEach((dStr: string) => {
-              const parts = dStr.split('/');
-              const dNum = parseInt(parts[0], 10);
-              const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : month;
-              const dRec =
-                itemMonth === month && currentMonthRecord.days
-                  ? currentMonthRecord.days[dNum]
-                  : undefined;
-              pWorkDays += Number(dRec?.workUnits || 0);
+              const dRec = getMonthlyDayDetailForDate(monthlyAttendance, dStr, year, month, false);
+              if (dRec && dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE' && dRec.statusType !== 'OT_ONLY') {
+                pWorkDays +=
+                  dRec.statusType === 'LATE' && !(Number(dRec.workUnits || 0) > 0)
+                    ? 1
+                    : Number(dRec.workUnits || 0);
+              }
             });
             pWorkDays = Math.round(pWorkDays * 10) / 10;
 

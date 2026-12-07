@@ -311,7 +311,7 @@ export function doesAdvanceBelongToMonth(
  * Hỗ trợ đầy đủ tuần giáp hạt giữa 2 tháng (vd: '30/11' trong Tuần 1 30/11-06/12 của Tháng 12)
  * và giáp hạt giữa 2 năm (vd: '28/12' trong Tuần 1 của Tháng 01 hoặc '01/01' trong Tuần 5 của Tháng 12).
  */
-function resolveDateInPeriod(
+export function resolveDateInPeriod(
   dateStr: string,
   pYear: number,
   pMonth: number
@@ -328,6 +328,46 @@ function resolveDateInPeriod(
   }
   const monthKey = `${year}-${String(month).padStart(2, '0')}`;
   return { year, month, day, monthKey };
+}
+
+/**
+ * Tra cứu chi tiết chấm công 1 ngày (hỗ trợ cả ngày giáp hạt tháng trước/sau như 30/11 trong Tuần 1 30/11-06/12 của Tháng 12)
+ */
+export function getMonthlyDayDetailForDate(
+  monthlyAttendance: SeasonalWorker['monthlyAttendance'] | undefined,
+  dateStr: string,
+  pYear: number,
+  pMonth: number,
+  strictMonthOnly: boolean = false
+): any | undefined {
+  if (!monthlyAttendance) return undefined;
+  const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
+  if (!resolved) return undefined;
+  if (strictMonthOnly && resolved.month !== pMonth) return undefined;
+
+  const pickDay = (daysMap: any, dayNum: number) => {
+    if (!daysMap || typeof daysMap !== 'object') return undefined;
+    return (
+      daysMap[dayNum] ??
+      daysMap[String(dayNum)] ??
+      daysMap[String(dayNum).padStart(2, '0')]
+    );
+  };
+
+  const direct = pickDay(monthlyAttendance[resolved.monthKey]?.days, resolved.day);
+  if (direct !== undefined) return direct;
+
+  // Fallback chỉ đọc: khôi phục nếu trước đây ngày giáp hạt (vd: 30/11) từng bị ghi nhầm vào tháng hiện tại (2026-12) với dateStr '30/11/...'
+  if (resolved.month !== pMonth) {
+    const pMonthKey = `${pYear}-${String(pMonth).padStart(2, '0')}`;
+    const candidate = pickDay(monthlyAttendance[pMonthKey]?.days, resolved.day);
+    const expectedPrefix = `${String(resolved.day).padStart(2, '0')}/${String(resolved.month).padStart(2, '0')}`;
+    if (candidate && typeof candidate.dateStr === 'string' && candidate.dateStr.startsWith(expectedPrefix)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
 }
 
 export function doesAdvanceBelongToPeriod(
@@ -493,30 +533,31 @@ export function createTimesheetForPeriod(
   const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
   const pMonth = period.month || parseInt(period.periodKey?.split('-')[1]?.split('_')[0], 10) || 9;
 
-  // Đếm tổng số ngày T2 - T7 thuộc đúng tháng của kỳ
+  // Với chu kỳ 1 Tuần (kể cả tuần giáp hạt như 30/11 - 06/12): tính đầy đủ tất cả các ngày trong tuần
+  const includeAllPeriodDates = period.cycleType === '1_WEEK';
   const dateMetaList = period.dates.map((dateStr) => {
     const parts = dateStr.split('/');
     const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
-    const isSameMonth = itemMonth === pMonth;
+    const isEligible = includeAllPeriodDates || itemMonth === pMonth;
     const info = getDayOfWeekInfo(dateStr, pYear, pMonth);
     return {
       dateStr,
-      isSameMonth,
+      isEligible,
       ...info,
     };
   });
 
-  const nonSundayCount = dateMetaList.filter((d) => d.isSameMonth && !d.isSunday).length;
+  const nonSundayCount = dateMetaList.filter((d) => d.isEligible && !d.isSunday).length;
   let remainingNonSunday = Math.min(Math.max(0, workDays), nonSundayCount);
   let remainingSunday = Math.max(0, workDays - nonSundayCount);
   let remainingOT = Math.max(0, otHours);
 
   return dateMetaList.map((meta) => {
-    const { dateStr, isSameMonth, dayOfWeek, dayName, isSunday } = meta;
+    const { dateStr, isEligible, dayOfWeek, dayName, isSunday } = meta;
     let dayWork = 0;
 
     // Ưu tiên tuyệt đối điền công vào các ngày Thứ Hai đến Thứ Bảy (!isSunday), chỉ điền Chủ Nhật nếu số công > số ngày T2-T7
-    if (isSameMonth) {
+    if (isEligible) {
       if (!isSunday) {
         if (remainingNonSunday >= 1) {
           dayWork = 1;
@@ -537,7 +578,7 @@ export function createTimesheetForPeriod(
     }
 
     let dayOT = 0;
-    if (isSameMonth && dayWork > 0 && remainingOT > 0) {
+    if (isEligible && dayWork > 0 && remainingOT > 0) {
       dayOT = Math.min(remainingOT, 4);
       remainingOT -= dayOT;
     }
@@ -1767,20 +1808,18 @@ export function syncSeasonalWorkerForMonth(
         let pDays = 0;
         let pOt = 0;
         const pSheet: WeeklyDayAttendance[] = pOpt.dates.map((dateStr) => {
-          const parts = dateStr.split('/');
-          const dNum = parseInt(parts[0], 10);
-          const itemM = parts.length > 1 ? parseInt(parts[1], 10) : month;
           const { dayOfWeek, dayName, isSunday } = getDayOfWeekInfo(dateStr, year, month);
-          const d = itemM === month ? monthRec!.days[dNum] : undefined;
+          const d = getMonthlyDayDetailForDate(worker.monthlyAttendance, dateStr, year, month, false);
           const wUnits =
-            d && d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE'
+            d && d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE' && d.statusType !== 'OT_ONLY'
               ? d.statusType === 'LATE'
                 ? Number(d.workUnits || 0) > 0
                   ? Number(d.workUnits)
                   : 1
                 : Number(d.workUnits || 0)
               : 0;
-          const ot = d ? Number(d.otHours || 0) : 0;
+          const ot =
+            d && d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE' ? Number(d.otHours || 0) : 0;
           pDays += wUnits;
           pOt += ot;
           return {
@@ -2251,20 +2290,24 @@ export function getWorkerForPeriod(
 
   if (worker.monthlyAttendance && period.dates && period.dates.length > 0) {
     period.dates.forEach((dateStr) => {
-      const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
-      if (!resolved) return;
-      if (strictMonthOnly && resolved.month !== pMonth) return;
-      const targetDays = worker.monthlyAttendance?.[resolved.monthKey]?.days;
-      if (targetDays && targetDays[resolved.day] !== undefined) {
+      const dRec = getMonthlyDayDetailForDate(
+        worker.monthlyAttendance,
+        dateStr,
+        pYear,
+        pMonth,
+        strictMonthOnly
+      );
+      if (dRec !== undefined) {
         hasMonthlyDataForPeriod = true;
-        const dRec = targetDays[resolved.day];
-        if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+        if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE' && dRec.statusType !== 'OT_ONLY') {
           monthlyWorkDays +=
             dRec.statusType === 'LATE' && !(Number(dRec.workUnits || 0) > 0)
               ? 1
               : Number(dRec.workUnits || 0);
         }
-        monthlyOtHours += Number(dRec.otHours || 0);
+        if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+          monthlyOtHours += Number(dRec.otHours || 0);
+        }
       }
     });
   }
@@ -2275,20 +2318,28 @@ export function getWorkerForPeriod(
   // 1. Nếu có dữ liệu từ bảng chấm công tháng (monthlyAttendance) với công > 0 trong tuần/kỳ này
   if (hasRecordedMonthlyDays && worker.monthlyAttendance) {
     const timesheetFromMonthly: WeeklyDayAttendance[] = period.dates.map((dateStr) => {
-      const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
       const { dayOfWeek, dayName, isSunday } = getDayOfWeekInfo(dateStr, pYear, pMonth);
-      const dayDetail =
-        resolved && (!strictMonthOnly || resolved.month === pMonth)
-          ? worker.monthlyAttendance?.[resolved.monthKey]?.days?.[resolved.day]
-          : undefined;
+      const dayDetail = getMonthlyDayDetailForDate(
+        worker.monthlyAttendance,
+        dateStr,
+        pYear,
+        pMonth,
+        strictMonthOnly
+      );
 
       const workUnits =
-        dayDetail && dayDetail.statusType !== 'ABSENT' && dayDetail.statusType !== 'LEAVE'
+        dayDetail &&
+        dayDetail.statusType !== 'ABSENT' &&
+        dayDetail.statusType !== 'LEAVE' &&
+        dayDetail.statusType !== 'OT_ONLY'
           ? dayDetail.statusType === 'LATE' && !(Number(dayDetail.workUnits || 0) > 0)
             ? 1
             : Number(dayDetail.workUnits || 0)
           : 0;
-      const otHours = dayDetail ? Number(dayDetail.otHours || 0) : 0;
+      const otHours =
+        dayDetail && dayDetail.statusType !== 'ABSENT' && dayDetail.statusType !== 'LEAVE'
+          ? Number(dayDetail.otHours || 0)
+          : 0;
       const shiftType = dayDetail?.shiftType || 'DAY';
       const note =
         dayDetail?.note ||
@@ -2353,8 +2404,9 @@ export function getWorkerForPeriod(
           existingRecord.weeklyTimesheet?.find((d) => d.dateLabel === dateStr) ||
           existingRecord.weeklyTimesheet?.[idx];
 
-        const workUnits = itemMonth === pMonth && match ? Number(match.workUnits || 0) : 0;
-        const otHours = itemMonth === pMonth && match ? Number(match.otHours || 0) : 0;
+        const allowDay = !strictMonthOnly || itemMonth === pMonth;
+        const workUnits = allowDay && match ? Number(match.workUnits || 0) : 0;
+        const otHours = allowDay && match ? Number(match.otHours || 0) : 0;
         const shiftType = match?.shiftType || 'DAY';
         const note =
           match?.note ||
@@ -2646,94 +2698,132 @@ export function recordWorkerPeriod(
     const pMonth = period.month || 9;
     const mStr = String(pMonth).padStart(2, '0');
     const monthKey = `${pYear}-${mStr}`;
-    const curMonthRecord = monthlyAttendance[monthKey] || {
-      monthKey,
-      month: pMonth,
-      year: pYear,
-      totalWorkDays: 0,
-      totalOtHours: 0,
-      days: {},
-    };
-    const updatedDays = { ...(curMonthRecord.days || {}) };
+    const touchedMonthMeta = new Map<string, { year: number; month: number; days: Record<number, any> }>();
 
-    // Nếu là chu kỳ Cả Tháng và xóa về 0 công, làm sạch hoàn toàn updatedDays
+    const getOrInitMonthBucket = (y: number, m: number, mk: string) => {
+      let bucket = touchedMonthMeta.get(mk);
+      if (!bucket) {
+        const existingRec = monthlyAttendance[mk];
+        bucket = {
+          year: y,
+          month: m,
+          days: { ...(existingRec?.days || {}) },
+        };
+        touchedMonthMeta.set(mk, bucket);
+      }
+      return bucket;
+    };
+
+    // Luôn khởi tạo bucket cho tháng hiện tại của kỳ
+    const mainBucket = getOrInitMonthBucket(pYear, pMonth, monthKey);
+
+    // Nếu là chu kỳ Cả Tháng và xóa về 0 công, làm sạch hoàn toàn tháng hiện tại (không đụng tháng khác)
     if (!isPeriodParticipating && period.cycleType === '1_MONTH') {
-      Object.keys(updatedDays).forEach((k) => {
-        delete updatedDays[Number(k)];
+      Object.keys(mainBucket.days).forEach((k) => {
+        delete mainBucket.days[Number(k)];
       });
     } else {
+      const nowIso = new Date().toISOString();
       effectiveTimesheet.forEach((dayItem) => {
-        if (dayItem.dateLabel) {
-          const parts = dayItem.dateLabel.split('/');
-          const dayNum = parseInt(parts[0], 10);
-          const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
-          if (!isNaN(itemMonth) && itemMonth !== pMonth) {
+        if (!dayItem.dateLabel) return;
+        const resolved = resolveDateInPeriod(dayItem.dateLabel, pYear, pMonth);
+        if (!resolved) return;
+
+        const wUnits = Number(dayItem.workUnits || 0);
+        const ot = Number(dayItem.otHours || 0);
+        const isCrossMonth = resolved.monthKey !== monthKey;
+
+        // Với ngày giáp hạt tháng khác (vd: 30/11 trong Tuần 1 30/11-06/12 của Tháng 12):
+        // Ghi vào đúng monthlyAttendance[resolved.monthKey].days[resolved.day] (không đụng các ngày khác của tháng trước!)
+        if (isCrossMonth) {
+          const existingCrossDay = monthlyAttendance[resolved.monthKey]?.days?.[resolved.day];
+          if (wUnits <= 0 && ot <= 0 && !existingCrossDay) {
             return;
           }
-          if (!isNaN(dayNum)) {
-            const wUnits = Number(dayItem.workUnits || 0);
-            const ot = Number(dayItem.otHours || 0);
-            if (wUnits <= 0 && ot <= 0) {
-              // Khi ngày trong kỳ được đặt về 0 công và 0 giờ OT -> Xóa khỏi updatedDays để lịch hiển thị trạng thái trống (đã xóa chấm công)
-              delete updatedDays[dayNum];
-            } else {
-              updatedDays[dayNum] = {
-                day: dayNum,
-                dateStr: `${String(dayNum).padStart(2, '0')}/${mStr}/${pYear}`,
-                workUnits: wUnits,
-                otHours: ot,
-                statusType: wUnits === 1 ? 'FULL' : wUnits === 0.5 ? 'HALF' : 'FULL',
-                location: worker.project || '',
-                shiftType: dayItem.shiftType || 'DAY',
-                otMultiplier: 1.5,
-                note: dayItem.note || '',
-                updatedAt: new Date().toISOString(),
-              };
-            }
-          }
+        }
+
+        const bucket = getOrInitMonthBucket(resolved.year, resolved.month, resolved.monthKey);
+        const rMStr = String(resolved.month).padStart(2, '0');
+
+        if (wUnits <= 0 && ot <= 0) {
+          delete bucket.days[resolved.day];
+          delete (bucket.days as any)[String(resolved.day)];
+        } else {
+          bucket.days[resolved.day] = {
+            day: resolved.day,
+            dateStr: `${String(resolved.day).padStart(2, '0')}/${rMStr}/${resolved.year}`,
+            workUnits: wUnits,
+            otHours: ot,
+            statusType: wUnits === 1 ? 'FULL' : wUnits === 0.5 ? 'HALF' : wUnits > 0 ? 'FULL' : 'OT_ONLY',
+            location: worker.project || '',
+            shiftType: dayItem.shiftType || 'DAY',
+            otMultiplier: 1.5,
+            note: dayItem.note || '',
+            updatedAt: nowIso,
+          };
         }
       });
     }
 
-    // Dọn dẹp các ngày mặc định bị gán nhầm ABSENT (0 công, 0 OT với ghi chú mặc định)
-    Object.keys(updatedDays).forEach((k) => {
-      const dNum = Number(k);
-      const d = updatedDays[dNum];
-      if (
-        d &&
-        Number(d.workUnits || 0) === 0 &&
-        Number(d.otHours || 0) === 0 &&
-        (d.note === 'Nghỉ ca' || d.note === 'Nghỉ Chủ Nhật' || d.note === 'Chưa chấm công')
-      ) {
-        delete updatedDays[dNum];
+    const nowIsoSave = new Date().toISOString();
+    touchedMonthMeta.forEach((bucket, mk) => {
+      // Dọn dẹp các ngày mặc định bị gán nhầm ABSENT (0 công, 0 OT với ghi chú mặc định)
+      Object.keys(bucket.days).forEach((k) => {
+        const dNum = Number(k);
+        const d = bucket.days[dNum];
+        if (
+          d &&
+          Number(d.workUnits || 0) === 0 &&
+          Number(d.otHours || 0) === 0 &&
+          (d.note === 'Nghỉ ca' || d.note === 'Nghỉ Chủ Nhật' || d.note === 'Chưa chấm công')
+        ) {
+          delete bucket.days[dNum];
+        }
+      });
+
+      let totalMonthWork = 0;
+      let totalMonthOt = 0;
+      Object.values(bucket.days).forEach((d: any) => {
+        if (!d) return;
+        const st = d.statusType;
+        if (st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY') {
+          totalMonthWork += st === 'LATE' && !(Number(d.workUnits || 0) > 0) ? 1 : Number(d.workUnits || 0);
+        }
+        if (st !== 'ABSENT' && st !== 'LEAVE') {
+          totalMonthOt += Number(d.otHours || 0);
+        }
+      });
+
+      const prevRec = monthlyAttendance[mk] || {
+        monthKey: mk,
+        month: bucket.month,
+        year: bucket.year,
+        totalWorkDays: 0,
+        totalOtHours: 0,
+        days: {},
+      };
+      monthlyAttendance[mk] = {
+        ...prevRec,
+        monthKey: mk,
+        month: bucket.month,
+        year: bucket.year,
+        totalWorkDays: Math.round(totalMonthWork * 10) / 10,
+        totalOtHours: Math.round(totalMonthOt * 10) / 10,
+        days: bucket.days,
+        lastSubmittedAt: nowIsoSave,
+        submittedBy: 'ADMIN',
+      };
+
+      // Đồng bộ cache chấm công di động trong localStorage cho đúng tháng vừa cập nhật
+      if (typeof window !== 'undefined' && worker.code) {
+        try {
+          localStorage.setItem(
+            `pncons_mobile_days_${worker.code}_${bucket.year}_${bucket.month}`,
+            JSON.stringify(bucket.days)
+          );
+        } catch {}
       }
     });
-
-    let totalMonthWork = 0;
-    let totalMonthOt = 0;
-    Object.values(updatedDays).forEach((d) => {
-      totalMonthWork += Number(d.workUnits || 0);
-      totalMonthOt += Number(d.otHours || 0);
-    });
-
-    monthlyAttendance[monthKey] = {
-      ...curMonthRecord,
-      totalWorkDays: Math.round(totalMonthWork * 10) / 10,
-      totalOtHours: totalMonthOt,
-      days: updatedDays,
-      lastSubmittedAt: new Date().toISOString(),
-      submittedBy: 'ADMIN',
-    };
-
-    // Đồng thời xóa cache chấm công di động trong localStorage của tháng này để mở Link Thợ khớp ngay 100%
-    if (typeof window !== 'undefined' && worker.code) {
-      try {
-        localStorage.setItem(
-          `pncons_mobile_days_${worker.code}_${pYear}_${pMonth}`,
-          JSON.stringify(updatedDays)
-        );
-      } catch {}
-    }
   }
 
   return {

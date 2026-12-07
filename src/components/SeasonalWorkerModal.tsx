@@ -40,6 +40,8 @@ import {
   getTeamWorkerVouchersForMonth,
   archiveTeamVouchersInPeriodRecords,
   getAllArchivedTeamVouchersSummary,
+  getMonthlyDayDetailForDate,
+  resolveDateInPeriod,
 } from '../data/mockSeasonalWorkers';
 import { initialProjects } from '../data/mockProjectsAndTeams';
 import { formatNumberOnly } from '../utils/numberToVietnameseWords';
@@ -745,27 +747,28 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     setForm((prev) => ({ ...prev, weeklyTimesheet: updated }));
   };
 
-  // Chấm nhanh công cho cả kỳ (chỉ điền vào các ngày thuộc đúng tháng đang chọn, ưu tiên T2 - T7 trước)
+  // Chấm nhanh công cho cả kỳ (với chu kỳ 1 tuần hỗ trợ đủ cả 7 ngày kể cả ngày giáp tháng như 30/11; ưu tiên T2 - T7 trước)
   const handleQuickFillPeriod = (workDaysCount: number) => {
-    const isSameMonthDay = (d: WeeklyDayAttendance) => {
-      if (!d.dateLabel) return true;
+    const includeCrossMonth = cycleType === '1_WEEK';
+    const isEligibleDay = (d: WeeklyDayAttendance) => {
+      if (includeCrossMonth || !d.dateLabel) return true;
       const parts = d.dateLabel.split('/');
       const itemM = parts.length > 1 ? parseInt(parts[1], 10) : attendanceMonth;
       return itemM === attendanceMonth;
     };
     const remaining = workDaysCount;
-    const nonSundays = timesheet.filter((d) => isSameMonthDay(d) && d.dayOfWeek !== 'CN');
+    const nonSundays = timesheet.filter((d) => isEligibleDay(d) && d.dayOfWeek !== 'CN');
     let remainingNonSunday = Math.min(remaining, nonSundays.length);
     let remainingSunday = Math.max(0, remaining - nonSundays.length);
 
     const updated = timesheet.map((d) => {
       const isSunday = d.dayOfWeek === 'CN';
-      const inMonth = isSameMonthDay(d);
+      const inPeriod = isEligibleDay(d);
       let wUnits = 0;
-      if (inMonth && !isSunday && remainingNonSunday > 0) {
+      if (inPeriod && !isSunday && remainingNonSunday > 0) {
         wUnits = 1;
         remainingNonSunday -= 1;
-      } else if (inMonth && isSunday && remainingSunday > 0) {
+      } else if (inPeriod && isSunday && remainingSunday > 0) {
         wUnits = 1;
         remainingSunday -= 1;
       }
@@ -1774,26 +1777,27 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                       const isSelected = p.id === selectedPeriodId;
                       const pYear = p.year || parseInt(p.periodKey?.split('-')[0], 10) || attendanceYear;
                       const pMonth = p.month || parseInt(p.periodKey?.split('-')[1]?.split('_')[0], 10) || attendanceMonth;
-                      const mKey = `${pYear}-${String(pMonth).padStart(2, '0')}`;
-                      const mDays = form.monthlyAttendance?.[mKey]?.days ?? worker?.monthlyAttendance?.[mKey]?.days;
-                      const hasMonthlyMap = mDays !== undefined;
+                      const monthlyMap = form.monthlyAttendance || worker?.monthlyAttendance;
+                      let hasMonthlyMap = false;
                       let periodDaysFromMonthly = 0;
                       let periodOtFromMonthly = 0;
-                      if (mDays && p.dates) {
+                      if (monthlyMap && p.dates) {
                         p.dates.forEach((dateStr) => {
-                          const parts = dateStr.split('/');
-                          const dayNum = parseInt(parts[0], 10);
-                          const itemMonth = parts.length > 1 ? parseInt(parts[1], 10) : pMonth;
-                          // Chỉ tính các ngày thuộc đúng tháng pMonth (tránh Tuần 6 30/11-06/12 lấy nhầm ngày 01..06 của tháng 11)
-                          if (itemMonth === pMonth && mDays[dayNum]) {
-                            const dRec = mDays[dayNum];
-                            if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+                          const resolved = resolveDateInPeriod(dateStr, pYear, pMonth);
+                          if (monthlyMap[resolved.monthKey]?.days !== undefined) {
+                            hasMonthlyMap = true;
+                          }
+                          const dRec = getMonthlyDayDetailForDate(monthlyMap, dateStr, pYear, pMonth, false);
+                          if (dRec) {
+                            if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE' && dRec.statusType !== 'OT_ONLY') {
                               periodDaysFromMonthly +=
                                 dRec.statusType === 'LATE' && !(Number(dRec.workUnits || 0) > 0)
                                   ? 1
                                   : Number(dRec.workUnits || 0);
                             }
-                            periodOtFromMonthly += Number(dRec.otHours || 0);
+                            if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+                              periodOtFromMonthly += Number(dRec.otHours || 0);
+                            }
                           }
                         });
                       }

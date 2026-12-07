@@ -174,6 +174,211 @@ const stripInternalAttendanceFlags = (rec: any): any => {
 };
 
 /**
+ * Chuẩn hóa bản đồ ngày công (key số nguyên 1..31) và tính lại chính xác tổng công + tổng OT.
+ */
+const recomputeMonthlyTotalsFromDaysMap = (daysMap: Record<string, any>) => {
+  const normalized: Record<number, any> = {};
+  let sumWork = 0;
+  let sumOt = 0;
+  Object.entries(daysMap || {}).forEach(([k, val]) => {
+    const dNum = Number(k);
+    if (!Number.isInteger(dNum) || dNum < 1 || dNum > 31 || !val || typeof val !== 'object') return;
+    const prev = normalized[dNum];
+    if (prev) {
+      const prevTs = prev.updatedAt ? new Date(prev.updatedAt).getTime() : 0;
+      const curTs = val.updatedAt ? new Date(val.updatedAt).getTime() : 0;
+      if (prevTs > curTs) return;
+    }
+    normalized[dNum] = { ...val, day: dNum };
+  });
+  Object.values(normalized).forEach((d: any) => {
+    const rawSt = d.statusType;
+    const u = Number(d.workUnits || 0);
+    const ot = Number(d.otHours || 0);
+    const st = rawSt === 'ABSENT' && ot > 0 ? 'OT_ONLY' : rawSt;
+    if (st === 'LATE') {
+      sumWork += u > 0 ? u : 1;
+      sumOt += ot;
+    } else if (st === 'OT_ONLY') {
+      sumOt += ot;
+    } else if (st !== 'ABSENT' && st !== 'LEAVE') {
+      if (u > 0) sumWork += u;
+      sumOt += ot;
+    }
+  });
+  return {
+    days: normalized,
+    totalWorkDays: Math.round(sumWork * 10) / 10,
+    totalOtHours: Math.round(sumOt * 10) / 10,
+  };
+};
+
+/**
+ * HỢP NHẤT CHẤM CÔNG AN TOÀN THEO TỪNG NGÀY (CHỐNG MẤT DATA TUYỆT ĐỐI GIỮA NHIỀU TAB / DI ĐỘNG / MÁY TÍNH):
+ * - KHÔNG BAO GIỜ để bản ghi cũ hoặc thiếu ngày (vd: máy A chỉ có ngày 17..21) ghi đè xóa mất các ngày đã chấm trên Cloud (vd: ngày 23..29)!
+ * - Chỉ xóa một ngày khi ngày đó nằm trong __deletedDays (người dùng thực sự bấm Xóa ngày đó)
+ *   hoặc xóa cả tháng khi có cờ __explicitClearMonth === true.
+ * - Khi cùng 1 ngày có dữ liệu ở cả 2 phía, ưu tiên bản có updatedAt mới hơn (hoặc bản đang trực tiếp lưu nếu cùng mốc thời gian).
+ */
+export const mergeDailyAttendanceRecordsSafe = (
+  cloudRec: any,
+  rawLocalRec: any,
+  options?: {
+    isTargetSaveMonth?: boolean;
+    preferLocalOnTie?: boolean;
+    defaultSubmittedBy?: string;
+  }
+): { record: any; didMerge: boolean } => {
+  const isTargetSaveMonth = Boolean(options?.isTargetSaveMonth);
+  const preferLocalOnTie = options?.preferLocalOnTie ?? true;
+  const explicitClear = Boolean(rawLocalRec?.__explicitClearMonth);
+  const deletedDays: number[] = Array.isArray(rawLocalRec?.__deletedDays)
+    ? rawLocalRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
+    : [];
+  const cleanLocal = stripInternalAttendanceFlags(rawLocalRec);
+  const cleanCloud = stripInternalAttendanceFlags(cloudRec);
+
+  const cloudTs = cleanCloud?.lastSubmittedAt ? new Date(cleanCloud.lastSubmittedAt).getTime() : 0;
+  const localTs = cleanLocal?.lastSubmittedAt ? new Date(cleanLocal.lastSubmittedAt).getTime() : 0;
+  const guaranteedNewerIso = new Date(
+    Math.max(Date.now(), cloudTs + 1000, localTs)
+  ).toISOString();
+
+  if (!cleanCloud) {
+    if (!cleanLocal) return { record: cleanLocal, didMerge: false };
+    return {
+      record: isTargetSaveMonth
+        ? {
+            ...cleanLocal,
+            lastSubmittedAt: new Date(Math.max(Date.now(), localTs)).toISOString(),
+          }
+        : cleanLocal,
+      didMerge: false,
+    };
+  }
+  if (!cleanLocal) {
+    return { record: cleanCloud, didMerge: false };
+  }
+
+  const cloudHasDays = isValidDailyAttendanceMap(cleanCloud.days);
+  const localHasDays = isValidDailyAttendanceMap(cleanLocal.days);
+  const cloudIsDefault =
+    cleanCloud.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+    cleanCloud.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
+  const localIsDefault =
+    cleanLocal.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
+    cleanLocal.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
+
+  // 1. Người dùng chủ động bấm "Xóa trắng tháng"
+  if (explicitClear) {
+    return {
+      record: {
+        ...cleanLocal,
+        days: {},
+        totalWorkDays: 0,
+        totalOtHours: 0,
+        lastSubmittedAt: guaranteedNewerIso,
+        submittedBy: cleanLocal.submittedBy || options?.defaultSubmittedBy || 'MANUAL_USER',
+      },
+      didMerge: true,
+    };
+  }
+
+  // 2. Nếu bản cục bộ chỉ là dấu mặc định cũ trong khi Cloud có chấm công thật -> giữ Cloud
+  if (!isTargetSaveMonth && localIsDefault && !cloudIsDefault && (cloudHasDays || Number(cleanCloud.totalWorkDays || 0) > 0)) {
+    return { record: cleanCloud, didMerge: false };
+  }
+
+  // 3. Nếu bản cục bộ trống nhưng Cloud có ngày công thật (và không phải xóa từng ngày hay xóa trắng) -> BẢO TOÀN CLOUD!
+  if (!localHasDays && cloudHasDays && deletedDays.length === 0) {
+    return { record: cleanCloud, didMerge: true };
+  }
+
+  // 4. Nếu Cloud không có ngày công thật -> dùng bản cục bộ
+  if (!cloudHasDays) {
+    const recomputed = localHasDays
+      ? recomputeMonthlyTotalsFromDaysMap(cleanLocal.days)
+      : { days: {}, totalWorkDays: Number(cleanLocal.totalWorkDays || 0), totalOtHours: Number(cleanLocal.totalOtHours || 0) };
+    return {
+      record: {
+        ...cleanLocal,
+        days: recomputed.days,
+        totalWorkDays: recomputed.totalWorkDays,
+        totalOtHours: recomputed.totalOtHours,
+        lastSubmittedAt: isTargetSaveMonth ? guaranteedNewerIso : cleanLocal.lastSubmittedAt || guaranteedNewerIso,
+      },
+      didMerge: false,
+    };
+  }
+
+  // 5. CẢ HAI PHÍA ĐỀU CÓ NGÀY CÔNG -> HỢP NHẤT AN TOÀN THEO TỪNG NGÀY (UNION + SO SÁNH UPDATEDAT TỪNG NGÀY)
+  const mergedDaysRaw: Record<number, any> = {};
+  const cloudNormalized = recomputeMonthlyTotalsFromDaysMap(cleanCloud.days).days;
+  const localNormalized = localHasDays ? recomputeMonthlyTotalsFromDaysMap(cleanLocal.days).days : {};
+
+  // Bước 5a: Giữ toàn bộ các ngày đang có trên Cloud
+  Object.entries(cloudNormalized).forEach(([dKey, cDay]) => {
+    mergedDaysRaw[Number(dKey)] = cDay;
+  });
+
+  // Bước 5b: Áp dụng các ngày từ bản cục bộ (so sánh updatedAt từng ngày để không bao giờ bản cũ đè bản mới)
+  const localMonthNewer = localTs > cloudTs + 500;
+  const cloudMonthNewer = cloudTs > localTs + 1500;
+  Object.entries(localNormalized).forEach(([dKey, lDay]) => {
+    const dNum = Number(dKey);
+    const cDay = mergedDaysRaw[dNum];
+    if (!cDay) {
+      mergedDaysRaw[dNum] = lDay;
+      return;
+    }
+    const cDayTs = cDay?.updatedAt ? new Date(cDay.updatedAt).getTime() : 0;
+    const lDayTs = lDay?.updatedAt ? new Date(lDay.updatedAt).getTime() : 0;
+
+    if (lDayTs > 0 && cDayTs > 0) {
+      if (lDayTs > cDayTs) {
+        mergedDaysRaw[dNum] = lDay;
+      } else if (lDayTs === cDayTs && (isTargetSaveMonth || preferLocalOnTie)) {
+        mergedDaysRaw[dNum] = lDay;
+      }
+      // Ngược lại cDayTs > lDayTs -> giữ bản mới hơn của Cloud!
+    } else if (lDayTs > 0 && cDayTs === 0) {
+      mergedDaysRaw[dNum] = lDay;
+    } else if (cDayTs > 0 && lDayTs === 0) {
+      if (isTargetSaveMonth && localMonthNewer) {
+        mergedDaysRaw[dNum] = lDay;
+      }
+    } else {
+      // Cả 2 ngày đều không có updatedAt từng ô -> so sánh mốc tháng
+      if (isTargetSaveMonth || localMonthNewer || (!cloudMonthNewer && preferLocalOnTie)) {
+        mergedDaysRaw[dNum] = lDay;
+      }
+    }
+  });
+
+  // Bước 5c: CHỈ xóa những ngày người dùng thực sự đã bấm Xóa (__deletedDays)
+  deletedDays.forEach((delD) => {
+    delete mergedDaysRaw[delD];
+  });
+
+  const finalTotals = recomputeMonthlyTotalsFromDaysMap(mergedDaysRaw);
+  const finalTs = Math.max(cloudTs, localTs, isTargetSaveMonth ? Date.now() : 0);
+
+  return {
+    record: {
+      ...cleanCloud,
+      ...cleanLocal,
+      days: finalTotals.days,
+      totalWorkDays: finalTotals.totalWorkDays,
+      totalOtHours: finalTotals.totalOtHours,
+      lastSubmittedAt: finalTs > 0 ? new Date(finalTs).toISOString() : guaranteedNewerIso,
+      submittedBy:
+        cleanLocal.submittedBy || cleanCloud.submittedBy || options?.defaultSubmittedBy || 'MANUAL_USER',
+    },
+    didMerge: true,
+  };
+};
+
+/**
  * Ghi an toàn danh sách bản ghi chấm công lên bảng attendance_records của Supabase:
  * - Khử trùng lặp theo (worker_code, year, month)
  * - Tự động chia lô (200 dòng/lượt) để không vượt quá giới hạn gói tin khi lưu nhiều tháng
@@ -853,7 +1058,7 @@ export const syncEmployeesToSupabase = async (
   employees: Employee[],
   periodCode?: string,
   options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
-): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
+): Promise<{ success: boolean; count: number; message: string; error?: string; mergedEmployees?: Employee[] }> => {
   const client = getSupabaseClient();
   if (!client) {
     return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
@@ -863,16 +1068,21 @@ export const syncEmployeesToSupabase = async (
   }
 
   try {
-    // 1. LUÔN tải đầy đủ employee_data + toàn bộ attendance_records (phân trang đầy đủ mọi tháng)
-    // để TUYỆT ĐỐI KHÔNG bao giờ ghi đè mất chấm công các tháng (vd: Tháng 12, Tháng 1...) vừa chấm từ thiết bị khác!
+    // 1. LUÔN tải đầy đủ employee_data + toàn bộ attendance_records (bao gồm attendance_data & updated_at)
+    // để hợp nhất theo từng ngày và TUYỆT ĐỐI KHÔNG bao giờ ghi đè mất chấm công từ thiết bị/tab khác!
     const existingByCode = new Map<string, { id: string; code?: string; employee_data?: Employee }>();
     const existingById = new Map<string, { id: string; code?: string; employee_data?: Employee }>();
     const existingAttMap = new Map<string, string>();
+    const cloudAttByWorker = new Map<string, any[]>();
     const duplicateEmpAttIds: string[] = [];
     try {
       const [empLookupRows, attLookupRows] = await Promise.all([
         fetchAllRowsPaginated(client, 'employees', 'id, code, employee_data'),
-        fetchAllRowsPaginated(client, 'attendance_records', 'id, worker_code, month, year, worker_type'),
+        fetchAllRowsPaginated(
+          client,
+          'attendance_records',
+          'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at'
+        ),
       ]);
       empLookupRows.forEach((row: any) => {
         if (row.code) existingByCode.set(String(row.code).trim(), row);
@@ -880,12 +1090,18 @@ export const syncEmployeesToSupabase = async (
       });
       attLookupRows.forEach((r: any) => {
         if (r.worker_code && r.year && r.month) {
-          const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
+          const wCode = String(r.worker_code).trim();
+          const key = `${wCode}_${Number(r.year)}_${Number(r.month)}`;
           const prevId = existingAttMap.get(key);
           if (prevId && prevId !== String(r.id)) {
             duplicateEmpAttIds.push(String(r.id));
           } else {
             existingAttMap.set(key, String(r.id));
+          }
+          if (!r.worker_type || r.worker_type === 'PERMANENT') {
+            const arr = cloudAttByWorker.get(wCode) || [];
+            arr.push(r);
+            cloudAttByWorker.set(wCode, arr);
           }
         }
       });
@@ -907,50 +1123,42 @@ export const syncEmployeesToSupabase = async (
         existingData &&
         normalizeEmpName(existingData.fullName) === normalizeEmpName(emp.fullName);
 
-      // Hợp nhất lịch sử chấm công cho TẤT CẢ các tháng (không phụ thuộc cứng tháng nào):
-      // Bảo toàn tuyệt đối chấm công thật đang có trên Cloud nếu máy hiện tại chưa có tháng đó hoặc chưa sửa tháng đó!
+      // Hợp nhất lịch sử chấm công cho TẤT CẢ các tháng (từ cả bảng employees VÀ bảng attendance_records):
+      // Bảo toàn tuyệt đối từng ngày công thật đang có trên Cloud — chỉ xóa ngày có trong __deletedDays hoặc __explicitClearMonth!
       const mergedMonthly: Record<string, any> = samePerson
         ? { ...(existingData?.monthlyAttendance || {}) }
         : {};
+      const cloudAttRows = cloudAttByWorker.get(empCode) || [];
+      cloudAttRows.forEach((att) => {
+        if (!isValidDailyAttendanceMap(att.attendance_data)) return;
+        const mNum = Number(att.month);
+        const yNum = Number(att.year);
+        const mKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+        const attAsRec = {
+          monthKey: mKey,
+          month: mNum,
+          year: yNum,
+          totalWorkDays: Number(att.total_work_days || 0),
+          totalOtHours: Number(att.total_ot_hours || 0),
+          days: att.attendance_data,
+          lastSubmittedAt: att.updated_at,
+          submittedBy: 'WORKER',
+        };
+        mergedMonthly[mKey] = mergeDailyAttendanceRecordsSafe(mergedMonthly[mKey], attAsRec, {
+          isTargetSaveMonth: false,
+          preferLocalOnTie: false,
+        }).record;
+      });
+
       Object.entries(emp.monthlyAttendance || {}).forEach(([mKey, rawMRec]) => {
         if (!rawMRec) return;
-        const mRec = stripInternalAttendanceFlags(rawMRec);
-        const explicitClear = Boolean((rawMRec as any).__explicitClearMonth);
+        const originalRaw = (rawEmp.monthlyAttendance?.[mKey] || rawMRec) as any;
         const oldRec = mergedMonthly[mKey];
-        const newIsDefault =
-          mRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
-          mRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
-        const newIsGenuine = isGenuineUserEmployeeAttendance(mRec);
-        const newHasDays = isValidDailyAttendanceMap(mRec.days);
-        if (!oldRec) {
-          mergedMonthly[mKey] = mRec;
-        } else {
-          const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
-          const oldIsGenuine = isGenuineUserEmployeeAttendance(oldRec);
-          const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
-          const newTs = mRec.lastSubmittedAt ? new Date(mRec.lastSubmittedAt).getTime() : 0;
-
-          if (explicitClear) {
-            mergedMonthly[mKey] = {
-              ...mRec,
-              submittedBy: mRec.submittedBy === 'WORKER' ? 'WORKER' : 'MANUAL_USER',
-              lastSubmittedAt: new Date(Math.max(Date.now(), oldTs + 1000)).toISOString(),
-            };
-          } else if (!newHasDays && oldHasDays && (newIsDefault || (!newTs && oldTs > 0) || (oldTs > newTs + 1500))) {
-            // Giữ lại ngày công thật trên Cloud nếu bản cục bộ trống và cũ hơn (chống máy tính khác ghi đè mất chấm công di động)
-            mergedMonthly[mKey] = oldRec;
-          } else if (oldHasDays && newHasDays && oldTs > newTs + 1500) {
-            mergedMonthly[mKey] = oldRec;
-          } else if (newIsGenuine || !newIsDefault) {
-            mergedMonthly[mKey] = {
-              ...mRec,
-              submittedBy: mRec.submittedBy === 'WORKER' ? 'WORKER' : 'MANUAL_USER',
-              lastSubmittedAt: mRec.lastSubmittedAt || new Date().toISOString(),
-            };
-          } else if (!oldIsGenuine) {
-            mergedMonthly[mKey] = mRec;
-          }
-        }
+        mergedMonthly[mKey] = mergeDailyAttendanceRecordsSafe(oldRec, originalRaw, {
+          isTargetSaveMonth: false,
+          preferLocalOnTie: true,
+          defaultSubmittedBy: 'MANUAL_USER',
+        }).record;
       });
 
       const nowStamp = Date.now();
@@ -1269,6 +1477,7 @@ export const syncEmployeesToSupabase = async (
       success: true,
       count: payload.length,
       message: `Đã đồng bộ ${payload.length} nhân viên chính thức lên Supabase.`,
+      mergedEmployees: payload.map((p) => p.employee_data),
     };
   } catch (e: any) {
     console.error('Sync employees exception:', e);
@@ -1397,25 +1606,36 @@ export const loadEmployeesFromSupabase = async (
             Number(att.total_ot_hours || 0) === 0 &&
             attTs > Math.max(existingTs, empUpdatedTs) + 1500;
 
-          if (attHasDays || attIsExplicitClear) {
-            // Không để bản ghi cũ trong attendance_records ghi đè dữ liệu mới hơn trong employee_data
-            const isNewerThanEmployeeRow =
-              !existingHasDays || !empUpdatedTs || attTs >= empUpdatedTs - 2000;
-            if (
-              !existingRec ||
-              (!existingHasDays && Number(existingRec.totalWorkDays || 0) === 0) ||
-              (attTs > 0 && attTs > existingTs + 1500 && isNewerThanEmployeeRow)
-            ) {
-              emp.monthlyAttendance[monthKey] = {
-                monthKey,
-                month: mNum,
-                year: yNum,
-                totalWorkDays: Number(att.total_work_days || 0),
-                totalOtHours: Number(att.total_ot_hours || 0),
-                days: attHasDays ? att.attendance_data : {},
-                lastSubmittedAt: att.updated_at,
-                submittedBy: existingRec?.submittedBy === 'MANUAL_USER' ? 'MANUAL_USER' : 'WORKER',
-              };
+          if (attIsExplicitClear) {
+            emp.monthlyAttendance[monthKey] = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: 0,
+              totalOtHours: 0,
+              days: {},
+              lastSubmittedAt: att.updated_at,
+              submittedBy: existingRec?.submittedBy === 'MANUAL_USER' ? 'MANUAL_USER' : 'WORKER',
+            };
+          } else if (attHasDays) {
+            const attAsRec = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: Number(att.total_work_days || 0),
+              totalOtHours: Number(att.total_ot_hours || 0),
+              days: att.attendance_data,
+              lastSubmittedAt: att.updated_at,
+              submittedBy: existingRec?.submittedBy === 'MANUAL_USER' ? 'MANUAL_USER' : 'WORKER',
+            };
+            if (!existingRec || (!existingHasDays && Number(existingRec.totalWorkDays || 0) === 0)) {
+              emp.monthlyAttendance[monthKey] = attAsRec;
+            } else if (existingHasDays) {
+              // Hợp nhất theo từng ngày giữa bảng employees và attendance_records để không bao giờ mất ngày nào!
+              emp.monthlyAttendance[monthKey] = mergeDailyAttendanceRecordsSafe(existingRec, attAsRec, {
+                isTargetSaveMonth: false,
+                preferLocalOnTie: attTs > existingTs,
+              }).record;
             }
           }
         });
@@ -1442,7 +1662,7 @@ export const syncSeasonalWorkersToSupabase = async (
   workers: SeasonalWorker[],
   periodCode?: string,
   options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean }
-): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
+): Promise<{ success: boolean; count: number; message: string; error?: string; mergedWorkers?: SeasonalWorker[] }> => {
   const client = getSupabaseClient();
   if (!client) {
     return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
@@ -1452,16 +1672,21 @@ export const syncSeasonalWorkersToSupabase = async (
   }
 
   try {
-    // 1. LUÔN tải đầy đủ worker_data + toàn bộ attendance_records (phân trang không giới hạn 1.000 dòng)
-    // để khi bấm "Lưu Data" trên máy tính KHÔNG BAO GIỜ ghi đè mất chấm công Tháng 12 hoặc bất kỳ tháng nào vừa chấm từ di động!
+    // 1. LUÔN tải đầy đủ worker_data + toàn bộ attendance_records (bao gồm attendance_data & updated_at)
+    // để hợp nhất AN TOÀN THEO TỪNG NGÀY, TUYỆT ĐỐI KHÔNG BAO GIỜ ghi đè mất chấm công từ máy tính / tab / di động khác!
     const existingByCode = new Map<string, { id: string; code: string; worker_data?: SeasonalWorker }>();
     const existingById = new Map<string, { id: string; code: string; worker_data?: SeasonalWorker }>();
     const existingAttMap = new Map<string, string>();
+    const cloudSeaAttByWorker = new Map<string, any[]>();
     const duplicateSeaAttIds: string[] = [];
     try {
       const [seaLookupRows, attLookupRows] = await Promise.all([
         fetchAllRowsPaginated(client, 'seasonal_workers', 'id, code, worker_data'),
-        fetchAllRowsPaginated(client, 'attendance_records', 'id, worker_code, month, year, worker_type'),
+        fetchAllRowsPaginated(
+          client,
+          'attendance_records',
+          'id, worker_code, month, year, worker_type, total_work_days, total_ot_hours, attendance_data, updated_at'
+        ),
       ]);
       seaLookupRows.forEach((row: any) => {
         if (row.code) existingByCode.set(String(row.code).trim(), row);
@@ -1469,12 +1694,18 @@ export const syncSeasonalWorkersToSupabase = async (
       });
       attLookupRows.forEach((r: any) => {
         if (r.worker_code && r.year && r.month) {
-          const key = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
+          const wCode = String(r.worker_code).trim();
+          const key = `${wCode}_${Number(r.year)}_${Number(r.month)}`;
           const prevId = existingAttMap.get(key);
           if (prevId && prevId !== String(r.id)) {
             duplicateSeaAttIds.push(String(r.id));
           } else {
             existingAttMap.set(key, String(r.id));
+          }
+          if (!r.worker_type || r.worker_type === 'SEASONAL') {
+            const arr = cloudSeaAttByWorker.get(wCode) || [];
+            arr.push(r);
+            cloudSeaAttByWorker.set(wCode, arr);
           }
         }
       });
@@ -1559,50 +1790,48 @@ export const syncSeasonalWorkersToSupabase = async (
         return '';
       })();
 
-      // Hợp nhất lịch sử chấm công cho TOÀN BỘ các tháng giữa Cloud và máy hiện tại:
-      // Bảo toàn tuyệt đối chấm công thật đang có trên Cloud nếu máy hiện tại chưa có tháng đó hoặc chưa sửa tháng đó!
+      // Hợp nhất lịch sử chấm công cho TOÀN BỘ các tháng từ cả seasonal_workers + attendance_records + máy hiện tại THEO TỪNG NGÀY:
+      // Bảo toàn tuyệt đối mọi ngày công thật đã lưu trên Cloud — không bao giờ làm mất ngày công của tuần khác / thiết bị khác!
       const cleanedExisting =
         samePerson && existingData ? materializeSeasonalMonthlyAttendance(existingData) : undefined;
       const cleanedLocal = materializeSeasonalMonthlyAttendance(w);
       const mergedMonthlyAttendance: Record<string, any> = {
         ...(cleanedExisting?.monthlyAttendance || {}),
       };
+      if (w.payrollCycleType !== 'TEAM') {
+        const cloudAttRows = cloudSeaAttByWorker.get(workerCode) || [];
+        cloudAttRows.forEach((att) => {
+          if (isPhantomAutoSeasonalRecord(att) || !isValidDailyAttendanceMap(att.attendance_data)) return;
+          const mNum = Number(att.month);
+          const yNum = Number(att.year);
+          const mKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+          const attAsRec = {
+            monthKey: mKey,
+            month: mNum,
+            year: yNum,
+            totalWorkDays: Number(att.total_work_days || 0),
+            totalOtHours: Number(att.total_ot_hours || 0),
+            days: att.attendance_data,
+            lastSubmittedAt: att.updated_at,
+            submittedBy: 'WORKER',
+          };
+          mergedMonthlyAttendance[mKey] = mergeDailyAttendanceRecordsSafe(
+            mergedMonthlyAttendance[mKey],
+            attAsRec,
+            { isTargetSaveMonth: false, preferLocalOnTie: false }
+          ).record;
+        });
+      }
+
       Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, rawNewRec]) => {
         if (!rawNewRec) return;
         const originalRaw = (w.monthlyAttendance?.[mKey] || rawNewRec) as any;
-        const explicitClear = Boolean(originalRaw?.__explicitClearMonth);
-        const newRec = stripInternalAttendanceFlags(rawNewRec);
         const oldRec = mergedMonthlyAttendance[mKey];
-        if (!oldRec) {
-          mergedMonthlyAttendance[mKey] = newRec;
-        } else {
-          const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
-          const newHasDays = isValidDailyAttendanceMap(newRec.days);
-          const oldIsDefault =
-            oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
-            oldRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
-          const newIsDefault =
-            newRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
-            newRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
-          const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
-          const newTs = newRec.lastSubmittedAt ? new Date(newRec.lastSubmittedAt).getTime() : 0;
-
-          if (explicitClear) {
-            mergedMonthlyAttendance[mKey] = {
-              ...newRec,
-              lastSubmittedAt: new Date(Math.max(Date.now(), oldTs + 1000)).toISOString(),
-            };
-          } else if (newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
-            mergedMonthlyAttendance[mKey] = oldRec;
-          } else if (!newHasDays && oldHasDays && (newTs === 0 || oldTs > newTs + 1500)) {
-            // Không để tháng trống/cũ từ máy tính ghi đè mất ngày công thật trên Cloud!
-            mergedMonthlyAttendance[mKey] = oldRec;
-          } else if (oldHasDays && newHasDays && oldTs > newTs + 1500) {
-            mergedMonthlyAttendance[mKey] = oldRec;
-          } else {
-            mergedMonthlyAttendance[mKey] = newRec;
-          }
-        }
+        mergedMonthlyAttendance[mKey] = mergeDailyAttendanceRecordsSafe(oldRec, originalRaw, {
+          isTargetSaveMonth: false,
+          preferLocalOnTie: true,
+          defaultSubmittedBy: 'MANUAL_USER',
+        }).record;
       });
 
       const archivedExistingPeriods = archiveTeamVouchersInPeriodRecords(
@@ -1939,6 +2168,7 @@ export const syncSeasonalWorkersToSupabase = async (
       success: true,
       count: payload.length,
       message: `Đã đồng bộ ${payload.length} công nhân thời vụ và toàn bộ chấm công lên Supabase.`,
+      mergedWorkers: materializedWorkers,
     };
   } catch (e: any) {
     console.error('Sync seasonal_workers exception:', e);
@@ -2342,25 +2572,36 @@ export const loadSeasonalWorkersFromSupabase = async (
             attOtHours === 0 &&
             attTs > Math.max(existingTs, workerUpdatedTs) + 1500;
 
-          if (attHasValidDays || attIsExplicitClear) {
-            // Không bao giờ để bản ghi cũ trong attendance_records ghi đè mất các ngày công mới chấm và lưu trong seasonal_workers.worker_data!
-            const isNewerThanWorkerRow =
-              !existingHasValidDays || !workerUpdatedTs || attTs >= workerUpdatedTs - 2000;
-            if (
-              !existingRec ||
-              (!existingHasValidDays && Number(existingRec.totalWorkDays || 0) === 0) ||
-              (attTs > 0 && attTs > existingTs + 1500 && isNewerThanWorkerRow)
-            ) {
-              w.monthlyAttendance[monthKey] = {
-                monthKey,
-                month: mNum,
-                year: yNum,
-                totalWorkDays: attWorkDays,
-                totalOtHours: attOtHours,
-                days: attHasValidDays ? att.attendance_data : {},
-                lastSubmittedAt: att.updated_at,
-                submittedBy: 'WORKER',
-              };
+          if (attIsExplicitClear) {
+            w.monthlyAttendance[monthKey] = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: 0,
+              totalOtHours: 0,
+              days: {},
+              lastSubmittedAt: att.updated_at,
+              submittedBy: 'WORKER',
+            };
+          } else if (attHasValidDays) {
+            const attAsRec = {
+              monthKey,
+              month: mNum,
+              year: yNum,
+              totalWorkDays: attWorkDays,
+              totalOtHours: attOtHours,
+              days: att.attendance_data,
+              lastSubmittedAt: att.updated_at,
+              submittedBy: 'WORKER',
+            };
+            if (!existingRec || (!existingHasValidDays && Number(existingRec.totalWorkDays || 0) === 0)) {
+              w.monthlyAttendance[monthKey] = attAsRec;
+            } else if (existingHasValidDays) {
+              // Hợp nhất theo từng ngày giữa seasonal_workers và attendance_records để TUYỆT ĐỐI KHÔNG bao giờ mất ngày công nào!
+              w.monthlyAttendance[monthKey] = mergeDailyAttendanceRecordsSafe(existingRec, attAsRec, {
+                isTargetSaveMonth: false,
+                preferLocalOnTie: attTs > existingTs,
+              }).record;
             }
           }
         });
@@ -3163,7 +3404,7 @@ const singleWorkerSyncLocks = new Map<string, Promise<any>>();
 export const syncSingleSeasonalWorkerToSupabase = async (
   worker: SeasonalWorker,
   periodCode?: string
-): Promise<{ success: boolean; message: string; error?: string }> => {
+): Promise<{ success: boolean; message: string; error?: string; mergedWorker?: SeasonalWorker }> => {
   const lockKey = String(worker.code || worker.id || 'DEFAULT').trim();
   const prevLock = singleWorkerSyncLocks.get(lockKey) || Promise.resolve();
   const nextPromise = prevLock
@@ -3176,7 +3417,7 @@ export const syncSingleSeasonalWorkerToSupabase = async (
 const executeSyncSingleSeasonalWorkerToSupabase = async (
   worker: SeasonalWorker,
   periodCode?: string
-): Promise<{ success: boolean; message: string; error?: string }> => {
+): Promise<{ success: boolean; message: string; error?: string; mergedWorker?: SeasonalWorker }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, message: 'Chưa cấu hình Supabase Client.' };
 
@@ -3184,10 +3425,12 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     const workerCode = String(worker.code || worker.id).trim();
     let existingRowId: string | null = null;
     let existingWorkerData: SeasonalWorker | null = null;
+    const existingWorkerAttMap = new Map<string, string>();
+    let existingWorkerAttRows: any[] = [];
 
-    // 1. Tìm bản ghi hiện có trong bảng seasonal_workers theo CODE hoặc ID (chạy song song 1 lượt để tiết kiệm thời gian)
+    // 1. Tìm bản ghi hiện có trong bảng seasonal_workers + attendance_records (chạy song song 1 lượt để không bao giờ mất ngày từ bảng còn lại!)
     try {
-      const [codeRes, idRes] = await Promise.all([
+      const [codeRes, idRes, attRes] = await Promise.all([
         client
           .from('seasonal_workers')
           .select('id, code, worker_data')
@@ -3199,6 +3442,12 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
               .select('id, code, worker_data')
               .eq('id', String(worker.id))
               .limit(1)
+          : Promise.resolve({ data: null }),
+        worker.payrollCycleType !== 'TEAM'
+          ? client
+              .from('attendance_records')
+              .select('id, month, year, total_work_days, total_ot_hours, attendance_data, updated_at, worker_type')
+              .eq('worker_code', workerCode)
           : Promise.resolve({ data: null }),
       ]);
 
@@ -3219,6 +3468,20 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
           existingWorkerData = (idMatches[0].worker_data as SeasonalWorker) || null;
         }
       }
+
+      if (Array.isArray(attRes.data)) {
+        existingWorkerAttRows = attRes.data.filter(
+          (r: any) => !r.worker_type || r.worker_type === 'SEASONAL'
+        );
+        existingWorkerAttRows.forEach((r: any) => {
+          if (r?.id && r?.year && r?.month) {
+            const k = `${Number(r.year)}_${Number(r.month)}`;
+            if (!existingWorkerAttMap.has(k)) {
+              existingWorkerAttMap.set(k, String(r.id));
+            }
+          }
+        });
+      }
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup worker error:', lookupErr);
     }
@@ -3228,9 +3491,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       existingWorkerData &&
       normalizeEmpName(existingWorkerData.fullName) === normalizeEmpName(worker.fullName);
 
-    // Hợp nhất dữ liệu chấm công cho TOÀN BỘ các tháng:
-    // - Tháng đang trực tiếp bấm "Lưu Data" (targetMonthKey từ periodCode) LUÔN được nâng dấu thời gian vượt trên đồng hồ lệch (clock skew) để KHÔNG BAO GIỜ bị bản ghi cũ trên Cloud bỏ qua!
-    // - Không bao giờ làm mất các tháng/kỳ đã chấm trước đó.
+    // Hợp nhất dữ liệu chấm công AN TOÀN THEO TỪNG NGÀY cho TOÀN BỘ các tháng (từ seasonal_workers + attendance_records + bản đang lưu):
     const targetMonthKey = parsePeriodCodeToMonthKey(periodCode);
     const cleanedExisting =
       samePerson && existingWorkerData
@@ -3240,101 +3501,44 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     const mergedMonthlyAttendance: Record<string, any> = {
       ...(cleanedExisting?.monthlyAttendance || {}),
     };
+    if (worker.payrollCycleType !== 'TEAM') {
+      existingWorkerAttRows.forEach((att) => {
+        if (isPhantomAutoSeasonalRecord(att) || !isValidDailyAttendanceMap(att.attendance_data)) return;
+        const mNum = Number(att.month);
+        const yNum = Number(att.year);
+        const mKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+        const attAsRec = {
+          monthKey: mKey,
+          month: mNum,
+          year: yNum,
+          totalWorkDays: Number(att.total_work_days || 0),
+          totalOtHours: Number(att.total_ot_hours || 0),
+          days: att.attendance_data,
+          lastSubmittedAt: att.updated_at,
+          submittedBy: 'WORKER',
+        };
+        mergedMonthlyAttendance[mKey] = mergeDailyAttendanceRecordsSafe(
+          mergedMonthlyAttendance[mKey],
+          attAsRec,
+          { isTargetSaveMonth: false, preferLocalOnTie: false }
+        ).record;
+      });
+    }
+
     let didDayLevelMerge = false;
     Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, newRec]) => {
       if (!newRec) return;
       const oldRec = mergedMonthlyAttendance[mKey];
       const rawNewRec = (worker.monthlyAttendance?.[mKey] || newRec) as any;
-      const explicitClear = Boolean(rawNewRec?.__explicitClearMonth);
-      const isSingleDayUpdate = Boolean(rawNewRec?.__singleDayUpdate);
       const isTargetSaveMonth = Boolean(targetMonthKey && mKey === targetMonthKey);
-      const deletedDays: number[] = Array.isArray(rawNewRec?.__deletedDays)
-        ? rawNewRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
-        : [];
-      // Loại bỏ cờ nội bộ trước khi ghi JSONB lên Supabase
-      const cleanNewRec: any = stripInternalAttendanceFlags(newRec);
-
-      if (!oldRec) {
-        if (isTargetSaveMonth) {
-          cleanNewRec.lastSubmittedAt = new Date(
-            Math.max(Date.now(), cleanNewRec.lastSubmittedAt ? new Date(cleanNewRec.lastSubmittedAt).getTime() : 0)
-          ).toISOString();
-        }
-        mergedMonthlyAttendance[mKey] = cleanNewRec;
-      } else {
-        const oldHasDays = isValidDailyAttendanceMap(oldRec.days);
-        const newHasDays = isValidDailyAttendanceMap(cleanNewRec.days);
-        const oldIsDefault =
-          oldRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
-          oldRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
-        const newIsDefault =
-          cleanNewRec.lastSubmittedAt === '2026-09-01T00:00:00.000Z' ||
-          cleanNewRec.lastSubmittedAt === '2026-10-01T00:00:00.000Z';
-        const oldTs = oldRec.lastSubmittedAt ? new Date(oldRec.lastSubmittedAt).getTime() : 0;
-        const newTs = cleanNewRec.lastSubmittedAt ? new Date(cleanNewRec.lastSubmittedAt).getTime() : 0;
-        const oldDayCount = oldHasDays ? Object.keys(oldRec.days || {}).length : 0;
-        const newDayCount = newHasDays ? Object.keys(cleanNewRec.days || {}).length : 0;
-        const guaranteedNewerIso = new Date(Math.max(Date.now(), oldTs + 1000, newTs)).toISOString();
-
-        if (!isTargetSaveMonth && newIsDefault && !oldIsDefault && (oldHasDays || Number(oldRec.totalWorkDays || 0) > 0)) {
-          mergedMonthlyAttendance[mKey] = oldRec;
-        } else if (explicitClear) {
-          mergedMonthlyAttendance[mKey] = {
-            ...cleanNewRec,
-            days: {},
-            totalWorkDays: 0,
-            totalOtHours: 0,
-            lastSubmittedAt: guaranteedNewerIso,
-          };
-        } else if (
-          oldHasDays &&
-          !explicitClear &&
-          (cleanNewRec.submittedBy === 'WORKER' || isSingleDayUpdate) &&
-          (deletedDays.length > 0 || newDayCount < oldDayCount || isSingleDayUpdate)
-        ) {
-          // CHỐNG MẤT NGÀY CÔNG KHI CHẤM 1 NGÀY (VD: NGÀY 28) TRÊN ĐIỆN THOẠI HOẶC MÁY TÍNH:
-          // Hợp nhất theo từng ngày: giữ toàn bộ ngày đã chấm trên Cloud, đè các ngày mới chấm, chỉ xóa các ngày thực sự bấm Xóa!
-          const mergedDays: Record<number, any> = {
-            ...(oldRec.days || {}),
-            ...(cleanNewRec.days || {}),
-          };
-          deletedDays.forEach((delD) => {
-            delete mergedDays[delD];
-            delete (mergedDays as any)[String(delD)];
-          });
-          let sumWork = 0;
-          let sumOt = 0;
-          Object.values(mergedDays).forEach((d: any) => {
-            if (!d) return;
-            const st = d.statusType;
-            const u = Number(d.workUnits || 0);
-            if (st === 'LATE') sumWork += u > 0 ? u : 1;
-            else if (st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY' && u > 0) sumWork += u;
-            if (st !== 'ABSENT' && st !== 'LEAVE') sumOt += Number(d.otHours || 0);
-          });
-          didDayLevelMerge = true;
-          mergedMonthlyAttendance[mKey] = {
-            ...cleanNewRec,
-            days: mergedDays,
-            totalWorkDays: Math.round(sumWork * 10) / 10,
-            totalOtHours: Math.round(sumOt * 10) / 10,
-            lastSubmittedAt: isTargetSaveMonth ? guaranteedNewerIso : cleanNewRec.lastSubmittedAt || guaranteedNewerIso,
-          };
-        } else if (isTargetSaveMonth) {
-          // Tháng đang trực tiếp bấm "Lưu Data" LUÔN chiến thắng (chống lỗi đồng hồ thiết bị chạy chậm hơn Cloud làm mất chấm công!)
-          mergedMonthlyAttendance[mKey] = {
-            ...cleanNewRec,
-            lastSubmittedAt: guaranteedNewerIso,
-          };
-        } else if (!newIsDefault && oldIsDefault) {
-          mergedMonthlyAttendance[mKey] = cleanNewRec;
-        } else if (!newHasDays && oldHasDays && (newTs === 0 || oldTs > newTs + 1500)) {
-          mergedMonthlyAttendance[mKey] = oldRec;
-        } else if (newTs > 0 && oldTs > 0) {
-          mergedMonthlyAttendance[mKey] = newTs >= oldTs ? cleanNewRec : oldRec;
-        } else {
-          mergedMonthlyAttendance[mKey] = cleanNewRec;
-        }
+      const mergeRes = mergeDailyAttendanceRecordsSafe(oldRec, rawNewRec, {
+        isTargetSaveMonth,
+        preferLocalOnTie: true,
+        defaultSubmittedBy: rawNewRec?.submittedBy || 'MANUAL_USER',
+      });
+      mergedMonthlyAttendance[mKey] = mergeRes.record;
+      if (mergeRes.didMerge) {
+        didDayLevelMerge = true;
       }
     });
 
@@ -3636,24 +3840,6 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
 
     // 2. Đồng bộ chi tiết ngày công vào bảng attendance_records trên Supabase (tái sử dụng đúng ID cũ của công nhân này để UPDATE an toàn cho mọi tháng!)
     if (mergedWorker.monthlyAttendance && mergedWorker.payrollCycleType !== 'TEAM') {
-      const existingWorkerAttMap = new Map<string, string>();
-      try {
-        const { data: existingWorkerAtts } = await client
-          .from('attendance_records')
-          .select('id, month, year')
-          .eq('worker_code', workerCode);
-        if (Array.isArray(existingWorkerAtts)) {
-          existingWorkerAtts.forEach((r: any) => {
-            if (r?.id && r?.year && r?.month) {
-              const k = `${Number(r.year)}_${Number(r.month)}`;
-              if (!existingWorkerAttMap.has(k)) {
-                existingWorkerAttMap.set(k, String(r.id));
-              }
-            }
-          });
-        }
-      } catch {}
-
       const attBatch: any[] = [];
       Object.entries(mergedWorker.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
         const my = extractMonthYearFromKeyOrRec(mKey, mRec);
@@ -3695,7 +3881,11 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       localStorage.setItem('supabase_last_synced_at', nowSaveIso);
     } catch {}
     notifyCloudSyncInstant(['seasonal_workers'], true);
-    return { success: true, message: 'Đã lưu công nhân thời vụ lên Supabase.' };
+    return {
+      success: true,
+      message: 'Đã lưu công nhân thời vụ lên Supabase.',
+      mergedWorker,
+    };
   } catch (e: any) {
     console.error('[Supabase Sync] syncSingleSeasonalWorker exception:', e);
     return { success: false, message: e.message || String(e), error: e.message };
@@ -3831,7 +4021,7 @@ export const clearAllSeasonalWorkersFromSupabase = async (
 export const syncSingleEmployeeToSupabase = async (
   employee: Employee,
   periodCode?: string
-): Promise<{ success: boolean; message: string; error?: string }> => {
+): Promise<{ success: boolean; message: string; error?: string; mergedEmployee?: Employee }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, message: 'Chưa cấu hình Supabase Client.' };
 
@@ -3839,26 +4029,47 @@ export const syncSingleEmployeeToSupabase = async (
     const empCode = String(employee.code || employee.id).trim();
     let existingRowId: string | null = null;
     let existingEmpData: Employee | null = null;
+    const existingEmpAttMap = new Map<string, string>();
+    let existingEmpAttRows: any[] = [];
 
     try {
-      const { data: codeMatches } = await client
-        .from('employees')
-        .select('id, code, employee_data')
-        .eq('code', empCode)
-        .limit(1);
-      if (codeMatches && codeMatches.length > 0) {
-        existingRowId = codeMatches[0].id;
-        existingEmpData = codeMatches[0].employee_data as Employee;
-      } else if (employee.id) {
-        const { data: idMatches } = await client
+      const [codeRes, idRes, attRes] = await Promise.all([
+        client
           .from('employees')
           .select('id, code, employee_data')
-          .eq('id', String(employee.id))
-          .limit(1);
-        if (idMatches && idMatches.length > 0) {
-          existingRowId = idMatches[0].id;
-          existingEmpData = idMatches[0].employee_data as Employee;
-        }
+          .eq('code', empCode)
+          .limit(1),
+        employee.id && String(employee.id) !== empCode
+          ? client
+              .from('employees')
+              .select('id, code, employee_data')
+              .eq('id', String(employee.id))
+              .limit(1)
+          : Promise.resolve({ data: null }),
+        client
+          .from('attendance_records')
+          .select('id, month, year, total_work_days, total_ot_hours, attendance_data, updated_at, worker_type')
+          .eq('worker_code', empCode),
+      ]);
+      if (codeRes.data && codeRes.data.length > 0) {
+        existingRowId = codeRes.data[0].id;
+        existingEmpData = codeRes.data[0].employee_data as Employee;
+      } else if (idRes.data && idRes.data.length > 0) {
+        existingRowId = idRes.data[0].id;
+        existingEmpData = idRes.data[0].employee_data as Employee;
+      }
+      if (Array.isArray(attRes.data)) {
+        existingEmpAttRows = attRes.data.filter(
+          (r: any) => !r.worker_type || r.worker_type === 'PERMANENT'
+        );
+        existingEmpAttRows.forEach((r: any) => {
+          if (r?.id && r?.year && r?.month) {
+            const k = `${Number(r.year)}_${Number(r.month)}`;
+            if (!existingEmpAttMap.has(k)) {
+              existingEmpAttMap.set(k, String(r.id));
+            }
+          }
+        });
       }
     } catch {}
 
@@ -3883,32 +4094,36 @@ export const syncSingleEmployeeToSupabase = async (
     const mergedMonthly: Record<string, any> = samePerson
       ? { ...(cleanedExisting?.monthlyAttendance || {}) }
       : {};
+    existingEmpAttRows.forEach((att) => {
+      if (!isValidDailyAttendanceMap(att.attendance_data)) return;
+      const mNum = Number(att.month);
+      const yNum = Number(att.year);
+      const mKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
+      const attAsRec = {
+        monthKey: mKey,
+        month: mNum,
+        year: yNum,
+        totalWorkDays: Number(att.total_work_days || 0),
+        totalOtHours: Number(att.total_ot_hours || 0),
+        days: att.attendance_data,
+        lastSubmittedAt: att.updated_at,
+        submittedBy: 'WORKER',
+      };
+      mergedMonthly[mKey] = mergeDailyAttendanceRecordsSafe(mergedMonthly[mKey], attAsRec, {
+        isTargetSaveMonth: false,
+        preferLocalOnTie: false,
+      }).record;
+    });
+
     Object.entries(cleanedLocal.monthlyAttendance || {}).forEach(([mKey, rawLocalRec]: [string, any]) => {
       if (!rawLocalRec) return;
-      const localRec = stripInternalAttendanceFlags(rawLocalRec);
+      const originalRaw = (employee.monthlyAttendance?.[mKey] || rawLocalRec) as any;
       const isTargetSaveMonth = Boolean(targetEmpMonthKey && mKey === targetEmpMonthKey);
-      const existingRec = mergedMonthly[mKey];
-      if (!existingRec) {
-        mergedMonthly[mKey] = isTargetSaveMonth
-          ? {
-              ...localRec,
-              lastSubmittedAt: new Date(
-                Math.max(Date.now(), localRec.lastSubmittedAt ? new Date(localRec.lastSubmittedAt).getTime() : 0)
-              ).toISOString(),
-            }
-          : localRec;
-        return;
-      }
-      const exTs = existingRec.lastSubmittedAt ? new Date(existingRec.lastSubmittedAt).getTime() : 0;
-      const locTs = localRec.lastSubmittedAt ? new Date(localRec.lastSubmittedAt).getTime() : 0;
-      if (isTargetSaveMonth) {
-        mergedMonthly[mKey] = {
-          ...localRec,
-          lastSubmittedAt: new Date(Math.max(Date.now(), exTs + 1000, locTs)).toISOString(),
-        };
-      } else if (locTs >= exTs || isGenuineUserEmployeeAttendance(localRec)) {
-        mergedMonthly[mKey] = localRec;
-      }
+      mergedMonthly[mKey] = mergeDailyAttendanceRecordsSafe(mergedMonthly[mKey], originalRaw, {
+        isTargetSaveMonth,
+        preferLocalOnTie: true,
+        defaultSubmittedBy: originalRaw?.submittedBy || 'MANUAL_USER',
+      }).record;
     });
 
     const mergedEmployee: Employee = sanitizeEmployeeMonthlyAttendance({
@@ -4041,24 +4256,6 @@ export const syncSingleEmployeeToSupabase = async (
     }
 
     if (mergedEmployee.monthlyAttendance) {
-      const existingEmpAttMap = new Map<string, string>();
-      try {
-        const { data: existingEmpAtts } = await client
-          .from('attendance_records')
-          .select('id, month, year')
-          .eq('worker_code', empCode);
-        if (Array.isArray(existingEmpAtts)) {
-          existingEmpAtts.forEach((r: any) => {
-            if (r?.id && r?.year && r?.month) {
-              const k = `${Number(r.year)}_${Number(r.month)}`;
-              if (!existingEmpAttMap.has(k)) {
-                existingEmpAttMap.set(k, String(r.id));
-              }
-            }
-          });
-        }
-      } catch {}
-
       const attBatch: any[] = [];
       Object.entries(mergedEmployee.monthlyAttendance).forEach(([mKey, mRec]: [string, any]) => {
         const my = extractMonthYearFromKeyOrRec(mKey, mRec);
@@ -4092,7 +4289,11 @@ export const syncSingleEmployeeToSupabase = async (
 
     localStorage.setItem('supabase_last_synced_at', new Date().toISOString());
     notifyCloudSyncInstant(['employees'], true);
-    return { success: true, message: 'Đã lưu nhân viên lên Supabase.' };
+    return {
+      success: true,
+      message: 'Đã lưu nhân viên lên Supabase.',
+      mergedEmployee,
+    };
   } catch (e: any) {
     return { success: false, message: e.message || String(e), error: e.message };
   }

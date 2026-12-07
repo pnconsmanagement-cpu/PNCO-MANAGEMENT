@@ -53,6 +53,7 @@ import {
   autoApplyUrlConfig,
   getLastSyncedTime,
   isValidDailyAttendanceMap,
+  mergeDailyAttendanceRecordsSafe,
   materializeSeasonalMonthlyAttendance,
   scanRecoverableSupabaseHistory,
   recoverMissingAttendanceFromLocalCacheAndCloud,
@@ -932,6 +933,10 @@ export default function App() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveToastMessage, setSaveToastMessage] = useState<string | null>(null);
   const hasUnsavedChangesRef = useRef(false);
+  const DIRTY_LOCAL_STORAGE_KEY = 'pncons_has_unsaved_local_v1';
+  const dirtySeasonalCodesRef = useRef<Set<string>>(new Set());
+  const dirtyEmployeeCodesRef = useRef<Set<string>>(new Set());
+  const dirtyOtherTablesRef = useRef<boolean>(false);
 
   useEffect(() => {
     const onCfgChange = () => setSupabaseConfigVersion((v) => v + 1);
@@ -966,10 +971,49 @@ export default function App() {
     resetDeleted: false,
   });
 
-  const markUnsaved = () => {
+  const markUnsaved = (scope: 'SEASONAL' | 'EMPLOYEE' | 'OTHER' = 'OTHER', key?: string) => {
     lastLocalEditAtRef.current = Date.now();
     hasUnsavedChangesRef.current = true;
     setHasUnsavedChanges(true);
+    try {
+      localStorage.setItem(DIRTY_LOCAL_STORAGE_KEY, String(Date.now()));
+    } catch {}
+    if (scope === 'SEASONAL' && key) {
+      dirtySeasonalCodesRef.current.add(String(key).trim());
+    } else if (scope === 'EMPLOYEE' && key) {
+      dirtyEmployeeCodesRef.current.add(String(key).trim());
+    } else {
+      dirtyOtherTablesRef.current = true;
+    }
+  };
+
+  const clearUnsavedIfClean = () => {
+    const isClean =
+      dirtySeasonalCodesRef.current.size === 0 &&
+      dirtyEmployeeCodesRef.current.size === 0 &&
+      !dirtyOtherTablesRef.current &&
+      pendingDeletedSeaRef.current.ids.length === 0 &&
+      pendingDeletedSeaRef.current.codes.length === 0 &&
+      !pendingDeletedSeaRef.current.clearAll &&
+      pendingDeletedEmpRef.current.items.length === 0;
+    if (isClean) {
+      hasUnsavedChangesRef.current = false;
+      setHasUnsavedChanges(false);
+      try {
+        localStorage.removeItem(DIRTY_LOCAL_STORAGE_KEY);
+      } catch {}
+    }
+  };
+
+  const clearAllDirtyTracking = () => {
+    dirtySeasonalCodesRef.current.clear();
+    dirtyEmployeeCodesRef.current.clear();
+    dirtyOtherTablesRef.current = false;
+    hasUnsavedChangesRef.current = false;
+    setHasUnsavedChanges(false);
+    try {
+      localStorage.removeItem(DIRTY_LOCAL_STORAGE_KEY);
+    } catch {}
   };
 
   // Cảnh báo nếu người dùng đóng trình duyệt hoặc F5 khi đang có dữ liệu nhập chưa nhấn nút "Lưu Data"
@@ -1981,7 +2025,7 @@ export default function App() {
         : latestConfig;
 
       const appliedEmpFromCloud = Boolean(cloudEmp && cloudEmp.length > 0);
-      const appliedEmp = appliedEmpFromCloud
+      let appliedEmp = appliedEmpFromCloud
         ? formatAuthoritativeEmployeesFromRemote(
             cloudEmp!,
             curM,
@@ -2001,6 +2045,104 @@ export default function App() {
       let appliedSea = appliedSeaFromCloud
         ? formatAuthoritativeSeasonalFromRemote(cloudSea!, curM, curY)
         : latestSeasonal;
+
+      // BẢO VỆ CHỐNG MẤT CHẤM CÔNG KHI F5 / TẢI LẠI TRANG TRƯỚC KHI ĐỒNG BỘ CLOUD XONG:
+      // Nếu phiên trước có sửa dữ liệu chưa kịp đẩy lên Cloud (còn cờ DIRTY_LOCAL_STORAGE_KEY),
+      // tiến hành GỘP THEO TỪNG NGÀY giữa localStorage và Cloud để tuyệt đối không làm mất bất kỳ ngày công nào!
+      let hadPersistedDirtyFlag = false;
+      try {
+        hadPersistedDirtyFlag = Boolean(localStorage.getItem(DIRTY_LOCAL_STORAGE_KEY));
+      } catch {}
+      let rescuedLocalSeasonalCount = 0;
+      let rescuedLocalEmployeeCount = 0;
+
+      if (hadPersistedDirtyFlag) {
+        if (appliedSeaFromCloud && localSeaHasRealWorkers) {
+          const localSeaByKey = new Map<string, SeasonalWorker>();
+          latestSeasonal.forEach((lw) => {
+            if (lw.code) localSeaByKey.set(`C:${String(lw.code).trim()}`, lw);
+            if (lw.id) localSeaByKey.set(`I:${String(lw.id).trim()}`, lw);
+          });
+          appliedSea = appliedSea.map((cw) => {
+            const lw =
+              (cw.code ? localSeaByKey.get(`C:${String(cw.code).trim()}`) : undefined) ||
+              (cw.id ? localSeaByKey.get(`I:${String(cw.id).trim()}`) : undefined);
+            if (!lw || !lw.monthlyAttendance) return cw;
+            const mergedMonthly: Record<string, any> = { ...(cw.monthlyAttendance || {}) };
+            let workerChanged = false;
+            Object.entries(lw.monthlyAttendance).forEach(([mk, localRec]) => {
+              if (!localRec || typeof localRec !== 'object') return;
+              const cloudRec = mergedMonthly[mk];
+              const { record: mergedRec } = mergeDailyAttendanceRecordsSafe(cloudRec, localRec);
+              const cloudDayCount = Object.keys(cloudRec?.days || {}).length;
+              const mergedDayCount = Object.keys(mergedRec?.days || {}).length;
+              if (
+                mergedRec &&
+                (mergedDayCount !== cloudDayCount ||
+                  JSON.stringify(mergedRec?.days || {}) !== JSON.stringify(cloudRec?.days || {}))
+              ) {
+                mergedMonthly[mk] = mergedRec;
+                workerChanged = true;
+              }
+            });
+            if (workerChanged) {
+              rescuedLocalSeasonalCount += 1;
+              return syncSeasonalWorkerForMonth(
+                {
+                  ...cw,
+                  monthlyAttendance: mergedMonthly,
+                  updatedAt: Math.max(Number(cw.updatedAt || 0), Number(lw.updatedAt || 0), Date.now()),
+                },
+                curM,
+                curY
+              );
+            }
+            return cw;
+          });
+        }
+
+        if (appliedEmpFromCloud && latestEmployees.length > 0) {
+          const localEmpByKey = new Map<string, Employee>();
+          latestEmployees.forEach((le) => {
+            if (le.code) localEmpByKey.set(`C:${String(le.code).trim()}`, le);
+            if (le.id) localEmpByKey.set(`I:${String(le.id).trim()}`, le);
+          });
+          appliedEmp = appliedEmp.map((ce) => {
+            const le =
+              (ce.code ? localEmpByKey.get(`C:${String(ce.code).trim()}`) : undefined) ||
+              (ce.id ? localEmpByKey.get(`I:${String(ce.id).trim()}`) : undefined);
+            if (!le || !le.monthlyAttendance) return ce;
+            const mergedMonthly: Record<string, any> = { ...(ce.monthlyAttendance || {}) };
+            let empChanged = false;
+            Object.entries(le.monthlyAttendance).forEach(([mk, localRec]) => {
+              if (!localRec || typeof localRec !== 'object') return;
+              const cloudRec = mergedMonthly[mk];
+              const { record: mergedRec } = mergeDailyAttendanceRecordsSafe(cloudRec, localRec);
+              if (
+                mergedRec &&
+                JSON.stringify(mergedRec?.days || {}) !== JSON.stringify(cloudRec?.days || {})
+              ) {
+                mergedMonthly[mk] = mergedRec;
+                empChanged = true;
+              }
+            });
+            if (empChanged) {
+              rescuedLocalEmployeeCount += 1;
+              return syncEmployeeForMonth(
+                {
+                  ...ce,
+                  monthlyAttendance: mergedMonthly,
+                  updatedAt: Math.max(Number(ce.updatedAt || 0), Number(le.updatedAt || 0), Date.now()),
+                },
+                curM,
+                curY,
+                appliedCfg.standardWorkDays || 26
+              );
+            }
+            return ce;
+          });
+        }
+      }
 
       // Bảo vệ chống mất Kỳ lương Tổ Đội khi người dùng bấm F5 ngay lúc đang đồng bộ hoặc gặp lỗi mạng tạm thời
       let pendingTeamToRetry: SeasonalWorker[] = [];
@@ -2083,6 +2225,8 @@ export default function App() {
       };
 
       const localHasUnpushedSea = !appliedSeaFromCloud && localSeaHasRealWorkers;
+      const rescuedAnyLocalAttendance =
+        rescuedLocalSeasonalCount > 0 || rescuedLocalEmployeeCount > 0;
 
       const currentMemorySnapshot = serializeDataSnapshot(
         latestConfig,
@@ -2091,7 +2235,12 @@ export default function App() {
         latestAdvances
       );
       const newSnapshot = serializeDataSnapshot(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
-      if (options?.silent && newSnapshot && newSnapshot === currentMemorySnapshot) {
+      if (
+        options?.silent &&
+        !rescuedAnyLocalAttendance &&
+        newSnapshot &&
+        newSnapshot === currentMemorySnapshot
+      ) {
         if (!localHasUnpushedSea) {
           markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
         }
@@ -2099,8 +2248,13 @@ export default function App() {
         return;
       }
 
-      if (!localHasUnpushedSea) {
+      if (!localHasUnpushedSea && !rescuedAnyLocalAttendance) {
         markSnapshotAsSaved(appliedCfg, appliedEmp, appliedSea, effectiveAdvs);
+        if (hadPersistedDirtyFlag) {
+          try {
+            localStorage.removeItem(DIRTY_LOCAL_STORAGE_KEY);
+          } catch {}
+        }
       } else {
         hasUnsavedChangesRef.current = true;
         setHasUnsavedChanges(true);
@@ -2124,6 +2278,38 @@ export default function App() {
       }
       setCloudSyncStatus('synced');
       setLastSyncedText(getLastSyncedTime());
+
+      // Nếu phát hiện có ngày công cục bộ chưa kịp lưu trước khi F5 -> tự động đẩy lên Supabase ngay lập tức để chống mất vĩnh viễn
+      if (rescuedAnyLocalAttendance && isSupabaseConfigured()) {
+        void Promise.all([
+          rescuedLocalSeasonalCount > 0
+            ? syncSeasonalWorkersToSupabase(appliedSea, curPeriod, {
+                fastLocalAuthoritative: false,
+                allowDeleteMissing: false,
+              })
+            : Promise.resolve({ success: true }),
+          rescuedLocalEmployeeCount > 0
+            ? syncEmployeesToSupabase(appliedEmp, curPeriod, {
+                fastLocalAuthoritative: false,
+                allowDeleteMissing: false,
+              })
+            : Promise.resolve({ success: true }),
+        ])
+          .then(([sRes, eRes]) => {
+            if (sRes.success && eRes.success) {
+              clearUnsavedIfClean();
+              try {
+                localStorage.removeItem(DIRTY_LOCAL_STORAGE_KEY);
+              } catch {}
+              fetchCloudSyncSignature()
+                .then((sig) => {
+                  if (sig) lastKnownCloudSigRef.current = sig;
+                })
+                .catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
 
       // Đồng bộ ngược dữ liệu thật từ Cloud vào cache backend local (chạy nền, không chặn UI) để chống reset mock khi server khởi động lại
       if ((cloudEmp && cloudEmp.length > 0) || (cloudSea && cloudSea.length > 0)) {
@@ -2575,12 +2761,188 @@ export default function App() {
   }, [isSupabaseOpen, supabaseConfigVersion]);
 
   // =========================================================================
-  // CÁC HÀM CẬP NHẬT TRONG BỘ NHỚ TẠM (CHỈ LƯU KHI NHẤN NÚT "LƯU DATA")
+  // CÁC HÀM CẬP NHẬT & TỰ ĐỘNG ĐỒNG BỘ AN TOÀN TỪNG NHÂN SỰ LÊN SUPABASE CLOUD
   // =========================================================================
 
-  // Cập nhật công nhân thời vụ (chỉ cập nhật trên giao diện, chờ nhấn "Lưu Data")
+  // Tích lũy cờ __deletedDays / __explicitClearMonth qua nhiều cú click liên tiếp trước khi Cloud lưu xong
+  const mergeMonthlyWithPendingFlags = (
+    prevMonthly: Record<string, any> | undefined,
+    incomingMonthly: Record<string, any> | undefined
+  ): Record<string, any> => {
+    const result: Record<string, any> = { ...(prevMonthly || {}) };
+    if (!incomingMonthly) return result;
+    Object.entries(incomingMonthly).forEach(([mk, incRec]) => {
+      if (!incRec || typeof incRec !== 'object') return;
+      const prevRec = result[mk];
+      const prevDeleted: number[] = Array.isArray(prevRec?.__deletedDays)
+        ? prevRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
+        : [];
+      const incDeleted: number[] = Array.isArray(incRec?.__deletedDays)
+        ? incRec.__deletedDays.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n))
+        : [];
+      const incDaysObj = incRec.days && typeof incRec.days === 'object' ? incRec.days : {};
+      const presentDayNums = new Set<number>();
+      Object.keys(incDaysObj).forEach((dk) => {
+        const dn = Number(dk);
+        const det = incDaysObj[dk];
+        if (
+          Number.isInteger(dn) &&
+          det &&
+          (Number(det.workUnits || 0) > 0 || Number(det.otHours || 0) > 0 || det.statusType)
+        ) {
+          presentDayNums.add(dn);
+        }
+      });
+      const combinedDeleted = Array.from(
+        new Set<number>([...prevDeleted, ...incDeleted].filter((d) => !presentDayNums.has(d)))
+      );
+      const explicitClear =
+        Boolean(incRec.__explicitClearMonth) ||
+        (Boolean(prevRec?.__explicitClearMonth) && presentDayNums.size === 0);
+      const nextRec: any = { ...incRec };
+      if (combinedDeleted.length > 0) {
+        nextRec.__deletedDays = combinedDeleted;
+      } else {
+        delete nextRec.__deletedDays;
+      }
+      if (explicitClear) {
+        nextRec.__explicitClearMonth = true;
+      } else {
+        delete nextRec.__explicitClearMonth;
+      }
+      result[mk] = nextRec;
+    });
+    return result;
+  };
+
+  // Tự động đẩy ngầm bản ghi nhân sự vừa chấm công/sửa lên Supabase sau 650ms (dùng gộp theo từng ngày không ghi đè!)
+  // Giúp chấm công xong gửi phiếu lương ngay không bao giờ mất dữ liệu kể cả khi quên nhấn "Lưu Data"
+  const scheduleSingleWorkerAutoSave = (kind: 'SEASONAL' | 'EMPLOYEE', workerKey: string) => {
+    if (!workerKey || !isSupabaseConfigured()) return;
+    if (kind === 'SEASONAL' && isDefaultMockSeasonalWorkerList(seasonalWorkersRef.current)) return;
+
+    const timerKey = `${kind}:${workerKey}`;
+    if (singleWorkerSyncTimersRef.current[timerKey]) {
+      clearTimeout(singleWorkerSyncTimersRef.current[timerKey]);
+    }
+    singleWorkerSyncTimersRef.current[timerKey] = setTimeout(async () => {
+      delete singleWorkerSyncTimersRef.current[timerKey];
+      if (!isSupabaseConfigured()) return;
+
+      const curPeriod = periodCodeRef.current;
+      const curM = activeMonthRef.current;
+      const curY = activeYearRef.current;
+
+      if (kind === 'SEASONAL') {
+        const target = seasonalWorkersRef.current.find(
+          (w) => String(w.code || w.id || '').trim() === workerKey
+        );
+        if (!target) return;
+        const editStampAtStart = Number(target.updatedAt || 0);
+        beginSyncTask(false);
+        try {
+          const res = await syncSingleSeasonalWorkerToSupabase(target, curPeriod);
+          if (res.success) {
+            localStorage.setItem('supabase_last_synced_at', new Date().toISOString());
+            setLastSyncedText(getLastSyncedTime());
+            const latestNow = seasonalWorkersRef.current.find(
+              (w) => String(w.code || w.id || '').trim() === workerKey
+            );
+            const editedAgainWhileInFlight =
+              latestNow && Number(latestNow.updatedAt || 0) > editStampAtStart;
+            if (!editedAgainWhileInFlight) {
+              dirtySeasonalCodesRef.current.delete(workerKey);
+              if (res.mergedWorker) {
+                const syncedClean = syncSeasonalWorkerForMonth(res.mergedWorker, curM, curY);
+                const nextList = seasonalWorkersRef.current.map((w) =>
+                  String(w.code || w.id || '').trim() === workerKey ? syncedClean : w
+                );
+                seasonalWorkersRef.current = nextList;
+                setSeasonalWorkers(nextList);
+                try {
+                  localStorage.setItem('payroll_seasonal_workers', JSON.stringify(nextList));
+                } catch {}
+                void saveAttendanceToServer(syncedClean).catch(() => {});
+              }
+              lastCloudPartsRef.current = {
+                ...lastCloudPartsRef.current,
+                sea: serializeSeasonalSnapshot(seasonalWorkersRef.current),
+              };
+              clearUnsavedIfClean();
+              notifyCrossTab();
+            }
+            fetchCloudSyncSignature()
+              .then((sig) => {
+                if (sig) lastKnownCloudSigRef.current = sig;
+              })
+              .catch(() => {});
+            endSyncTask('synced');
+          } else {
+            endSyncTask('error');
+          }
+        } catch {
+          endSyncTask('error');
+        }
+      } else {
+        const target = employeesRef.current.find(
+          (e) => String(e.code || e.id || '').trim() === workerKey
+        );
+        if (!target) return;
+        const editStampAtStart = Number(target.updatedAt || 0);
+        const stdDays = configRef.current.standardWorkDays || 26;
+        beginSyncTask(false);
+        try {
+          const res = await syncSingleEmployeeToSupabase(target, curPeriod);
+          if (res.success) {
+            localStorage.setItem('supabase_last_synced_at', new Date().toISOString());
+            setLastSyncedText(getLastSyncedTime());
+            const latestNow = employeesRef.current.find(
+              (e) => String(e.code || e.id || '').trim() === workerKey
+            );
+            const editedAgainWhileInFlight =
+              latestNow && Number(latestNow.updatedAt || 0) > editStampAtStart;
+            if (!editedAgainWhileInFlight) {
+              dirtyEmployeeCodesRef.current.delete(workerKey);
+              if (res.mergedEmployee) {
+                const syncedClean = syncEmployeeForMonth(res.mergedEmployee, curM, curY, stdDays);
+                const nextList = employeesRef.current.map((e) =>
+                  String(e.code || e.id || '').trim() === workerKey ? syncedClean : e
+                );
+                employeesRef.current = nextList;
+                setEmployees(nextList);
+                try {
+                  const curMStr = String(curM).padStart(2, '0');
+                  localStorage.setItem('payroll_employees', JSON.stringify(nextList));
+                  localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(nextList));
+                } catch {}
+              }
+              lastCloudPartsRef.current = {
+                ...lastCloudPartsRef.current,
+                emp: serializeEmployeesSnapshot(employeesRef.current),
+              };
+              clearUnsavedIfClean();
+              notifyCrossTab();
+            }
+            fetchCloudSyncSignature()
+              .then((sig) => {
+                if (sig) lastKnownCloudSigRef.current = sig;
+              })
+              .catch(() => {});
+            endSyncTask('synced');
+          } else {
+            endSyncTask('error');
+          }
+        } catch {
+          endSyncTask('error');
+        }
+      }
+    }, 650);
+  };
+
+  // Cập nhật công nhân thời vụ (cập nhật ngay + tự động gộp an toàn lên Cloud sau 650ms)
   const handleUpdateSeasonalWorker = (updated: SeasonalWorker) => {
-    markUnsaved();
+    const workerKey = String(updated.code || updated.id || '').trim();
+    markUnsaved('SEASONAL', workerKey);
     const recalculated = recomputeSeasonal(updated);
     const prev = seasonalWorkersRef.current;
 
@@ -2667,10 +3029,10 @@ export default function App() {
         bankUpdatedAt: Date.now(),
         ...(effectiveCycleType !== 'TEAM' ? { dailyRateUpdatedAt: Date.now() } : {}),
         updatedAt: Date.now(),
-        monthlyAttendance: {
-          ...(next[idx].monthlyAttendance || {}),
-          ...(recalculated.monthlyAttendance || {}),
-        },
+        monthlyAttendance: mergeMonthlyWithPendingFlags(
+          next[idx].monthlyAttendance,
+          recalculated.monthlyAttendance
+        ),
         periodRecords: mergedRecords,
       } as SeasonalWorker;
       next[idx] = finalWorker;
@@ -2736,6 +3098,11 @@ export default function App() {
       curM,
       curY
     );
+
+    const finalKey = String(finalWorker.code || finalWorker.id || '').trim();
+    if (finalKey) {
+      scheduleSingleWorkerAutoSave('SEASONAL', finalKey);
+    }
   };
 
   // Thêm mới công nhân thời vụ (cập nhật đồng bộ tức thời vào ref & localStorage để Lưu Data lấy ngay lập tức)
@@ -2853,10 +3220,11 @@ export default function App() {
     setSeasonalWorkers(initialSeasonalWorkers);
   };
 
-  // Cập nhật nhân viên chính thức (cập nhật đồng bộ tức thời vào employeesRef.current để nhấn "Lưu Data" luôn lấy đúng dữ liệu mới nhất)
+  // Cập nhật nhân viên chính thức (cập nhật đồng bộ tức thời + tự động gộp an toàn lên Cloud sau 650ms)
   const handleUpdateEmployee = (updated: Employee) => {
     const nowTs = Date.now();
-    markUnsaved();
+    const empKey = String(updated.code || updated.id || '').trim();
+    markUnsaved('EMPLOYEE', empKey);
     pendingDeletedEmpRef.current.removedKeys.push(
       ...[updated.id, updated.code].filter(Boolean).map((k) => String(k).trim())
     );
@@ -2880,10 +3248,10 @@ export default function App() {
     const nextList = [...prevList];
     if (matchIdx !== -1) {
       const emp = nextList[matchIdx];
-      const mergedMonthly = {
-        ...(emp.monthlyAttendance || {}),
-        ...(recalculated.monthlyAttendance || {}),
-      };
+      const mergedMonthly = mergeMonthlyWithPendingFlags(
+        emp.monthlyAttendance,
+        recalculated.monthlyAttendance
+      );
 
       // Nếu số công / OT / nghỉ phép của tháng hiện tại thay đổi nhưng chưa có hoặc lệch với monthlyAttendance[curMonthKey], tự động đồng bộ chuẩn
       const existingCurRec = mergedMonthly[curMonthKey];
@@ -2958,6 +3326,11 @@ export default function App() {
         curM,
         curY
       );
+    }
+
+    const finalEmpKey = String(matchedUpdatedEmp?.code || matchedUpdatedEmp?.id || empKey).trim();
+    if (finalEmpKey) {
+      scheduleSingleWorkerAutoSave('EMPLOYEE', finalEmpKey);
     }
   };
 
@@ -3264,7 +3637,17 @@ export default function App() {
           await Promise.all(deleteTasks);
         }
 
-        const okRes = { success: true, count: 0, message: '', error: undefined as string | undefined };
+        let mergedEmpsFromCloud: Employee[] | undefined;
+        let mergedSeasFromCloud: SeasonalWorker[] | undefined;
+
+        const okRes = {
+          success: true,
+          count: 0,
+          message: '',
+          error: undefined as string | undefined,
+          mergedEmployees: undefined as Employee[] | undefined,
+          mergedWorkers: undefined as SeasonalWorker[] | undefined,
+        };
         const [cfgRes, empRes, seaRes, teamRes, projRes, advRes] = await Promise.all([
           // Luôn cập nhật company_config (1 dòng ~600 bytes) song song để đóng dấu updated_at mới nhất cho mọi ứng dụng khác
           syncCompanyConfigToSupabase(cfgToSync),
@@ -3306,11 +3689,16 @@ export default function App() {
             cfgRes.error ||
             'Kiểm tra kết nối Supabase Cloud';
         } else {
+          mergedEmpsFromCloud = (empRes as any).mergedEmployees;
+          mergedSeasFromCloud = (seaRes as any).mergedWorkers;
+          const finalEmpsForSnap = mergedEmpsFromCloud || latestEmps;
+          const finalSeasForSnap = mergedSeasFromCloud || latestSeas;
+
           localStorage.setItem('supabase_last_synced_at', new Date().toISOString());
           markCloudPartsAsSynced(
             cfgToSync,
-            latestEmps,
-            latestSeas,
+            finalEmpsForSnap,
+            finalSeasForSnap,
             latestTeams,
             latestProjects,
             latestAdvances
@@ -3334,14 +3722,15 @@ export default function App() {
               `${String(cfgToSync.month || 11).padStart(2, '0')}/${cfgToSync.year || 2026}`;
             const pTag = pCode.replace('/', '_');
             void syncPayrollRecordsToSupabase(
-              buildPayrollRecordsForSync(cfgToSync, latestEmps, latestSeas, latestTeams),
+              buildPayrollRecordsForSync(cfgToSync, finalEmpsForSnap, finalSeasForSnap, latestTeams),
               pTag
             ).catch(() => {});
           }
         }
+        return { mergedEmpsFromCloud, mergedSeasFromCloud };
       })();
 
-      await Promise.all([serverSavePromise, supabaseDeltaPromise]);
+      const [, deltaResult] = await Promise.all([serverSavePromise, supabaseDeltaPromise]);
 
       if (cloudSyncErrorMsg) {
         // Nếu đồng bộ lỗi, hoàn trả lại hàng đợi xóa chờ & giữ trạng thái Chưa lưu để người dùng thử lại
@@ -3358,9 +3747,40 @@ export default function App() {
         return false;
       }
 
-      markSnapshotAsSaved(cfgToSync, latestEmps, latestSeas, latestAdvances);
-      hasUnsavedChangesRef.current = false;
-      setHasUnsavedChanges(false);
+      const editedDuringManualSync = lastLocalEditAtRef.current > saveStamp;
+      let finalSavedEmps = latestEmps;
+      let finalSavedSeas = latestSeas;
+
+      if (!editedDuringManualSync) {
+        if (deltaResult?.mergedEmpsFromCloud && deltaResult.mergedEmpsFromCloud.length > 0) {
+          const syncedMergedEmps = deltaResult.mergedEmpsFromCloud.map((e) =>
+            syncEmployeeForMonth(e, curM, curY, cfgToSync.standardWorkDays || 26)
+          );
+          finalSavedEmps = syncedMergedEmps;
+          employeesRef.current = syncedMergedEmps;
+          setEmployees(syncedMergedEmps);
+          try {
+            localStorage.setItem('payroll_employees', JSON.stringify(syncedMergedEmps));
+            localStorage.setItem(`payroll_month_${curY}_${curMStr}`, JSON.stringify(syncedMergedEmps));
+          } catch {}
+        }
+        if (deltaResult?.mergedSeasFromCloud && deltaResult.mergedSeasFromCloud.length > 0) {
+          const syncedMergedSeas = deltaResult.mergedSeasFromCloud.map((w) =>
+            syncSeasonalWorkerForMonth(w, curM, curY)
+          );
+          finalSavedSeas = syncedMergedSeas;
+          seasonalWorkersRef.current = syncedMergedSeas;
+          setSeasonalWorkers(syncedMergedSeas);
+          try {
+            localStorage.setItem('payroll_seasonal_workers', JSON.stringify(syncedMergedSeas));
+          } catch {}
+        }
+        markSnapshotAsSaved(cfgToSync, finalSavedEmps, finalSavedSeas, latestAdvances);
+        clearAllDirtyTracking();
+      } else {
+        markSnapshotAsSaved(cfgToSync, finalSavedEmps, finalSavedSeas, latestAdvances);
+      }
+
       try {
         localStorage.removeItem('pncons_pending_team_batch_workers_v1');
       } catch {}
@@ -3371,7 +3791,7 @@ export default function App() {
       setLastSyncedText(nowTime);
       setSaveToastMessage(
         isSupabaseConfigured()
-          ? `✓ Đã lưu & đồng bộ ${latestEmps.length} NV + ${latestSeas.length} thợ lên Supabase Cloud lúc ${nowTime}!`
+          ? `✓ Đã lưu & đồng bộ ${finalSavedEmps.length} NV + ${finalSavedSeas.length} thợ lên Supabase Cloud lúc ${nowTime}!`
           : `✓ Đã lưu Data thành công lúc ${nowTime}!`
       );
       setTimeout(() => {
@@ -3817,6 +4237,10 @@ export default function App() {
 
     salaryAdvancesRef.current = nextAdvances;
     setSalaryAdvances(nextAdvances);
+    dirtyOtherTablesRef.current = true;
+    try {
+      localStorage.setItem('payroll_salary_advances', JSON.stringify(nextAdvances));
+    } catch {}
   }
 
   // Đồng bộ danh sách phiếu tạm ứng vào Nhân viên chính thức & Nhân viên thời vụ trong bộ nhớ (chờ nhấn "Lưu Data")
@@ -4139,16 +4563,17 @@ export default function App() {
         }
 
         // Xóa khỏi hàng đợi pending chỉ SAU KHI Supabase xác nhận đã lưu thành công!
+        const syncedKeys = new Set(
+          mergedChangedTeamWorkers.map((w) => String(w.code || w.id || '').trim()).filter(Boolean)
+        );
+        syncedKeys.forEach((k) => dirtySeasonalCodesRef.current.delete(k));
         try {
-          const syncedKeys = new Set(
-            mergedChangedTeamWorkers.map((w) => String(w.code || w.id || ''))
-          );
           const rawP = localStorage.getItem('pncons_pending_team_batch_workers_v1');
           if (rawP) {
             const arrP = JSON.parse(rawP);
             if (Array.isArray(arrP)) {
               const remainingP = arrP.filter(
-                (pw: any) => !syncedKeys.has(String(pw?.code || pw?.id || ''))
+                (pw: any) => !syncedKeys.has(String(pw?.code || pw?.id || '').trim())
               );
               if (remainingP.length === 0) {
                 localStorage.removeItem('pncons_pending_team_batch_workers_v1');
@@ -4168,8 +4593,8 @@ export default function App() {
           latestAdvances
         );
         markSnapshotAsSaved(cfgToSync, latestEmps, nextList, latestAdvances);
-        hasUnsavedChangesRef.current = false;
-        setHasUnsavedChanges(false);
+        // CHỈ xóa cờ hasUnsavedChanges nếu KHÔNG còn nhân sự/bảng nào khác đang sửa dở (tuyệt đối không xóa cờ của thợ khác đang chấm công!)
+        clearUnsavedIfClean();
         lastWriteCompletedAtRef.current = Date.now();
         notifyCrossTab();
 
@@ -4197,12 +4622,15 @@ export default function App() {
 
       // Chế độ không kết nối Supabase -> chờ lưu xong máy chủ cục bộ
       await serverSavePromise;
+      mergedChangedTeamWorkers.forEach((w) => {
+        const k = String(w.code || w.id || '').trim();
+        if (k) dirtySeasonalCodesRef.current.delete(k);
+      });
       try {
         localStorage.removeItem('pncons_pending_team_batch_workers_v1');
       } catch {}
       markSnapshotAsSaved(cfgToSync, latestEmps, nextList, latestAdvances);
-      hasUnsavedChangesRef.current = false;
-      setHasUnsavedChanges(false);
+      clearUnsavedIfClean();
       lastWriteCompletedAtRef.current = Date.now();
       notifyCrossTab();
       endSyncTask('synced');
@@ -4435,6 +4863,28 @@ export default function App() {
                   : Promise.resolve({ success: false, message: '', error: 'NO_SUPABASE_CONFIG' }),
               ]);
               cloudSaved = Boolean(sbRes.success);
+              if (cloudSaved && (sbRes as any).mergedEmployee) {
+                const syncedCloudEmp = syncEmployeeForMonth(
+                  (sbRes as any).mergedEmployee,
+                  curActiveM,
+                  curActiveY,
+                  stdDays
+                );
+                const mergedNextEmps = employeesRef.current.map((item) =>
+                  item.id === matchedPerm.id || item.code === matchedPerm.code
+                    ? syncedCloudEmp
+                    : item
+                );
+                employeesRef.current = mergedNextEmps;
+                setEmployees(mergedNextEmps);
+                try {
+                  localStorage.setItem('payroll_employees', JSON.stringify(mergedNextEmps));
+                  localStorage.setItem(
+                    `payroll_month_${curActiveY}_${curActiveMStr}`,
+                    JSON.stringify(mergedNextEmps)
+                  );
+                } catch {}
+              }
               if (!cloudSaved) {
                 cloudError = (sbRes as any).error || sbRes.message || 'NO_SUPABASE_CONFIG';
               }
@@ -4553,6 +5003,23 @@ export default function App() {
                   : Promise.resolve({ success: false, message: '', error: 'NO_SUPABASE_CONFIG' }),
               ]);
               cloudSaved = Boolean(sbRes.success);
+              if (cloudSaved && (sbRes as any).mergedWorker && matchedSea) {
+                const syncedCloudSea = syncSeasonalWorkerForMonth(
+                  (sbRes as any).mergedWorker,
+                  curActiveM,
+                  curActiveY
+                );
+                const mergedNextSea = seasonalWorkersRef.current.map((item) =>
+                  item.id === matchedSea.id || item.code === matchedSea.code
+                    ? syncedCloudSea
+                    : item
+                );
+                seasonalWorkersRef.current = mergedNextSea;
+                setSeasonalWorkers(mergedNextSea);
+                try {
+                  localStorage.setItem('payroll_seasonal_workers', JSON.stringify(mergedNextSea));
+                } catch {}
+              }
               if (!cloudSaved) {
                 cloudError = (sbRes as any).error || sbRes.message || 'NO_SUPABASE_CONFIG';
               }
@@ -4560,6 +5027,16 @@ export default function App() {
 
             lastLocalEditAtRef.current = Date.now();
             if (cloudSaved || !isSupabaseConfigured()) {
+              const savedWorkerKeys = [
+                String(updatedWorker.code || '').trim(),
+                String(updatedWorker.id || '').trim(),
+                matchedPerm ? String(matchedPerm.code || '').trim() : '',
+                matchedPerm ? String(matchedPerm.id || '').trim() : '',
+              ].filter(Boolean);
+              savedWorkerKeys.forEach((k) => {
+                dirtyEmployeeCodesRef.current.delete(k);
+                dirtySeasonalCodesRef.current.delete(k);
+              });
               markSnapshotAsSaved(
                 configRef.current,
                 employeesRef.current,
@@ -4571,8 +5048,8 @@ export default function App() {
                 emp: serializeEmployeesSnapshot(employeesRef.current),
                 sea: serializeSeasonalSnapshot(seasonalWorkersRef.current),
               };
-              hasUnsavedChangesRef.current = false;
-              setHasUnsavedChanges(false);
+              // CHỈ tắt cờ chưa lưu khi KHÔNG còn nhân sự nào khác đang chờ lưu!
+              clearUnsavedIfClean();
               if (cloudSaved) {
                 fetchCloudSyncSignature()
                   .then((sig) => {
@@ -4711,7 +5188,12 @@ export default function App() {
         onOpenBankExport={() => setIsBankExportOpen(true)}
         onEditCompany={() => setIsCompanyOpen(true)}
         onOpenZaloSettings={() => setIsZaloSettingsOpen(true)}
-        onOpenBatchZalo={() => setIsBatchZaloOpen(true)}
+        onOpenBatchZalo={() => {
+          if (hasUnsavedChangesRef.current) {
+            void handleManualForceSync();
+          }
+          setIsBatchZaloOpen(true);
+        }}
         onToggleSidebar={() => setIsSidebarMobileOpen((prev) => !prev)}
         onOpenSupabaseModal={() => setIsSupabaseOpen(true)}
         onReloadCloud={async () => {
@@ -4758,7 +5240,12 @@ export default function App() {
           config={config}
           isOpenMobile={isSidebarMobileOpen}
           onCloseMobile={() => setIsSidebarMobileOpen(false)}
-          onOpenBatchZalo={() => setIsBatchZaloOpen(true)}
+          onOpenBatchZalo={() => {
+            if (hasUnsavedChangesRef.current) {
+              void handleManualForceSync();
+            }
+            setIsBatchZaloOpen(true);
+          }}
           onOpenCompanyModal={() => setIsCompanyOpen(true)}
           onOpenSupabaseModal={() => setIsSupabaseOpen(true)}
           onOpenMobileAttendance={() => {
@@ -5656,8 +6143,7 @@ export default function App() {
             removedKeys: [],
             resetDeleted: false,
           };
-          hasUnsavedChangesRef.current = false;
-          setHasUnsavedChanges(false);
+          clearAllDirtyTracking();
           setCloudSyncStatus('synced');
           setLastSyncedText(getLastSyncedTime());
           notifyCrossTab();
@@ -5676,8 +6162,7 @@ export default function App() {
               if (sig) lastKnownCloudSigRef.current = sig;
             })
             .catch(() => {});
-          hasUnsavedChangesRef.current = false;
-          setHasUnsavedChanges(false);
+          clearAllDirtyTracking();
           setCloudSyncStatus('synced');
           setLastSyncedText(getLastSyncedTime());
           notifyCrossTab();

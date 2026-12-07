@@ -3746,6 +3746,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            if (hasUnsavedChanges && onSavePayrollToCloud) {
+                              void Promise.resolve(onSavePayrollToCloud()).catch(() => {});
+                            }
                             const subPeriod = activeSeasonalSubPeriod;
                             const periodLabelText = subPeriod
                               ? subPeriod.label
@@ -4294,15 +4297,18 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    if (hasUnsavedChanges && onSavePayrollToCloud) {
+                      void Promise.resolve(onSavePayrollToCloud()).catch(() => {});
+                    }
                     printPermanentEmployeeReceipt(printingPermanentEmployee, {
                       ...config,
                       month: currentMonth,
                       year: currentYear,
                       periodCode: `${String(currentMonth).padStart(2, '0')}/${currentYear}`,
                       period: `Kỳ lương tháng ${String(currentMonth).padStart(2, '0')} năm ${currentYear}`,
-                    })
-                  }
+                    });
+                  }}
                   className="px-3 py-1.5 bg-[#0f3d64] hover:bg-[#1a5b94] text-white rounded text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
                   title="In trực tiếp phiếu lương qua hộp thoại máy in"
                 >
@@ -4921,6 +4927,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                             <button
                               type="button"
                               onClick={() => {
+                                if (hasUnsavedChanges && onSavePayrollToCloud) {
+                                  void Promise.resolve(onSavePayrollToCloud()).catch(() => {});
+                                }
                                 const printWorker: SeasonalWorker = {
                                   ...row.worker,
                                   dailyRate: 0,
