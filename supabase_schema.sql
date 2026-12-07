@@ -313,7 +313,7 @@ CREATE OR REPLACE FUNCTION public.pncons_log_history() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   -- Bỏ qua lần lưu không đổi gì (chỉ khác updated_at) để bảng lịch sử không phình to
-  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - 'updated_at') = (to_jsonb(NEW) - 'updated_at') THEN
+  IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - 'updated_at' - 'pncons_touched_at') = (to_jsonb(NEW) - 'updated_at' - 'pncons_touched_at') THEN
     RETURN NEW;
   END IF;
   INSERT INTO public.data_history(table_name, row_id, operation, old_data)
@@ -346,3 +346,38 @@ ALTER TABLE public.data_history ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Read data history" ON public.data_history;
 CREATE POLICY "Read data history" ON public.data_history FOR SELECT TO anon USING (true);
 REVOKE INSERT, UPDATE, DELETE ON public.data_history FROM anon;
+
+-- =====================================================================
+-- TĂNG TỐC TẢI DỮ LIỆU: DẤU THỜI GIAN THAY ĐỔI THẬT (pncons_touched_at)
+-- Mỗi khi 1 dòng thật sự thay đổi, cột pncons_touched_at được Supabase tự cập nhật.
+-- Ứng dụng dùng cột này để CHỈ tải lại những dòng vừa đổi thay vì tải toàn bộ.
+-- Chỉ THÊM cột + trigger, không xóa / sửa dữ liệu nào. Chạy lại nhiều lần không sao.
+-- =====================================================================
+CREATE OR REPLACE FUNCTION public.pncons_touch_row() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE'
+     AND (to_jsonb(NEW) - 'pncons_touched_at') = (to_jsonb(OLD) - 'pncons_touched_at') THEN
+    NEW.pncons_touched_at := OLD.pncons_touched_at;   -- không đổi gì -> giữ nguyên dấu
+  ELSE
+    NEW.pncons_touched_at := clock_timestamp();
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+DO $$
+DECLARE
+  tbl text;
+BEGIN
+  FOR tbl IN SELECT unnest(ARRAY['employees', 'seasonal_workers', 'attendance_records'])
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS pncons_touched_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp();', tbl);
+    EXECUTE format('DROP TRIGGER IF EXISTS trg_pncons_touch ON public.%I;', tbl);
+    EXECUTE format('CREATE TRIGGER trg_pncons_touch BEFORE INSERT OR UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.pncons_touch_row();', tbl);
+  END LOOP;
+END
+$$;
+
+-- Để PostgREST nhận cột mới ngay
+NOTIFY pgrst, 'reload schema';

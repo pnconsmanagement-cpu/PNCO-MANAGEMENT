@@ -154,6 +154,135 @@ const fetchAllRowsPaginated = async (
   return allRows;
 };
 
+/**
+ * TẢI THEO DÒNG THAY ĐỔI (tăng tốc): giữ bản sao các dòng đã tải trong bộ nhớ của tab,
+ * lần sau chỉ hỏi Supabase "id + dấu thời gian thay đổi" (rất nhẹ) rồi CHỈ tải lại những dòng
+ * mới / vừa đổi. Cần chạy supabase_incremental.sql 1 lần; nếu chưa chạy (thiếu cột
+ * pncons_touched_at) hoặc có bất kỳ lỗi nào → tự quay về tải toàn bộ như cũ.
+ * Chỉ ĐỌC dữ liệu, không bao giờ ghi / xóa gì trên Supabase.
+ */
+type IncrementalTableCache = { rows: Map<string, any>; stamps: Map<string, string> };
+const incrementalCacheByClient = new WeakMap<SupabaseClient, Map<string, IncrementalTableCache>>();
+const incrementalUnsupportedUntil = new Map<string, number>();
+const INCREMENTAL_RETRY_MS = 10 * 60 * 1000;
+const INCREMENTAL_FULL_RELOAD_RATIO = 0.4;
+export const incrementalLoadStats = { full: 0, incremental: 0, changedRows: 0 };
+
+const cloneRows = (rows: any[]): any[] =>
+  typeof structuredClone === 'function' ? structuredClone(rows) : JSON.parse(JSON.stringify(rows));
+
+/** Phân trang nghiêm ngặt: lỗi ở bất kỳ trang nào → ném lỗi (không trả về danh sách thiếu). */
+const fetchAllRowsStrict = async (
+  client: SupabaseClient,
+  table: string,
+  selectCols: string,
+  applyFilter?: (q: any) => any
+): Promise<any[]> => {
+  const PAGE_SIZE = 1000;
+  const allRows: any[] = [];
+  for (let page = 0; page < 200; page++) {
+    const from = page * PAGE_SIZE;
+    let query: any = client.from(table).select(selectCols).order('id', { ascending: true }).range(from, from + PAGE_SIZE - 1);
+    if (applyFilter) query = applyFilter(query);
+    const { data, error } = await query;
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new Error(`Không đọc được bảng ${table}`);
+    allRows.push(...data);
+    if (data.length < PAGE_SIZE) return allRows;
+  }
+  throw new Error(`Bảng ${table} quá lớn để tải theo dòng`);
+};
+
+const fetchTableRowsIncremental = async (client: SupabaseClient, table: string): Promise<any[]> => {
+  let byTable = incrementalCacheByClient.get(client);
+  if (!byTable) {
+    byTable = new Map();
+    incrementalCacheByClient.set(client, byTable);
+  }
+  const unsupportedUntil = incrementalUnsupportedUntil.get(table) || 0;
+
+  const fullLoad = async (): Promise<any[]> => {
+    incrementalLoadStats.full++;
+    const rows = await fetchAllRowsPaginated(client, table, '*');
+    const hasStamps = rows.length > 0 && rows.every((r) => r && r.id != null && r.pncons_touched_at);
+    if (hasStamps) {
+      const cache: IncrementalTableCache = { rows: new Map(), stamps: new Map() };
+      rows.forEach((r) => {
+        cache.rows.set(String(r.id), r);
+        cache.stamps.set(String(r.id), String(r.pncons_touched_at));
+      });
+      byTable!.set(table, cache);
+    } else {
+      byTable!.delete(table);
+    }
+    return cloneRows(rows);
+  };
+
+  if (Date.now() < unsupportedUntil) return fullLoad();
+
+  const cache = byTable.get(table);
+  if (!cache) return fullLoad(); // lần đầu: tải toàn bộ 1 lần (kèm dấu thời gian) rồi mới tải theo dòng
+  let light: any[];
+  try {
+    light = await fetchAllRowsStrict(client, table, 'id, pncons_touched_at');
+  } catch {
+    // Chưa chạy supabase_incremental.sql (thiếu cột) hoặc lỗi mạng → tải toàn bộ như cũ
+    incrementalUnsupportedUntil.set(table, Date.now() + INCREMENTAL_RETRY_MS);
+    byTable.delete(table);
+    return fullLoad();
+  }
+
+  const liveIds = new Set<string>();
+  const changedIds: string[] = [];
+  for (const r of light) {
+    const id = String(r?.id ?? '');
+    if (!id || !r.pncons_touched_at) return fullLoad();
+    liveIds.add(id);
+    if (!cache.rows.has(id) || cache.stamps.get(id) !== String(r.pncons_touched_at)) changedIds.push(id);
+  }
+  if (light.length > 0 && changedIds.length > light.length * INCREMENTAL_FULL_RELOAD_RATIO) return fullLoad();
+
+  let changedRows: any[] = [];
+  if (changedIds.length > 0) {
+    try {
+      changedRows = [];
+      for (let i = 0; i < changedIds.length; i += 100) {
+        const chunk = changedIds.slice(i, i + 100);
+        changedRows.push(...(await fetchAllRowsStrict(client, table, '*', (q) => q.in('id', chunk))));
+      }
+    } catch {
+      byTable.delete(table);
+      return fullLoad();
+    }
+  }
+
+  // Dòng đã bị xóa trên Supabase → bỏ khỏi bộ nhớ đệm
+  Array.from(cache.rows.keys()).forEach((id) => {
+    if (!liveIds.has(id)) {
+      cache.rows.delete(id);
+      cache.stamps.delete(id);
+    }
+  });
+  const fetchedIds = new Set<string>();
+  changedRows.forEach((r) => {
+    const id = String(r.id);
+    fetchedIds.add(id);
+    cache.rows.set(id, r);
+    cache.stamps.set(id, String(r.pncons_touched_at || ''));
+  });
+  // Dòng vừa bị xóa giữa 2 lần hỏi → bỏ luôn
+  changedIds.forEach((id) => {
+    if (!fetchedIds.has(id)) {
+      cache.rows.delete(id);
+      cache.stamps.delete(id);
+    }
+  });
+
+  incrementalLoadStats.incremental++;
+  incrementalLoadStats.changedRows += changedRows.length;
+  return cloneRows(Array.from(cache.rows.values()));
+};
+
 const parsePeriodCodeToMonthKey = (periodCode?: string): string | null => {
   const m = String(periodCode || '').trim().match(/^(\d{1,2})\/(\d{4})$/);
   if (!m) return null;
@@ -1550,7 +1679,7 @@ export const loadRawAttendanceRowsFromSupabase = async (): Promise<any[]> => {
   const client = getSupabaseClient();
   if (!client) return [];
   try {
-    return await fetchAllRowsPaginated(client, 'attendance_records', '*');
+    return await fetchTableRowsIncremental(client, 'attendance_records');
   } catch {
     return [];
   }
@@ -1568,7 +1697,10 @@ export const loadEmployeesFromSupabase = async (
 
   try {
     const [empRes, attRecords] = await Promise.all([
-      client.from('employees').select('*'),
+      fetchTableRowsIncremental(client, 'employees').then(
+        (rows) => ({ data: rows, error: null as any }),
+        (error) => ({ data: null as any[] | null, error })
+      ),
       prefetchedAttendance !== undefined
         ? Promise.resolve(prefetchedAttendance)
         : loadRawAttendanceRowsFromSupabase(),
@@ -2610,10 +2742,13 @@ export const loadSeasonalWorkersFromSupabase = async (
 
   try {
     const [seaRes, rawAtts] = await Promise.all([
-      client.from('seasonal_workers').select('*'),
+      fetchTableRowsIncremental(client, 'seasonal_workers').then(
+        (rows) => ({ data: rows, error: null as any }),
+        (error) => ({ data: null as any[] | null, error })
+      ),
       prefetchedAttendance !== undefined
         ? Promise.resolve(prefetchedAttendance)
-        : fetchAllRowsPaginated(client, 'attendance_records', '*'),
+        : loadRawAttendanceRowsFromSupabase(),
     ]);
     const { data, error } = seaRes;
 
