@@ -19,7 +19,7 @@ import {
   Check,
   RotateCcw,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { TeamWorker, Project, CompanyConfig } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
 import { searchIncludes } from '../utils/searchText';
@@ -272,7 +272,8 @@ export const TeamWorkersTab: React.FC<TeamWorkersTabProps> = ({
   const totalNetAll = workers.reduce((s, w) => s + (w.netSalary || 0), 0);
 
   // Xuất file Excel
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const dataToExport = filteredWorkers.map((w, idx) => ({
       STT: idx + 1,
       'Mã Tổ Đội': w.code,

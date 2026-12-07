@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import {
   Download,
   Search,
@@ -1257,7 +1257,8 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     }
   };
 
-  const handleExportSingleTeamPeriodExcel = (group: TeamPayrollPeriodGroup) => {
+  const handleExportSingleTeamPeriodExcel = async (group: TeamPayrollPeriodGroup) => {
+    const XLSX = await loadXLSX();
     const rows = group.rows.map((r, index) => ({
       STT: index + 1,
       'Mã kỳ lương': group.displayCode,
@@ -1692,7 +1693,8 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   const filtered = filteredEmployees;
 
   // Export to Excel .xlsx
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const cycleSuffix =
       periodCycle === 'WEEK'
         ? `Tuan${selectedWeek}`

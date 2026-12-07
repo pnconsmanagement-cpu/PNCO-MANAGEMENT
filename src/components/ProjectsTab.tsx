@@ -20,7 +20,7 @@ import {
   X,
   Save,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { Project, Employee, SeasonalWorker, TeamWorker } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
 import { searchIncludes } from '../utils/searchText';
@@ -229,7 +229,8 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
   const completedCount = projects.filter((p) => p.status === 'COMPLETED').length;
 
   // Xuất file Excel dự án
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const dataToExport = filteredProjects.map((p, idx) => ({
       STT: idx + 1,
       'Mã Dự Án': p.code,

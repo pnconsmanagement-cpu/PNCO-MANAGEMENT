@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { Download, X, Building2, CheckCircle2 } from 'lucide-react';
 import { CompanyConfig, Employee } from '../types';
 import { formatNumberOnly } from '../utils/numberToVietnameseWords';
@@ -52,7 +52,8 @@ export const BankExportModal: React.FC<BankExportModalProps> = ({
     onClose();
   };
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
+    const XLSX = await loadXLSX();
     const data = payableEmployees.map((e, idx) => ({
       'STT': idx + 1,
       'Mã Nhân Viên': e.code,

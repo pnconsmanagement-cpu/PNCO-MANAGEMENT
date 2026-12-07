@@ -36,7 +36,7 @@ import {
   Plus,
   Minus,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { Employee, CompanyConfig, ContractAddendum } from '../types';
 import { EmployeeModal } from './EmployeeModal';
 import { AnnualSalaryReviewModal } from './AnnualSalaryReviewModal';
@@ -454,7 +454,8 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
   };
 
   // Xuất file Excel bảng lương & chấm công chi tiết
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const mStr = (config.month || 9) < 10 ? `0${config.month || 9}` : `${config.month || 9}`;
     const dataToExport = filteredEmployees.map((e, index) => ({
       STT: index + 1,

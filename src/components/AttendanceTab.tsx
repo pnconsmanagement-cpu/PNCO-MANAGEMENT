@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { getYearOptions } from '../utils/payrollCalculator';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import {
   CompanyConfig,
   Employee,
@@ -897,7 +897,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   };
 
   // Xuất file Excel Bảng Chấm Công Timeline
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const rows: Record<string, any>[] = [];
     groupedSections.forEach((sec) => {
       sec.items.forEach((item) => {

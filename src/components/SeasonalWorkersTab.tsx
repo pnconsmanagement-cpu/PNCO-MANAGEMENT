@@ -42,7 +42,7 @@ import {
   Users,
   Save,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { SeasonalWorker, CompanyConfig, SeasonalCycleType, PayrollPeriodOption, Project, SalaryAdvance } from '../types';
 import { initialProjects } from '../data/mockProjectsAndTeams';
 import { SeasonalWorkerModal } from './SeasonalWorkerModal';
@@ -603,7 +603,8 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
   };
 
   // Xuất Excel bảng kê chi trả theo đúng kỳ đang chọn
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const dataToExport = filteredWorkers.map((w, index) => ({
       STT: index + 1,
       'Mã thợ': w.code,

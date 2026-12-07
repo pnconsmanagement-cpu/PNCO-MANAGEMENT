@@ -2767,7 +2767,7 @@ export default function App() {
 
     const pendingTablesSet = new Set<string>();
 
-    const triggerSafeSilentReload = (specificTables?: string[]) => {
+    const triggerSafeSilentReload = (specificTables?: string[]): boolean => {
       if (
         hasUnsavedChangesRef.current ||
         isSyncingRef.current ||
@@ -2775,9 +2775,10 @@ export default function App() {
         isUserEditingOrTyping() ||
         isInWriteCooldown()
       ) {
-        return;
+        return false;
       }
       reloadLatestFromCloud({ silent: true, tables: specificTables });
+      return true;
     };
 
     const unsubscribe = subscribeToSupabaseRealtime((_tbl, _ev, payload) => {
@@ -2802,19 +2803,45 @@ export default function App() {
       }, 80);
     });
 
+    // TĂNG TỐC: khi quay lại cửa sổ app, CHỈ tải lại khi Cloud thật sự có thay đổi
+    // (kiểm tra chữ ký ~120 byte), thay vì tải lại toàn bộ dữ liệu mỗi lần chuyển cửa sổ.
+    let focusCheckInFlight = false;
+    const reloadIfCloudChanged = async () => {
+      if (focusCheckInFlight) return;
+      focusCheckInFlight = true;
+      try {
+        const sig = await fetchCloudSyncSignature();
+        if (!sig) {
+          // Không kiểm tra được chữ ký -> giữ cách cũ cho an toàn
+          triggerSafeSilentReload();
+          return;
+        }
+        if (lastKnownCloudSigRef.current === null) {
+          lastKnownCloudSigRef.current = sig;
+          return;
+        }
+        // Chỉ ghi nhận chữ ký mới khi đã thực sự tải lại (nếu đang sửa dở thì lần sau kiểm tra lại)
+        if (sig !== lastKnownCloudSigRef.current && triggerSafeSilentReload()) {
+          lastKnownCloudSigRef.current = sig;
+        }
+      } finally {
+        focusCheckInFlight = false;
+      }
+    };
     const handleWindowFocus = () => {
-      triggerSafeSilentReload();
+      void reloadIfCloudChanged();
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        triggerSafeSilentReload();
+        void reloadIfCloudChanged();
       }
     };
 
     window.addEventListener('focus', handleWindowFocus);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Kiểm tra chữ ký thay đổi siêu nhẹ (~120 bytes, <40ms) mỗi 2 giây phòng trường hợp tường lửa chặn WebSocket
+    // Kiểm tra chữ ký thay đổi siêu nhẹ mỗi 15 giây, dự phòng trường hợp tường lửa chặn WebSocket
+    // (cập nhật tức thời giữa các máy vẫn do kênh Realtime đảm nhiệm)
     const sigInterval = setInterval(async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (
@@ -2833,11 +2860,10 @@ export default function App() {
         lastKnownCloudSigRef.current = sig;
         return;
       }
-      if (sig !== lastKnownCloudSigRef.current) {
+      if (sig !== lastKnownCloudSigRef.current && triggerSafeSilentReload()) {
         lastKnownCloudSigRef.current = sig;
-        triggerSafeSilentReload();
       }
-    }, 2000);
+    }, 15000);
 
     return () => {
       if (realtimeDebounceTimerRef.current) {
