@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import DebouncedSearchInput from './DebouncedSearchInput';
 import { getYearOptions } from '../utils/payrollCalculator';
 import { loadXLSX } from '../utils/lazyLibs';
 import {
@@ -80,6 +81,20 @@ interface DayMeta {
 /**
  * Lấy chữ cái viết tắt từ Họ và Tên (VD: "Hán Văn Quang" -> "HVQ", "Hán Kiều Duy Phôn" -> "HKDP")
  */
+// 1 dòng của Bản Chấm Công: chỉ vẽ lại khi dữ liệu dòng, ô đang chọn hoặc tháng thay đổi
+type AttendanceRowProps = {
+  worker: any;
+  wIdx: number;
+  days: unknown;
+  selectedDay: number | null;
+  render: (worker: any, wIdx: number, selectedDay: number | null) => React.ReactNode;
+};
+const MemoAttendanceRow = React.memo(
+  ({ worker, wIdx, selectedDay, render }: AttendanceRowProps) => <>{render(worker, wIdx, selectedDay)}</>,
+  (a, b) =>
+    a.worker === b.worker && a.wIdx === b.wIdx && a.days === b.days && a.selectedDay === b.selectedDay
+);
+
 function getInitials(fullName: string): string {
   if (!fullName) return 'NV';
   const parts = fullName
@@ -429,6 +444,335 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     daysInMonthMeta,
     config.standardWorkDays,
   ]);
+
+  // Các nút trong từng dòng luôn gọi bản hàm mới nhất (dòng không đổi thì không cần vẽ lại)
+  const rowActionsRef = useRef<{
+    handleClearMonthForWorker: (code: string) => void;
+    handleFillFullMonthForWorker: (code: string) => void;
+  }>({ handleClearMonthForWorker: () => {}, handleFillFullMonthForWorker: () => {} });
+
+  // Vẽ 1 dòng nhân sự của Bản Chấm Công. Dòng chỉ được vẽ lại khi dữ liệu của chính dòng đó đổi
+  // (bấm chọn 1 ô / đóng hộp chấm công không còn phải vẽ lại cả bảng ~2.000 ô).
+  const renderAttendanceRow = (worker: any, wIdx: number, selectedDay: number | null) => {
+    const initials = getInitials(worker.fullName);
+    return (
+                    <tr
+                      data-att-row={wIdx}
+                      className="hover:bg-orange-50/30 transition-colors group"
+                    >
+                      {/* Cột Nhân Sự + Trạng thái Tham gia chấm công (Sticky Left) */}
+                      <td className="py-1.5 px-2.5 sticky left-0 z-20 bg-white group-hover:bg-orange-50/40 border-r border-slate-100">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className={`w-7 h-7 rounded-full text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs ${
+                                worker.isParticipating ? 'bg-[#e86c3a]' : 'bg-slate-400'
+                              }`}
+                            >
+                              {initials}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="truncate leading-tight">
+                                <span className="font-bold text-slate-800 text-[12px]">
+                                  {worker.fullName}
+                                </span>{' '}
+                                <span className="text-slate-500 font-medium text-[10px]">
+                                  ({worker.code})
+                                </span>
+                              </div>
+                              <div className="mt-0.5 flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (worker.isParticipating && worker.totals.totalCong > 0) {
+                                      rowActionsRef.current.handleClearMonthForWorker(worker.code);
+                                    } else {
+                                      rowActionsRef.current.handleFillFullMonthForWorker(worker.code);
+                                    }
+                                  }}
+                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                                    worker.isParticipating
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                                      : 'bg-slate-100 text-slate-500 border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700'
+                                  }`}
+                                  title={
+                                    worker.isParticipating
+                                      ? 'Nhân viên đang tham gia chấm công (Đã tự động nhảy lương bên Bản Lương). Bấm để xóa trắng công.'
+                                      : 'Nhân viên chưa chấm công. Bấm vào đây để bật Tham gia chấm công (đủ công chuẩn) và nhảy lương ngay!'
+                                  }
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      worker.isParticipating ? 'bg-emerald-500' : 'bg-slate-400'
+                                    }`}
+                                  />
+                                  <span>
+                                    {worker.isParticipating
+                                      ? 'Tham gia chấm công'
+                                      : 'Chưa chấm công (Bấm để chấm)'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Nút lấy link chấm công cá nhân nhanh khi rê chuột */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShareModalTargetId(String(worker.code));
+                              setIsShareModalOpen(true);
+                            }}
+                            className="opacity-60 group-hover:opacity-100 p-1 rounded hover:bg-emerald-50 text-emerald-600 transition cursor-pointer shrink-0"
+                            title={`Gửi link chấm công cá nhân cho ${worker.fullName}`}
+                          >
+                            <Smartphone className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+
+                      {/* Các ô ngày 1 -> 30/31 (Icon nhỏ gọn giống mẫu Timeline) */}
+                      {daysInMonthMeta.map((dm) => {
+                        const dRec = worker.daysMap[dm.day];
+                        const rawOt = Number(dRec?.otHours || 0);
+                        const status: DayStatusType = dRec
+                          ? dRec.statusType === 'LEAVE'
+                            ? 'LEAVE'
+                            : dRec.statusType === 'OT_ONLY' || (dRec.statusType === 'ABSENT' && rawOt > 0)
+                            ? 'OT_ONLY'
+                            : dRec.statusType === 'ABSENT'
+                            ? 'ABSENT'
+                            : dRec.statusType === 'LATE'
+                            ? 'LATE'
+                            : dRec.workUnits === 1
+                            ? 'FULL'
+                            : dRec.workUnits === 0.5
+                            ? 'HALF'
+                            : rawOt > 0
+                            ? 'OT_ONLY'
+                            : 'NONE'
+                          : 'NONE';
+
+                        const otHours = status === 'ABSENT' || status === 'LEAVE' ? 0 : rawOt;
+                        const isSelectedCell = selectedDay === dm.day;
+
+                        return (
+                          <td
+                            key={dm.day}
+                            className={`p-0.5 text-center align-middle relative ${
+                              dm.isToday ? 'bg-amber-50/50' : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingCell({
+                                  workerCode: worker.code,
+                                  workerName: worker.fullName,
+                                  day: dm.day,
+                                  dateStr: dm.dateStr,
+                                  dayOfWeek: dm.dayOfWeek,
+                                })
+                              }
+                              title={`${worker.fullName} - Ngày ${dm.dateStr} (${dm.dayOfWeek}): ${
+                                status === 'FULL'
+                                  ? '1.0 công'
+                                  : status === 'HALF'
+                                  ? '0.5 công'
+                                  : status === 'OT_ONLY'
+                                  ? 'Chỉ tăng ca (0 công chính)'
+                                  : status === 'ABSENT'
+                                  ? 'Vắng mặt (VM)'
+                                  : status === 'LEAVE'
+                                  ? 'Nghỉ phép (NP)'
+                                  : status === 'LATE'
+                                  ? 'Đi muộn (ĐM)'
+                                  : 'Chưa chấm'
+                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}`}
+                              className={`w-7 h-7 mx-auto rounded-md flex items-center justify-center relative cursor-pointer transition-all ${
+                                isSelectedCell
+                                  ? 'ring-2 ring-[#e85d2a] scale-110 z-20'
+                                  : 'hover:scale-105'
+                              } ${
+                                status === 'FULL' || status === 'HALF'
+                                  ? 'bg-[#4caf50] text-white shadow-2xs'
+                                  : status === 'OT_ONLY'
+                                  ? 'bg-orange-500 text-white shadow-2xs'
+                                  : status === 'ABSENT'
+                                  ? 'bg-[#ef5350] text-white shadow-2xs'
+                                  : status === 'LEAVE'
+                                  ? 'bg-[#2196f3] text-white shadow-2xs'
+                                  : status === 'LATE'
+                                  ? 'bg-amber-500 text-white shadow-2xs'
+                                  : dm.isWeekend
+                                  ? 'bg-slate-100/90 text-slate-400 hover:bg-slate-200/70'
+                                  : 'bg-slate-50/90 text-slate-400 hover:bg-slate-100'
+                              }`}
+                            >
+                              {status === 'FULL' && (
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              )}
+                              {status === 'HALF' && (
+                                <span className="text-[11px] font-extrabold leading-none">
+                                  ½
+                                </span>
+                              )}
+                              {status === 'OT_ONLY' && (
+                                <span className="text-[9px] font-black leading-none">
+                                  TC
+                                </span>
+                              )}
+                              {status === 'ABSENT' && (
+                                <X className="w-3.5 h-3.5 stroke-[3]" />
+                              )}
+                              {status === 'LEAVE' && (
+                                <Calendar className="w-3.5 h-3.5 stroke-[2.5]" />
+                              )}
+                              {status === 'LATE' && (
+                                <span className="text-[9px] font-black leading-none">
+                                  ĐM
+                                </span>
+                              )}
+                              {status === 'NONE' && (
+                                <span className="text-[11px] font-bold text-slate-400 leading-none">
+                                  ·
+                                </span>
+                              )}
+
+                              {/* Badge số giờ tăng ca (OT) màu cam ở góc trên bên phải */}
+                              {otHours > 0 && (
+                                <span className="absolute -top-1.5 -right-1 bg-[#f57c00] text-white text-[8px] font-extrabold px-1 py-0 rounded-full leading-tight shadow-2xs border border-white/60">
+                                  {otHours}h
+                                </span>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+
+                      {/* 6 Cột Tổng Hợp Cuối Dòng: Công | VM | ĐM | NP | Giờ TC | Thực lĩnh (Bản Lương) */}
+                      <td className="py-1.5 px-1 text-center">
+                        <span className="inline-block w-full py-1 px-1 rounded-md bg-emerald-50 text-emerald-600 font-extrabold text-[11px]">
+                          {worker.totals.totalCong}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-1 text-center">
+                        <span className="inline-block w-full py-1 px-1 rounded-md bg-rose-50 text-rose-600 font-extrabold text-[11px]">
+                          {worker.totals.totalVM}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-1 text-center">
+                        <span className="inline-block w-full py-1 px-1 rounded-md bg-amber-50 text-amber-600 font-extrabold text-[11px]">
+                          {worker.totals.totalDM}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-1 text-center">
+                        <span className="inline-block w-full py-1 px-1 rounded-md bg-sky-50 text-sky-600 font-extrabold text-[11px]">
+                          {worker.totals.totalNP}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-1.5 text-center">
+                        <span className="inline-block w-full py-1 px-1 rounded-md bg-orange-50 text-orange-600 font-extrabold text-[11px]">
+                          {worker.totals.totalOT}
+                        </span>
+                      </td>
+                      <td className="py-1.5 px-2 text-right">
+                        <span
+                          className={`inline-block w-full py-1 px-1.5 rounded-md font-extrabold text-[11px] font-mono ${
+                            worker.netSalary > 0
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-50 text-slate-400'
+                          }`}
+                          title="Lương thực lĩnh tự động đồng bộ sang Bản Lương"
+                        >
+                          {worker.netSalary > 0 ? `${formatNumberOnly(worker.netSalary)} đ` : '0 đ'}
+                        </span>
+                      </td>
+                    </tr>
+    );
+  };
+
+  // CHỈ VẼ NHỮNG DÒNG ĐANG NHÌN THẤY trong khung cuộn Bản Chấm Công (+ dư mỗi phía ~10 dòng).
+  // Bảng nhiều nhân sự x 31 ngày có hơn 2.000 ô: vẽ hết làm mở tab & bấm ô bị khựng.
+  // Chỉ là cách hiển thị: dữ liệu, tổng công, tìm kiếm... vẫn tính trên toàn bộ danh sách.
+  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement>(null);
+  const [scrollView, setScrollView] = useState({ top: 0, height: 700 });
+  const [rowHeights, setRowHeights] = useState({ row: 56, header: 46 });
+  const scrollRafRef = useRef<number | null>(null);
+  const handleTableScroll = () => {
+    if (scrollRafRef.current != null) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = tableScrollRef.current;
+      if (!el) return;
+      setScrollView((prev) =>
+        Math.abs(prev.top - el.scrollTop) < 8 && prev.height === el.clientHeight
+          ? prev
+          : { top: el.scrollTop, height: el.clientHeight }
+      );
+    });
+  };
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current != null) window.cancelAnimationFrame(scrollRafRef.current);
+    },
+    []
+  );
+
+  const flatTableEntries = useMemo(() => {
+    const entries: Array<
+      | { kind: 'header'; key: string; groupName: string; top: number }
+      | { kind: 'row'; key: string; worker: any; wIdx: number; top: number }
+    > = [];
+    let top = 0;
+    groupedSections.forEach((section) => {
+      entries.push({ kind: 'header', key: `h_${section.groupName}`, groupName: section.groupName, top });
+      top += rowHeights.header;
+      section.items.forEach((worker: any, wIdx: number) => {
+        entries.push({ kind: 'row', key: `${worker.code || worker.id}_${wIdx}`, worker, wIdx, top });
+        top += rowHeights.row;
+      });
+    });
+    return { entries, total: top };
+  }, [groupedSections, rowHeights]);
+
+  const VIRTUAL_BUFFER_PX = 600;
+  const visibleRange = useMemo(() => {
+    const { entries } = flatTableEntries;
+    const from = scrollView.top - VIRTUAL_BUFFER_PX;
+    const to = scrollView.top + scrollView.height + VIRTUAL_BUFFER_PX;
+    let start = 0;
+    while (start < entries.length - 1 && entries[start + 1].top <= from) start++;
+    let end = start;
+    while (end < entries.length - 1 && entries[end + 1].top < to) end++;
+    return { start, end };
+  }, [flatTableEntries, scrollView]);
+
+  // Đo chiều cao thật của 1 dòng / 1 tiêu đề để khoảng trống trên-dưới khớp với bảng thật
+  useLayoutEffect(() => {
+    const tbody = tbodyRef.current;
+    if (!tbody) return;
+    const rows = tbody.querySelectorAll<HTMLTableRowElement>('tr[data-att-row]');
+    const header = tbody.querySelector<HTMLTableRowElement>('tr[data-att-header]');
+    let row = rowHeights.row;
+    if (rows.length >= 2) {
+      const first = rows[0];
+      const last = rows[rows.length - 1];
+      const span = last.offsetTop - first.offsetTop;
+      const headersBetween = (Array.prototype.slice.call(tbody.querySelectorAll('tr[data-att-header]')) as HTMLTableRowElement[]).filter(
+        (h) => h.offsetTop > first.offsetTop && h.offsetTop < last.offsetTop
+      );
+      const headerSum = headersBetween.reduce((sum, h) => sum + h.offsetHeight, 0);
+      row = (span - headerSum) / (rows.length - 1);
+    } else if (rows.length === 1) {
+      row = rows[0].offsetHeight;
+    }
+    const headerH = header ? header.offsetHeight : rowHeights.header;
+    if (row > 0 && (Math.abs(row - rowHeights.row) > 0.5 || Math.abs(headerH - rowHeights.header) > 0.5)) {
+      setRowHeights({ row, header: headerH });
+    }
+  });
 
   function grpNameOrTrade(w: SeasonalWorker) {
     return w.project || w.trade || 'Thời vụ';
@@ -845,6 +1189,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     setEditingCell(null);
     setToastMessage(`Đã đặt về "Chưa chấm công" (0 công) tháng ${currentMonth}/${currentYear} của ${workerCode}!`);
   };
+  rowActionsRef.current = { handleClearMonthForWorker, handleFillFullMonthForWorker };
 
   // Chấm nhanh toàn bộ nhân viên trong tháng hiện tại (T2 -> T7) để tất cả tham gia chấm công & nhảy lương
   const handleFillAllWorkersInMonth = () => {
@@ -1022,10 +1367,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         {/* Ô tìm kiếm nhanh nhân viên chấm công */}
         <div className="relative flex-1 min-w-[240px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
+          <DebouncedSearchInput
             type="text"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onValueChange={setSearchTerm}
             placeholder="Tìm nhanh tên hoặc mã nhân viên chấm công..."
             className="w-full pl-9 pr-8 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#0f3d64] rounded-lg text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none transition"
           />
@@ -1145,7 +1490,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       {/* ===================================================================== */}
       {/* BẢNG MA TRẬN TIMELINE CHẤM CÔNG THEO NGÀY (1 -> 30/31) */}
       {/* ===================================================================== */}
-      <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-[680px] shadow-2xs bg-white">
+      <div
+        ref={tableScrollRef}
+        onScroll={handleTableScroll}
+        className="border border-slate-200 rounded-xl overflow-x-auto max-h-[680px] shadow-2xs bg-white"
+      >
         <table className="w-full border-collapse text-left select-none">
           <thead className="sticky top-0 z-30 bg-[#f8fafc] border-b border-slate-200 text-[11px]">
             <tr>
@@ -1218,263 +1567,46 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-slate-100 text-xs">
-            {groupedSections.map((section) => (
-              <React.Fragment key={section.groupName}>
-                {/* DÒNG TIÊU ĐỀ PHÒNG BAN / BỘ PHẬN */}
-                <tr className="bg-white">
+          <tbody ref={tbodyRef} className="divide-y divide-slate-100 text-xs">
+            {visibleRange.start > 0 && flatTableEntries.entries.length > 0 && (
+              <tr aria-hidden="true" style={{ height: flatTableEntries.entries[visibleRange.start].top }}>
+                <td colSpan={daysInMonthMeta.length + 7} className="p-0" />
+              </tr>
+            )}
+            {flatTableEntries.entries.slice(visibleRange.start, visibleRange.end + 1).map((entry) =>
+              entry.kind === 'header' ? (
+                /* DÒNG TIÊU ĐỀ PHÒNG BAN / BỘ PHẬN */
+                <tr key={entry.key} className="bg-white" data-att-header="1">
                   <td
                     colSpan={daysInMonthMeta.length + 7}
                     className="pt-4 pb-1.5 px-3 font-extrabold text-xs sm:text-sm text-slate-800 uppercase tracking-wide border-b-2 border-[#e86c3a]"
                   >
-                    {section.groupName}
+                    {entry.groupName}
                   </td>
                 </tr>
-
-                {/* CÁC DÒNG NHÂN SỰ TRONG PHÒNG BAN */}
-                {section.items.map((worker, wIdx) => {
-                  const initials = getInitials(worker.fullName);
-
-                  return (
-                    <tr
-                      key={`${worker.code || worker.id}_${wIdx}`}
-                      className="hover:bg-orange-50/30 transition-colors group"
-                    >
-                      {/* Cột Nhân Sự + Trạng thái Tham gia chấm công (Sticky Left) */}
-                      <td className="py-1.5 px-2.5 sticky left-0 z-20 bg-white group-hover:bg-orange-50/40 border-r border-slate-100">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div
-                              className={`w-7 h-7 rounded-full text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-2xs ${
-                                worker.isParticipating ? 'bg-[#e86c3a]' : 'bg-slate-400'
-                              }`}
-                            >
-                              {initials}
-                            </div>
-                            <div className="min-w-0">
-                              <div className="truncate leading-tight">
-                                <span className="font-bold text-slate-800 text-[12px]">
-                                  {worker.fullName}
-                                </span>{' '}
-                                <span className="text-slate-500 font-medium text-[10px]">
-                                  ({worker.code})
-                                </span>
-                              </div>
-                              <div className="mt-0.5 flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (worker.isParticipating && worker.totals.totalCong > 0) {
-                                      handleClearMonthForWorker(worker.code);
-                                    } else {
-                                      handleFillFullMonthForWorker(worker.code);
-                                    }
-                                  }}
-                                  className={`px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
-                                    worker.isParticipating
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                                      : 'bg-slate-100 text-slate-500 border border-slate-200 hover:bg-emerald-50 hover:text-emerald-700'
-                                  }`}
-                                  title={
-                                    worker.isParticipating
-                                      ? 'Nhân viên đang tham gia chấm công (Đã tự động nhảy lương bên Bản Lương). Bấm để xóa trắng công.'
-                                      : 'Nhân viên chưa chấm công. Bấm vào đây để bật Tham gia chấm công (đủ công chuẩn) và nhảy lương ngay!'
-                                  }
-                                >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full ${
-                                      worker.isParticipating ? 'bg-emerald-500' : 'bg-slate-400'
-                                    }`}
-                                  />
-                                  <span>
-                                    {worker.isParticipating
-                                      ? 'Tham gia chấm công'
-                                      : 'Chưa chấm công (Bấm để chấm)'}
-                                  </span>
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Nút lấy link chấm công cá nhân nhanh khi rê chuột */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShareModalTargetId(String(worker.code));
-                              setIsShareModalOpen(true);
-                            }}
-                            className="opacity-60 group-hover:opacity-100 p-1 rounded hover:bg-emerald-50 text-emerald-600 transition cursor-pointer shrink-0"
-                            title={`Gửi link chấm công cá nhân cho ${worker.fullName}`}
-                          >
-                            <Smartphone className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-
-                      {/* Các ô ngày 1 -> 30/31 (Icon nhỏ gọn giống mẫu Timeline) */}
-                      {daysInMonthMeta.map((dm) => {
-                        const dRec = worker.daysMap[dm.day];
-                        const rawOt = Number(dRec?.otHours || 0);
-                        const status: DayStatusType = dRec
-                          ? dRec.statusType === 'LEAVE'
-                            ? 'LEAVE'
-                            : dRec.statusType === 'OT_ONLY' || (dRec.statusType === 'ABSENT' && rawOt > 0)
-                            ? 'OT_ONLY'
-                            : dRec.statusType === 'ABSENT'
-                            ? 'ABSENT'
-                            : dRec.statusType === 'LATE'
-                            ? 'LATE'
-                            : dRec.workUnits === 1
-                            ? 'FULL'
-                            : dRec.workUnits === 0.5
-                            ? 'HALF'
-                            : rawOt > 0
-                            ? 'OT_ONLY'
-                            : 'NONE'
-                          : 'NONE';
-
-                        const otHours = status === 'ABSENT' || status === 'LEAVE' ? 0 : rawOt;
-                        const isSelectedCell =
-                          editingCell?.workerCode === worker.code &&
-                          editingCell?.day === dm.day;
-
-                        return (
-                          <td
-                            key={dm.day}
-                            className={`p-0.5 text-center align-middle relative ${
-                              dm.isToday ? 'bg-amber-50/50' : ''
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingCell({
-                                  workerCode: worker.code,
-                                  workerName: worker.fullName,
-                                  day: dm.day,
-                                  dateStr: dm.dateStr,
-                                  dayOfWeek: dm.dayOfWeek,
-                                })
-                              }
-                              title={`${worker.fullName} - Ngày ${dm.dateStr} (${dm.dayOfWeek}): ${
-                                status === 'FULL'
-                                  ? '1.0 công'
-                                  : status === 'HALF'
-                                  ? '0.5 công'
-                                  : status === 'OT_ONLY'
-                                  ? 'Chỉ tăng ca (0 công chính)'
-                                  : status === 'ABSENT'
-                                  ? 'Vắng mặt (VM)'
-                                  : status === 'LEAVE'
-                                  ? 'Nghỉ phép (NP)'
-                                  : status === 'LATE'
-                                  ? 'Đi muộn (ĐM)'
-                                  : 'Chưa chấm'
-                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}`}
-                              className={`w-7 h-7 mx-auto rounded-md flex items-center justify-center relative cursor-pointer transition-all ${
-                                isSelectedCell
-                                  ? 'ring-2 ring-[#e85d2a] scale-110 z-20'
-                                  : 'hover:scale-105'
-                              } ${
-                                status === 'FULL' || status === 'HALF'
-                                  ? 'bg-[#4caf50] text-white shadow-2xs'
-                                  : status === 'OT_ONLY'
-                                  ? 'bg-orange-500 text-white shadow-2xs'
-                                  : status === 'ABSENT'
-                                  ? 'bg-[#ef5350] text-white shadow-2xs'
-                                  : status === 'LEAVE'
-                                  ? 'bg-[#2196f3] text-white shadow-2xs'
-                                  : status === 'LATE'
-                                  ? 'bg-amber-500 text-white shadow-2xs'
-                                  : dm.isWeekend
-                                  ? 'bg-slate-100/90 text-slate-400 hover:bg-slate-200/70'
-                                  : 'bg-slate-50/90 text-slate-400 hover:bg-slate-100'
-                              }`}
-                            >
-                              {status === 'FULL' && (
-                                <Check className="w-3.5 h-3.5 stroke-[3]" />
-                              )}
-                              {status === 'HALF' && (
-                                <span className="text-[11px] font-extrabold leading-none">
-                                  ½
-                                </span>
-                              )}
-                              {status === 'OT_ONLY' && (
-                                <span className="text-[9px] font-black leading-none">
-                                  TC
-                                </span>
-                              )}
-                              {status === 'ABSENT' && (
-                                <X className="w-3.5 h-3.5 stroke-[3]" />
-                              )}
-                              {status === 'LEAVE' && (
-                                <Calendar className="w-3.5 h-3.5 stroke-[2.5]" />
-                              )}
-                              {status === 'LATE' && (
-                                <span className="text-[9px] font-black leading-none">
-                                  ĐM
-                                </span>
-                              )}
-                              {status === 'NONE' && (
-                                <span className="text-[11px] font-bold text-slate-400 leading-none">
-                                  ·
-                                </span>
-                              )}
-
-                              {/* Badge số giờ tăng ca (OT) màu cam ở góc trên bên phải */}
-                              {otHours > 0 && (
-                                <span className="absolute -top-1.5 -right-1 bg-[#f57c00] text-white text-[8px] font-extrabold px-1 py-0 rounded-full leading-tight shadow-2xs border border-white/60">
-                                  {otHours}h
-                                </span>
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-
-                      {/* 6 Cột Tổng Hợp Cuối Dòng: Công | VM | ĐM | NP | Giờ TC | Thực lĩnh (Bản Lương) */}
-                      <td className="py-1.5 px-1 text-center">
-                        <span className="inline-block w-full py-1 px-1 rounded-md bg-emerald-50 text-emerald-600 font-extrabold text-[11px]">
-                          {worker.totals.totalCong}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-1 text-center">
-                        <span className="inline-block w-full py-1 px-1 rounded-md bg-rose-50 text-rose-600 font-extrabold text-[11px]">
-                          {worker.totals.totalVM}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-1 text-center">
-                        <span className="inline-block w-full py-1 px-1 rounded-md bg-amber-50 text-amber-600 font-extrabold text-[11px]">
-                          {worker.totals.totalDM}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-1 text-center">
-                        <span className="inline-block w-full py-1 px-1 rounded-md bg-sky-50 text-sky-600 font-extrabold text-[11px]">
-                          {worker.totals.totalNP}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-1.5 text-center">
-                        <span className="inline-block w-full py-1 px-1 rounded-md bg-orange-50 text-orange-600 font-extrabold text-[11px]">
-                          {worker.totals.totalOT}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-2 text-right">
-                        <span
-                          className={`inline-block w-full py-1 px-1.5 rounded-md font-extrabold text-[11px] font-mono ${
-                            worker.netSalary > 0
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-slate-50 text-slate-400'
-                          }`}
-                          title="Lương thực lĩnh tự động đồng bộ sang Bản Lương"
-                        >
-                          {worker.netSalary > 0 ? `${formatNumberOnly(worker.netSalary)} đ` : '0 đ'}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </React.Fragment>
-            ))}
+              ) : (
+                /* DÒNG NHÂN SỰ */
+                <MemoAttendanceRow
+                  key={entry.key}
+                  worker={entry.worker}
+                  wIdx={entry.wIdx}
+                  days={daysInMonthMeta}
+                  selectedDay={editingCell?.workerCode === entry.worker.code ? editingCell.day : null}
+                  render={renderAttendanceRow}
+                />
+              )
+            )}
+            {visibleRange.end < flatTableEntries.entries.length - 1 && (
+              <tr
+                aria-hidden="true"
+                style={{
+                  height:
+                    flatTableEntries.total - flatTableEntries.entries[visibleRange.end + 1].top,
+                }}
+              >
+                <td colSpan={daysInMonthMeta.length + 7} className="p-0" />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import DebouncedSearchInput from './DebouncedSearchInput';
 import {
   UserPlus,
   Search,
@@ -951,11 +952,11 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
             {/* Ô Tìm kiếm */}
             <div className="relative flex-1 min-w-[220px] max-w-sm">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
+              <DebouncedSearchInput
                 type="text"
                 placeholder="Tìm họ tên, mã NV, chức danh, số HĐ, SĐT..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onValueChange={setSearchTerm}
                 className="w-full pl-8 pr-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-sky-600 bg-slate-50 focus:bg-white text-xs"
               />
             </div>

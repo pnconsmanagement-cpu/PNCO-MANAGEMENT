@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import DebouncedSearchInput from './DebouncedSearchInput';
 import {
   HardHat,
   Search,
@@ -837,11 +838,11 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
           {/* Input Tìm kiếm */}
           <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-            <input
+            <DebouncedSearchInput
               type="text"
               placeholder="Tìm theo tên thợ, mã, SĐT, CCCD, nghề nghiệp..."
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onValueChange={setSearchTerm}
               className="w-full pl-9 pr-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-500 text-xs"
             />
           </div>
