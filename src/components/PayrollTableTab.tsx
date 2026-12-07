@@ -76,6 +76,7 @@ import {
   TeamPayrollPeriodWorkerRow,
 } from './TeamBatchPayrollModal';
 import { searchIncludes } from '../utils/searchText';
+import { findMisplacedTeamVouchers, applyMisplacedTeamVoucherFix } from '../utils/teamVoucherRepair';
 import DebouncedSearchInput from './DebouncedSearchInput';
 
 interface PayrollTableTabProps {
@@ -681,6 +682,35 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   const [viewingTeamPeriodGroupKey, setViewingTeamPeriodGroupKey] = useState<string | null>(null);
   const [detailModalSearchTerm, setDetailModalSearchTerm] = useState<string>('');
   const [confirmDeleteGroupKey, setConfirmDeleteGroupKey] = useState<string | null>(null);
+  // Phiếu lương Tổ Đội của tháng khác bị bản khôi phục cũ dồn nhầm vào tháng đang xem
+  const [showMisplacedRepair, setShowMisplacedRepair] = useState(false);
+  const [isRepairingMisplaced, setIsRepairingMisplaced] = useState(false);
+  const misplacedTeamVouchers = useMemo(
+    () => findMisplacedTeamVouchers(seasonalWorkers, currentMonth, currentYear),
+    [seasonalWorkers, currentMonth, currentYear]
+  );
+  const handleRepairMisplacedTeamVouchers = async () => {
+    if (misplacedTeamVouchers.length === 0) return;
+    const updatedWorkers = applyMisplacedTeamVoucherFix(misplacedTeamVouchers, currentMonth, currentYear);
+    if (updatedWorkers.length === 0) return;
+    setIsRepairingMisplaced(true);
+    try {
+      if (onSaveTeamBatchToCloud) {
+        const res = await onSaveTeamBatchToCloud(updatedWorkers);
+        setSavePayrollNotice(
+          res.success
+            ? `✓ Đã trả ${misplacedTeamVouchers.length} phiếu lương về đúng tháng gốc và cập nhật Database.`
+            : `⚠ Đã sửa trên máy nhưng lỗi ghi Database (${res.error || 'mất kết nối'}) — vui lòng nhấn "Lưu Data"!`
+        );
+      } else if (onBatchUpdateTeamWorkersList) {
+        onBatchUpdateTeamWorkersList(updatedWorkers);
+        setSavePayrollNotice('✓ Đã trả phiếu lương về đúng tháng gốc trên máy — nhấn "Lưu Data" để lưu lên Cloud.');
+      }
+      setShowMisplacedRepair(false);
+    } finally {
+      setIsRepairingMisplaced(false);
+    }
+  };
   const [confirmRemoveVoucherId, setConfirmRemoveVoucherId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2389,6 +2419,72 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                 </div>
               );
             })()}
+
+            {seasonalCycleTab === 'TEAM' && misplacedTeamVouchers.length > 0 && (
+              <div className="mt-2.5 p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold">
+                    ⚠ Phát hiện {misplacedTeamVouchers.length} phiếu lương Tổ Đội của tháng khác bị chép nhầm vào Tháng{' '}
+                    {String(currentMonth).padStart(2, '0')}/{currentYear} (làm sai thống kê tháng này).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMisplacedRepair((v) => !v)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                  >
+                    {showMisplacedRepair ? 'Ẩn danh sách' : 'Xem & trả về đúng tháng'}
+                  </button>
+                </div>
+                {showMisplacedRepair && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="max-h-72 overflow-auto rounded-lg border border-amber-200 bg-white">
+                      <table className="w-full text-[11px]">
+                        <thead className="bg-amber-100 sticky top-0">
+                          <tr>
+                            <th className="px-2 py-1 text-left">Công nhân</th>
+                            <th className="px-2 py-1 text-left">Mã KL</th>
+                            <th className="px-2 py-1 text-right">Thực lĩnh</th>
+                            <th className="px-2 py-1 text-left">Tháng gốc</th>
+                            <th className="px-2 py-1 text-left">Xử lý</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {misplacedTeamVouchers.map((it) => (
+                            <tr key={`${it.worker.id}-${it.voucher.id}`} className="border-t border-amber-100">
+                              <td className="px-2 py-1">{it.worker.fullName}</td>
+                              <td className="px-2 py-1">{it.voucher.batchCode || '-'}</td>
+                              <td className="px-2 py-1 text-right font-mono">{formatNumberOnly(it.voucher.netSalary || 0)}</td>
+                              <td className="px-2 py-1">
+                                {String(it.targetMonth).padStart(2, '0')}/{it.targetYear} • ngày chi {it.correctedPaymentDate}
+                              </td>
+                              <td className="px-2 py-1">
+                                {it.action === 'MOVE'
+                                  ? 'Chuyển về tháng gốc'
+                                  : 'Tháng gốc đã có — bỏ bản chép ở tháng này'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-slate-600">
+                        Dữ liệu gốc các tháng khác được giữ nguyên; chỉ bỏ bản chép nhầm khỏi Tháng{' '}
+                        {String(currentMonth).padStart(2, '0')}/{currentYear}.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isRepairingMisplaced}
+                        onClick={() => void handleRepairMisplacedTeamVouchers()}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold"
+                      >
+                        {isRepairingMisplaced ? 'Đang xử lý...' : `Xác nhận trả ${misplacedTeamVouchers.length} phiếu về đúng tháng`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Thanh hướng dẫn gọn cho Bảng Thống Kê Kỳ Lương Tổ Đội — CHỈ HIỆN TẠI TAB BẢN LƯƠNG TỔ ĐỘI */}
             {seasonalCycleTab === 'TEAM' && (
