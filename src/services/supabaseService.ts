@@ -5131,10 +5131,17 @@ export const scanRecoverableSupabaseHistory = async (
         if (!entry.dailyRate || entry.dailyRate <= 0) {
           entry.payrollCycleType = 'TEAM';
         }
+        // Xác định ĐÚNG tháng của kỳ lương Tổ Đội. period_code thường có dạng "KL 0001 (11/2026)",
+        // id có dạng "PR-TEAMKL-11_2026-...". KHÔNG được mặc định về tháng đang xem (trước đây làm
+        // toàn bộ kỳ lương các tháng cũ bị dồn sang tháng hiện tại với ngày 28).
         const periodCodeStr = String(row.period_code || pData.periodCode || '');
-        const pm = periodCodeStr.match(/^(\d{1,2})\/(\d{4})$/);
-        const mNum = pm ? Number(pm[1]) : activeMonth;
-        const yNum = pm ? Number(pm[2]) : activeYear;
+        const pm =
+          periodCodeStr.match(/(?:^|\D)(\d{1,2})\/(\d{4})(?:\D|$)/) ||
+          rowId.match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/);
+        if (!pm) return;
+        const mNum = Number(pm[1]);
+        const yNum = Number(pm[2]);
+        if (!(mNum >= 1 && mNum <= 12) || !(yNum >= 2000)) return;
         const monthKey = `${yNum}-${String(mNum).padStart(2, '0')}`;
         const wKey = normalizeWorkerKey(entry.code, entry.fullName);
         if (!teamVouchersByWorkerAndMonth.has(wKey)) {
@@ -5158,7 +5165,10 @@ export const scanRecoverableSupabaseHistory = async (
               id: vId,
               batchCode,
               orderIndex: list.length + 1,
-              paymentDate: `${yNum}-${String(mNum).padStart(2, '0')}-28`,
+              paymentDate:
+                String(pData?.activeVoucher?.paymentDate || '').trim() ||
+                (notesStr.match(/Ngày chi:\s*(\d{4}-\d{2}-\d{2})/) || [])[1] ||
+                `${yNum}-${String(mNum).padStart(2, '0')}-28`,
               project: proj || entry.project || 'Coherent Vsip 3',
               salaryByDays: salAmt,
               otherBonus: bonAmt,

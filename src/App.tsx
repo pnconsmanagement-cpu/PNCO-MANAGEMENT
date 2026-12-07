@@ -2610,12 +2610,23 @@ export default function App() {
   }, [supabaseConfigVersion]);
 
   // HÀM QUÉT & KHÔI PHỤC TỰ ĐỘNG CÔNG NHÂN THẬT TỪ CÁC BẢNG LỊCH SỬ TRÊN SUPABASE (payroll_records, attendance_records, salary_advances)
-  const handleRecoverFromSupabaseHistory = async (options?: { persistToCloud?: boolean }) => {
+  const handleRecoverFromSupabaseHistory = async (options?: { persistToCloud?: boolean; auto?: boolean }) => {
     if (!isSupabaseConfigured() || isScanningRecovery) return;
     setIsScanningRecovery(true);
     try {
       const curM = activeMonthRef.current;
       const curY = activeYearRef.current;
+      // Máy mới / trình duyệt vừa xóa bộ nhớ sẽ tạm hiện 12 thợ mẫu trong lúc chờ tải Cloud.
+      // Nếu trên Cloud vẫn còn danh sách công nhân thật thì KHÔNG tái tạo (để bước tải Cloud bình thường xử lý).
+      if (options?.auto) {
+        const cloudSeaNow = await loadSeasonalWorkersFromSupabase(periodCodeRef.current).catch(() => null);
+        if (cloudSeaNow && cloudSeaNow.length > 0 && !isDefaultMockSeasonalWorkerList(cloudSeaNow)) {
+          return;
+        }
+        if (!isDefaultMockSeasonalWorkerList(seasonalWorkersRef.current)) {
+          return;
+        }
+      }
       const scan = await scanRecoverableSupabaseHistory(curM, curY);
       setHistoryRecoveryScan(scan);
 
@@ -2699,7 +2710,8 @@ export default function App() {
     if (autoRecoveryAttemptedRef.current) return;
     if (!isDefaultMockSeasonalWorkerList(seasonalWorkers)) return;
     autoRecoveryAttemptedRef.current = true;
-    void handleRecoverFromSupabaseHistory({ persistToCloud: true });
+    // Không tự ghi lên Cloud: người dùng xem lại rồi tự nhấn "Lưu Data"
+    void handleRecoverFromSupabaseHistory({ persistToCloud: false, auto: true });
   }, [seasonalWorkers, supabaseConfigVersion]);
 
   // TỰ ĐỘNG VÁ CHẤM CÔNG CÒN SÓT TỪ CACHE TRÌNH DUYỆT (pncons_mobile_days_*) & ATTENDANCE_RECORDS CHO CÁC THỢ ĐANG HIỆN 0 CÔNG
