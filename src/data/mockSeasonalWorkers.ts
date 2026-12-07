@@ -715,6 +715,151 @@ export function isTeamPeriodKey(periodKey?: string): boolean {
   return Boolean(periodKey && periodKey.endsWith('_TEAM'));
 }
 
+/**
+ * "THÁNG NÀO RA THÁNG ĐÓ" cho kỳ lương Tổ Đội.
+ * Phiếu có id dạng "PR-TEAMKL-<tháng>_<năm>-..." (id dòng payroll_records) luôn thuộc đúng tháng ghi trong id.
+ * Bản khôi phục cũ (trước 07/12/2026) từng chép các phiếu này sang tháng đang xem; máy nào còn giữ bản cũ
+ * mà nhấn Lưu thì lại đẩy chúng lên Cloud. Hàm này trả mọi phiếu như vậy về đúng tháng gốc:
+ * - tháng gốc chưa có phiếu đó -> chuyển về (giữ nguyên số tiền, sửa ngày chi theo ghi chú),
+ * - tháng gốc đã có -> chỉ bỏ bản chép ở tháng sai. Không bao giờ xóa phiếu thật.
+ */
+export function getTeamVoucherSourceMonth(id?: string): { year: number; month: number } | null {
+  const m = String(id || '').match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/);
+  if (!m) return null;
+  const month = Number(m[1]);
+  const year = Number(m[2]);
+  if (!(month >= 1 && month <= 12) || !(year >= 2000)) return null;
+  return { year, month };
+}
+
+export function isSameTeamVoucher(a: Partial<TeamPaymentVoucher>, b: Partial<TeamPaymentVoucher>): boolean {
+  if (a.id && b.id && a.id === b.id) return true;
+  const codeA = String(a.batchCode || '').replace(/\s+/g, '').toUpperCase();
+  const codeB = String(b.batchCode || '').replace(/\s+/g, '').toUpperCase();
+  return (
+    Boolean(codeA) &&
+    codeA === codeB &&
+    Number(a.netSalary || 0) === Number(b.netSalary || 0) &&
+    Number(a.salaryByDays || 0) === Number(b.salaryByDays || 0)
+  );
+}
+
+export const correctedTeamVoucherDate = (v: Partial<TeamPaymentVoucher>, year: number, month: number): string => {
+  const mm = String(month).padStart(2, '0');
+  const fromNotes = (String(v.notes || '').match(/Ngày chi:\s*(\d{4}-\d{2}-\d{2})/) || [])[1];
+  if (fromNotes && fromNotes.startsWith(`${year}-${mm}-`)) return fromNotes;
+  if (String(v.paymentDate || '').startsWith(`${year}-${mm}-`)) return String(v.paymentDate);
+  return fromNotes || `${year}-${mm}-28`;
+};
+
+const withTeamVoucherTotals = (
+  rec: SeasonalPeriodRecord,
+  vouchers: TeamPaymentVoucher[]
+): SeasonalPeriodRecord => {
+  const sum = (f: (v: TeamPaymentVoucher) => number) => vouchers.reduce((s, v) => s + (Number(f(v)) || 0), 0);
+  const last = vouchers[vouchers.length - 1];
+  return {
+    ...rec,
+    cycleType: 'TEAM',
+    dailyRate: 0,
+    isRecorded: vouchers.length > 0,
+    actualWorkDays: vouchers.length > 0 ? 1 : 0,
+    salaryByDays: sum((v) => v.salaryByDays),
+    otherBonus: sum((v) => v.otherBonus),
+    totalIncome: sum((v) => v.totalIncome),
+    personalIncomeTax: sum((v) => v.personalIncomeTax),
+    advancePayment: sum((v) => v.advancePayment),
+    totalDeductions: sum((v) => v.totalDeductions),
+    netSalary: sum((v) => v.netSalary),
+    ...(last ? { paymentDate: last.paymentDate, project: last.project || rec.project } : {}),
+    teamVouchers: vouchers,
+  };
+};
+
+const relocateCache = new WeakMap<object, Record<string, SeasonalPeriodRecord>>();
+
+export function relocateMisplacedTeamVouchers(
+  records: Record<string, SeasonalPeriodRecord> | undefined
+): Record<string, SeasonalPeriodRecord> {
+  if (!records) return {};
+  const cached = relocateCache.get(records);
+  if (cached) return cached;
+
+  let changed = false;
+  const next: Record<string, SeasonalPeriodRecord> = { ...records };
+  const additions = new Map<string, TeamPaymentVoucher[]>();
+
+  Object.entries(records).forEach(([key, rec]) => {
+    const km = key.match(/^(\d{4})-(\d{2})_TEAM$/);
+    if (!km || !rec || !Array.isArray(rec.teamVouchers) || rec.teamVouchers.length === 0) return;
+    const kYear = Number(km[1]);
+    const kMonth = Number(km[2]);
+    const keep: TeamPaymentVoucher[] = [];
+    rec.teamVouchers.forEach((v) => {
+      const src = v ? getTeamVoucherSourceMonth(v.id) : null;
+      if (!src || (src.year === kYear && src.month === kMonth)) {
+        keep.push(v);
+        return;
+      }
+      const targetKey = getTeamHistoryPeriodKey(src.year, src.month);
+      const list = additions.get(targetKey) || [];
+      list.push({ ...v, paymentDate: correctedTeamVoucherDate(v, src.year, src.month) });
+      additions.set(targetKey, list);
+    });
+    if (keep.length !== rec.teamVouchers.length) {
+      changed = true;
+      next[key] = withTeamVoucherTotals(rec, keep);
+    }
+  });
+
+  additions.forEach((moved, targetKey) => {
+    const target = next[targetKey];
+    const existing: TeamPaymentVoucher[] = Array.isArray(target?.teamVouchers) ? [...target!.teamVouchers] : [];
+    let added = false;
+    moved.forEach((mv) => {
+      if (existing.some((ev) => isSameTeamVoucher(ev, mv))) return;
+      existing.push({ ...mv, orderIndex: existing.length + 1 });
+      added = true;
+    });
+    if (!added) return;
+    const base: SeasonalPeriodRecord =
+      target ||
+      ({
+        periodKey: targetKey,
+        periodLabel: `Lương Tổ Đội Tháng ${targetKey.slice(5, 7)}/${targetKey.slice(0, 4)}`,
+        cycleType: 'TEAM',
+        dailyRate: 0,
+        overtimeHours: 0,
+        overtimePay: 0,
+        mealAllowance: 0,
+        travelSafetyAllowance: 0,
+        hasTaxCommitment: true,
+        weeklyTimesheet: [],
+        updatedAt: Date.now(),
+      } as any);
+    next[targetKey] = withTeamVoucherTotals({ ...base, periodKey: targetKey }, existing);
+    changed = true;
+  });
+
+  const out = changed ? next : records;
+  relocateCache.set(records, out);
+  return out;
+}
+
+/** Đếm số phiếu đang nằm sai tháng trong dữ liệu thô (chưa sửa) của một công nhân. */
+export function countMisplacedTeamVouchersInMonth(
+  worker: SeasonalWorker | undefined,
+  month: number,
+  year: number
+): TeamPaymentVoucher[] {
+  const rec = worker?.periodRecords?.[getTeamHistoryPeriodKey(year, month)];
+  if (!rec || !Array.isArray(rec.teamVouchers)) return [];
+  return rec.teamVouchers.filter((v) => {
+    const src = v ? getTeamVoucherSourceMonth(v.id) : null;
+    return Boolean(src && !(src.year === year && src.month === month));
+  });
+}
+
 export function archiveTeamVouchersInPeriodRecords(
   records: Record<string, SeasonalPeriodRecord> | undefined,
   fallbackWorker?: Partial<SeasonalWorker>
@@ -761,7 +906,7 @@ export function archiveTeamVouchersInPeriodRecords(
       };
     }
   });
-  return result;
+  return relocateMisplacedTeamVouchers(result);
 }
 
 export function getTeamWorkerVouchersForMonth(
@@ -771,7 +916,7 @@ export function getTeamWorkerVouchersForMonth(
 ): TeamPaymentVoucher[] {
   if (!worker) return [];
   const teamKey = getTeamHistoryPeriodKey(year, month);
-  const teamRec = worker.periodRecords?.[teamKey];
+  const teamRec = relocateMisplacedTeamVouchers(worker.periodRecords)[teamKey];
   if (teamRec !== undefined) {
     return extractTeamPeriodVouchers(teamRec, worker);
   }

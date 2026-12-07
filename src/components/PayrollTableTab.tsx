@@ -691,7 +691,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   );
   const handleRepairMisplacedTeamVouchers = async () => {
     if (misplacedTeamVouchers.length === 0) return;
-    const updatedWorkers = applyMisplacedTeamVoucherFix(misplacedTeamVouchers, currentMonth, currentYear);
+    const updatedWorkers = applyMisplacedTeamVoucherFix(misplacedTeamVouchers);
     if (updatedWorkers.length === 0) return;
     setIsRepairingMisplaced(true);
     try {
@@ -2425,7 +2425,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold">
                     ⚠ Phát hiện {misplacedTeamVouchers.length} phiếu lương Tổ Đội của tháng khác bị chép nhầm vào Tháng{' '}
-                    {String(currentMonth).padStart(2, '0')}/{currentYear} (làm sai thống kê tháng này).
+                    {String(currentMonth).padStart(2, '0')}/{currentYear}. Bảng bên dưới đã tự tính đúng tháng; bấm để lưu bản đã sửa lên Cloud.
                   </span>
                   <button
                     type="button"
