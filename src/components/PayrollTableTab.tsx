@@ -59,6 +59,7 @@ import {
   buildTeamPeriodRecordFromVouchers,
   sumWorkerAdvancesForPeriod,
   sumWorkerAdvancesForTimeRange,
+  getWeekOwnerMonth,
 } from '../data/mockSeasonalWorkers';
 import { MonthYearPicker } from './MonthYearPicker';
 import { SeasonalWorkerReceiptModal } from './SeasonalWorkerReceiptModal';
@@ -226,6 +227,14 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   const seasonalSubPeriods = useMemo(() => {
     return getPayrollPeriods(currentYear, currentMonth, seasonalCycleTab);
   }, [currentYear, currentMonth, seasonalCycleTab]);
+
+  // Bản Lương 1 Tuần: các tuần THUỘC tháng đang xem (tuần vắt tháng như 30/11 - 06/12 thuộc tháng chứa Thứ Năm),
+  // để "Tổng hợp cả tháng" cộng trọn từng tuần, khớp với từng Tuần và Báo cáo tài chính, không tính 1 tuần 2 lần.
+  const oneWeekOwnedPeriods = useMemo(() => {
+    return getPayrollPeriods(currentYear, currentMonth, '1_WEEK').filter(
+      (p) => getWeekOwnerMonth(p, currentYear, currentMonth).key === `${currentYear}-${currentMonth}`
+    );
+  }, [currentYear, currentMonth]);
 
   // Kỳ lọc tùy chọn theo khoảng ngày (Từ ngày ... đến ngày ...) trong tháng đang xem
   const customDateRangePeriod = useMemo<PayrollPeriodOption>(() => {
@@ -1415,7 +1424,23 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
 
     // Tính toán công & lương cho từng công nhân (theo kỳ con nếu chọn Tuần 1..6 / Đợt 1..2, hoặc tổng hợp tháng)
     // Tạm ứng tuần nào / đợt nào / tháng nào CHỈ trừ đúng trong tuần / đợt / tháng đó (tuyệt đối không kéo qua kỳ sau)
-    const computedList = listByCycle.map((w) => {
+    const computedList = listByCycle.map((rawW) => {
+      // Lương 1 Tuần — Tổng hợp cả tháng: cộng trọn các tuần thuộc tháng này (kể cả ngày giáp hạt của tháng bên cạnh)
+      let w = rawW;
+      if (!subPeriod && workerCategory === 'SEASONAL' && seasonalCycleTab === '1_WEEK') {
+        let weekDays = 0;
+        let weekOt = 0;
+        oneWeekOwnedPeriods.forEach((p) => {
+          const wp = getWorkerForPeriod(rawW, p, salaryAdvances);
+          weekDays += Number(wp.actualWorkDays || 0);
+          weekOt += Number(wp.overtimeHours || 0);
+        });
+        w = recomputeSeasonalWorkerPayroll({
+          ...rawW,
+          actualWorkDays: Math.round(weekDays * 10) / 10,
+          overtimeHours: Math.round(weekOt * 10) / 10,
+        });
+      }
       const bankAcc = w.bankAccount || '';
       const bankNm = w.bankName || (w.paymentMethod === 'CASH' ? 'Tiền mặt' : 'Vietcombank');
       const payMethod = w.paymentMethod || 'BANK';
@@ -1507,6 +1532,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     selectedSeasonalSubPeriodId,
     activeSeasonalSubPeriod,
     seasonalAttendanceOnly,
+    oneWeekOwnedPeriods,
     searchTerm,
   ]);
 
@@ -2325,6 +2351,18 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                           }`}
                         >
                           <span>{p.label}</span>
+                          {seasonalCycleTab === '1_WEEK' &&
+                            (() => {
+                              const owner = getWeekOwnerMonth(p, currentYear, currentMonth);
+                              return owner.key !== `${currentYear}-${currentMonth}` ? (
+                                <span
+                                  className="text-[10px] font-semibold opacity-80"
+                                  title={`Tuần vắt 2 tháng: được cộng vào Tổng hợp tháng ${owner.month}/${owner.year}`}
+                                >
+                                  (tính ở T{owner.month})
+                                </span>
+                              ) : null;
+                            })()}
                           {workersInThisSubPeriod > 0 && (
                             <span
                               className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${

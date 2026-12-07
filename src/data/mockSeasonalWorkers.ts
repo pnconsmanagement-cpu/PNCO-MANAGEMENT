@@ -331,6 +331,22 @@ export function resolveDateInPeriod(
 }
 
 /**
+ * Tuần lương vắt qua 2 tháng (vd: 30/11 - 06/12) thuộc về tháng chứa ngày Thứ Năm của tuần
+ * (tháng có từ 4 ngày trở lên), để mỗi tuần chỉ được tính đúng 1 lần ở Bản Lương và Báo cáo tài chính.
+ */
+export function getWeekOwnerMonth(
+  period: { dates?: string[] },
+  pYear: number,
+  pMonth: number
+): { year: number; month: number; key: string } {
+  const thursday = period.dates && period.dates.length >= 4 ? period.dates[3] : undefined;
+  const resolved = thursday ? resolveDateInPeriod(thursday, pYear, pMonth) : null;
+  const year = resolved ? resolved.year : pYear;
+  const month = resolved ? resolved.month : pMonth;
+  return { year, month, key: `${year}-${month}` };
+}
+
+/**
  * Tra cứu chi tiết chấm công 1 ngày (hỗ trợ cả ngày giáp hạt tháng trước/sau như 30/11 trong Tuần 1 30/11-06/12 của Tháng 12)
  */
 export function getMonthlyDayDetailForDate(
