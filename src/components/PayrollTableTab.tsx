@@ -3619,6 +3619,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                             onUpdateSeasonalWorker({
                               ...original,
                               payrollCycleType: newCycle,
+                              cycleUpdatedAt: Date.now(),
                               updatedAt: Date.now(),
                             });
                           }}

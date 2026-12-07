@@ -69,6 +69,7 @@ import {
   doesAdvanceBelongToMonth,
   getTeamWorkerVouchersForMonth,
   archiveTeamVouchersInPeriodRecords,
+  resolveSeasonalCycleChoice,
 } from './data/mockSeasonalWorkers';
 import { initialProjects, initialTeamWorkers, initialSalaryAdvances } from './data/mockProjectsAndTeams';
 import {
@@ -1699,9 +1700,20 @@ export default function App() {
         if (localIsNewer) {
           needsPushToCloud = true;
         }
-        const resolvedCycleType = localIsNewer
+        // Chu kỳ lương có dấu thời gian riêng: lần ĐỔI chu kỳ mới nhất thắng, không phụ thuộc máy nào vừa sửa việc khác của thợ
+        const cycleChoice = resolveSeasonalCycleChoice(existing, cw);
+        if (cycleChoice && cycleChoice.payrollCycleType !== cw.payrollCycleType) {
+          needsPushToCloud = true;
+        }
+        const resolvedCycleType = cycleChoice
+          ? cycleChoice.payrollCycleType
+          : localIsNewer
           ? existing.payrollCycleType || cw.payrollCycleType || '1_MONTH'
           : cw.payrollCycleType || existing.payrollCycleType || '1_MONTH';
+        const resolvedCycleUpdatedAt = Math.max(
+          Number(existing.cycleUpdatedAt || 0),
+          Number(cw.cycleUpdatedAt || 0)
+        );
 
         const mergedPeriodRecs: Record<string, any> = {};
         const allPeriodKeys = new Set([
@@ -1898,6 +1910,7 @@ export default function App() {
         resultMap.set(key, {
           ...baseMerged,
           payrollCycleType: resolvedCycleType,
+          ...(resolvedCycleUpdatedAt > 0 ? { cycleUpdatedAt: resolvedCycleUpdatedAt } : {}),
           updatedAt: Math.max(exUpdatedAt, cwUpdatedAt) || undefined,
           bankAccount: resolvedBankAccount,
           bankName: resolvedBankName,

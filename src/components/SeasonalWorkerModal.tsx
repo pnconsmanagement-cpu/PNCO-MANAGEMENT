@@ -906,6 +906,10 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
       bankUpdatedAt: Date.now(),
       allowanceUpdatedAt: Date.now(),
       payrollCycleType: cycleType,
+      // Chỉ đóng dấu thời gian chu kỳ khi người dùng THỰC SỰ đổi chu kỳ (hoặc thêm thợ mới)
+      ...(!worker || (worker.payrollCycleType || '1_MONTH') !== cycleType
+        ? { cycleUpdatedAt: Date.now() }
+        : {}),
     } as SeasonalWorker);
   };
 

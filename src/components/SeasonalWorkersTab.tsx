@@ -1247,7 +1247,7 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                           try {
                             localStorage.setItem('seasonal_payroll_active_tab', newCycle);
                           } catch {}
-                          handleQuickUpdate(w, { payrollCycleType: newCycle });
+                          handleQuickUpdate(w, { payrollCycleType: newCycle, cycleUpdatedAt: Date.now() });
                           showToast(
                             `Đã chuyển ${w.fullName} sang ${
                               newCycle === '1_WEEK'

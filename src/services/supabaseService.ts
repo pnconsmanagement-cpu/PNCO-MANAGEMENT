@@ -22,6 +22,7 @@ import {
   getTeamHistoryPeriodKey,
   buildTeamPeriodRecordFromVouchers,
   syncSeasonalWorkerForMonth,
+  applyNewerCloudCycle,
 } from '../data/mockSeasonalWorkers';
 import {
   buildMonthlyAttendanceRecord,
@@ -2049,6 +2050,10 @@ export const syncSeasonalWorkersToSupabase = async (
       const samePerson =
         existingData &&
         normalizeEmpName(existingData.fullName) === normalizeEmpName(w.fullName);
+      // Chu kỳ lương: nếu trên Cloud vừa được đổi SAU lần đổi trên máy này thì giữ chu kỳ trên Cloud (không ghi đè chu kỳ cũ)
+      if (samePerson && existingData) {
+        w = applyNewerCloudCycle(w, existingData);
+      }
 
       const nowTs = Date.now();
       const activeYmPrefix = (() => {
@@ -3784,6 +3789,10 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
     const samePerson =
       existingWorkerData &&
       normalizeEmpName(existingWorkerData.fullName) === normalizeEmpName(worker.fullName);
+    // Chu kỳ lương: nếu trên Cloud vừa được đổi SAU lần đổi trên máy này thì giữ chu kỳ trên Cloud (không ghi đè chu kỳ cũ)
+    if (samePerson && existingWorkerData) {
+      worker = applyNewerCloudCycle(worker, existingWorkerData);
+    }
 
     // Hợp nhất dữ liệu chấm công AN TOÀN THEO TỪNG NGÀY cho TOÀN BỘ các tháng (từ seasonal_workers + attendance_records + bản đang lưu):
     const targetMonthKey = parsePeriodCodeToMonthKey(periodCode);

@@ -112,6 +112,7 @@ export interface SeasonalWorker {
   selectedForAttendance?: boolean; // Trạng thái tham gia chấm công kỳ hiện tại (đồng bộ sang Bản Chấm Công & Bản Lương)
   notes?: string; // Ghi chú hợp đồng hoặc công việc
   payrollCycleType?: '1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM'; // Option chu kỳ lương: 1 tuần, 2 tuần, cả tháng hoặc tổ đội
+  cycleUpdatedAt?: number; // Thời điểm người dùng ĐỔI chu kỳ lương (chỉ đổi khi chọn chu kỳ) — để máy khác lưu việc khác không ghi đè chu kỳ cũ lên
   currentPeriodKey?: string; // Khóa chu kỳ (vd: "2026-09_W1", "2026-09_BI1", "2026-09_MONTH")
   currentWeekLabel?: string; // Nhãn chu kỳ (vd: "Tuần 2 (08/09 - 14/09)", "Đợt 1 (01/09 - 15/09)")
   currentWeekId?: string; // 'W1' | 'W2' | 'W3' | 'W4' | 'W5' | 'BI1' | 'BI2'
