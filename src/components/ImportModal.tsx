@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { Upload, X, FileSpreadsheet, Check, RefreshCw } from 'lucide-react';
 import { Employee } from '../types';
 import { initialEmployees } from '../data/mockPayrollData';
@@ -24,7 +24,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const XLSX = await loadXLSX();
     const file = e.target.files?.[0];
     if (!file) return;
 

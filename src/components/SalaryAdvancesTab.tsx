@@ -21,7 +21,7 @@ import {
   Edit2,
   Cloud,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { SalaryAdvance, Employee, SeasonalWorker, TeamWorker, CompanyConfig } from '../types';
 import { formatVND, numberToVietnameseWords } from '../utils/numberToVietnameseWords';
 import {
@@ -603,7 +603,8 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
     .reduce((sum, a) => sum + (a.amount || 0), 0);
 
   // Xuất file Excel
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const dataToExport = filteredAdvances.map((a, idx) => ({
       STT: idx + 1,
       'Mã Phiếu Ứng': a.advanceCode,

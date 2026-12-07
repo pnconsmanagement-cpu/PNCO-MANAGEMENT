@@ -19,7 +19,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import html2canvas from 'html2canvas-pro';
+import { loadHtml2Canvas } from '../utils/lazyLibs';
 import { Employee, CompanyConfig } from '../types';
 import { formatVND, numberToVietnameseWords } from '../utils/numberToVietnameseWords';
 import { copyToClipboard } from '../utils/clipboard';
@@ -259,6 +259,7 @@ ${config.name}
         throw new Error('Không tìm thấy mẫu phiếu lương trên trang');
       }
 
+      const { default: html2canvas } = await loadHtml2Canvas();
       const canvas = await html2canvas(targetElement, {
         scale: 2, // 2x high resolution
         useCORS: true,

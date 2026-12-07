@@ -16,7 +16,7 @@ import {
   ChevronRight,
   Filter,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
+import { loadXLSX } from '../utils/lazyLibs';
 import { Employee, SeasonalWorker, TeamWorker, Project, SalaryAdvance, CompanyConfig } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
 import {
@@ -826,7 +826,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   }, [projects, syncedSeasonalForSelectedMonth, teamWorkers, multiplier, selectedMonth, selectedYear]);
 
   // Xuất file Excel Báo Cáo Tài Chính (kèm Sheet Thống Kê Lương Tuần / 2 Tuần / Tháng)
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    const XLSX = await loadXLSX();
     const timeLabel =
       timeViewMode === 'MONTH'
         ? `Thang_${selectedMonth}_${selectedYear}`

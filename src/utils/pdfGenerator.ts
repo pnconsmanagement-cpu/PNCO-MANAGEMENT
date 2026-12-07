@@ -1,5 +1,4 @@
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas-pro';
+import { loadJsPDF, loadHtml2Canvas } from './lazyLibs';
 
 /**
  * Xuất 1 phần tử HTML (Phiếu Lương) thành file .PDF chuẩn A4 sắc nét
@@ -10,6 +9,7 @@ export async function exportPayslipToPDF(
   onProgress?: (msg: string) => void
 ): Promise<void> {
   onProgress?.('Đang kết xuất tài liệu sang PDF chuẩn A4...');
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([loadJsPDF(), loadHtml2Canvas()]);
 
   // Clone phần tử ra một container ngầm với kích thước chuẩn 800px
   // để tránh bị ảnh hưởng bởi zoom scale của giao diện người dùng
@@ -116,6 +116,7 @@ export async function exportBatchPayslipsToPDF(
   onProgress?: (current: number, total: number) => void
 ): Promise<void> {
   if (elements.length === 0) return;
+  const [{ jsPDF }, { default: html2canvas }] = await Promise.all([loadJsPDF(), loadHtml2Canvas()]);
 
   const pdf = new jsPDF({
     orientation: 'portrait',
