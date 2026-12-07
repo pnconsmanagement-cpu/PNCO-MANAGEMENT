@@ -4452,6 +4452,10 @@ export default function App() {
       const nextPeriodRecords = { ...(w.periodRecords || {}) };
       if (nextPeriodRecords[monthPeriodKey]) {
         const rec = nextPeriodRecords[monthPeriodKey];
+        // Số tạm ứng tháng này trong hồ sơ thợ khác với các phiếu ứng → đánh dấu cần lưu để Supabase cập nhật theo
+        if (Number(rec.advancePayment || 0) !== sumAdv) {
+          markUnsaved('SEASONAL', w.code || w.id);
+        }
         const recDed = (rec.personalIncomeTax || 0) + sumAdv;
         nextPeriodRecords[monthPeriodKey] = {
           ...rec,
