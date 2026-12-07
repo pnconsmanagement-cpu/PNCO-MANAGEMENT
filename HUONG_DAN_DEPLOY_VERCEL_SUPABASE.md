@@ -91,3 +91,11 @@ Sau đó, mỗi khi một dòng dữ liệu bị **sửa hoặc xóa**, bản c�
 Trong app: mở **Cấu hình Supabase Cloud** → mục **Sao lưu dữ liệu Cloud & Khôi phục từ lịch sử**:
 - **Tải bản sao lưu Cloud (.json)**: tải nguyên vẹn toàn bộ 8 bảng đang lưu trên Supabase. Nên tải định kỳ (ví dụ cuối mỗi kỳ lương) và cất ở Google Drive/USB.
 - **Xem lịch sử thay đổi**: liệt kê 50 thay đổi gần nhất, bấm **Khôi phục** để đưa một dòng về phiên bản cũ.
+
+---
+
+## PHẦN BỔ SUNG: KHÓA CHU KỲ LƯƠNG THỢ THỜI VỤ
+
+Chạy file `supabase_cycle_guard.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao).
+Sau đó chu kỳ lương (Lương 1 Tuần / 2 Tuần / Tháng / Tổ Đội) chỉ đổi khi có người chủ động chọn chu kỳ mới trên app.
+Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay tạm ứng sẽ không còn ghi đè chu kỳ cũ lên Cloud.

@@ -2637,7 +2637,10 @@ export function getWorkerForPeriod(
  * Chọn chu kỳ lương đúng khi hợp nhất bản trên máy (local) với bản trên Cloud.
  * Chu kỳ lương có dấu thời gian riêng (cycleUpdatedAt) — chỉ đổi khi người dùng chọn chu kỳ.
  * Nhờ vậy máy khác (đang giữ chu kỳ cũ) lưu chấm công / đơn giá / tạm ứng của thợ sẽ KHÔNG ghi đè chu kỳ mới.
- * Trả về null khi hai bên có dấu thời gian bằng nhau (giữ cách xử lý cũ).
+ * Quy tắc chặt: chỉ khi máy này có lần ĐỔI chu kỳ mới hơn Cloud thì mới dùng chu kỳ trên máy;
+ * còn lại luôn giữ chu kỳ trên Cloud (kể cả dữ liệu cũ chưa có dấu thời gian) — để không máy nào
+ * vô tình ghi lại chu kỳ cũ khi chỉ lưu chấm công / đơn giá / tạm ứng.
+ * Trả về null khi không có bản Cloud để so.
  */
 export function resolveSeasonalCycleChoice(
   local: Partial<SeasonalWorker> | null | undefined,
@@ -2646,25 +2649,27 @@ export function resolveSeasonalCycleChoice(
   if (!local || !cloud) return null;
   const lt = Number(local.cycleUpdatedAt || 0);
   const ct = Number(cloud.cycleUpdatedAt || 0);
-  if (ct > lt && cloud.payrollCycleType) {
-    return { payrollCycleType: cloud.payrollCycleType, cycleUpdatedAt: ct };
-  }
   if (lt > ct && local.payrollCycleType) {
     return { payrollCycleType: local.payrollCycleType, cycleUpdatedAt: lt };
+  }
+  if (cloud.payrollCycleType) {
+    return { payrollCycleType: cloud.payrollCycleType, cycleUpdatedAt: ct || undefined };
   }
   return null;
 }
 
-/** Áp chu kỳ lương mới nhất (theo cycleUpdatedAt) của Cloud vào bản đang lưu từ máy này. */
+/** Áp chu kỳ lương đúng (theo quy tắc trên) vào bản đang lưu từ máy này. */
 export function applyNewerCloudCycle<T extends Partial<SeasonalWorker>>(
   local: T,
   cloud: Partial<SeasonalWorker> | null | undefined
 ): T {
   const choice = resolveSeasonalCycleChoice(local, cloud);
-  if (!choice || choice.payrollCycleType === local.payrollCycleType) {
-    return choice ? { ...local, cycleUpdatedAt: choice.cycleUpdatedAt } : local;
+  if (!choice) return local;
+  const next: T = { ...local, payrollCycleType: choice.payrollCycleType };
+  if (choice.cycleUpdatedAt) {
+    (next as Partial<SeasonalWorker>).cycleUpdatedAt = choice.cycleUpdatedAt;
   }
-  return { ...local, payrollCycleType: choice.payrollCycleType, cycleUpdatedAt: choice.cycleUpdatedAt };
+  return next;
 }
 
 export function recordWorkerPeriod(
