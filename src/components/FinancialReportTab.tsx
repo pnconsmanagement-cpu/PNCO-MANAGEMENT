@@ -25,6 +25,7 @@ import {
   syncSeasonalWorkerForMonth,
   sumWorkerAdvancesForTimeRange,
   getTeamWorkerVouchersForMonth,
+  doesAdvanceBelongToMonth,
 } from '../data/mockSeasonalWorkers';
 import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
 
@@ -36,6 +37,26 @@ interface FinancialReportTabProps {
   advances?: SalaryAdvance[];
   config: CompanyConfig;
   onChangeMonthYear?: (month: number, year: number) => void;
+}
+
+type SystemKey = '1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT';
+
+// Một "dòng chi" lương: 1 người • 1 kỳ (tuần / đợt / tháng / lệnh chi tổ đội) • 1 dự án
+interface LaborItem {
+  system: SystemKey;
+  periodKey: string;
+  workerKey: string;
+  project: string;
+  workDays: number;
+  otHours: number;
+  orders: number;
+  salaryByDays: number;
+  overtimePay: number;
+  allowancesAndBonus: number;
+  totalIncome: number;
+  deductions: number;
+  netSalary: number;
+  companyInsurance: number;
 }
 
 interface PeriodBreakdownRow {
@@ -58,7 +79,7 @@ interface PeriodBreakdownRow {
 export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   employees = [],
   seasonalWorkers = [],
-  teamWorkers = [],
+  // Danh sách "tổ đội" kiểu cũ (không gắn tháng) không còn được cộng vào báo cáo để tránh cộng lặp mọi tháng.
   projects = [],
   advances = [],
   config,
@@ -124,36 +145,195 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     handleSelectMonthYear(m, y);
   };
 
-  // Đồng bộ dữ liệu nhân viên chính thức và công nhân thời vụ theo đúng Tháng/Năm đang lọc
-  const syncedEmployeesForSelectedMonth = useMemo(() => {
+  // ============================================================================
+  // NGUỒN SỐ LIỆU DUY NHẤT: tách lương từng tháng thành các "dòng chi" (theo hệ lương, kỳ, dự án)
+  // Mọi thẻ tổng, bảng cơ cấu, Quý/Năm, theo dự án và biểu đồ đều cộng từ đúng các dòng này,
+  // nên luôn khớp với Bảng thống kê 5 hệ lương. Chỉ đọc dữ liệu, không ghi/sửa gì.
+  // ============================================================================
+  const computeMonthItems = (m: number, y: number): LaborItem[] => {
     const stdDays = config.standardWorkDays || 26;
-    return employees.map((e) => {
-      const synced = syncEmployeeForMonth(e, selectedMonth, selectedYear, stdDays);
-      const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, {
-        year: selectedYear,
-        month: selectedMonth,
-      });
-      return recomputeEmployeePayroll({ ...synced, advancePayment: adv });
-    });
-  }, [employees, advances, selectedMonth, selectedYear, config.standardWorkDays]);
+    const items: LaborItem[] = [];
 
-  const syncedSeasonalForSelectedMonth = useMemo(() => {
-    return seasonalWorkers.map((w) => {
-      const synced = syncSeasonalWorkerForMonth(w, selectedMonth, selectedYear);
-      if (w.payrollCycleType === 'TEAM') return synced;
-      const adv = sumWorkerAdvancesForTimeRange(advances, 'SEASONAL', synced, {
-        year: selectedYear,
-        month: selectedMonth,
+    const mSeasonal = seasonalWorkers
+      .map((w) => {
+        const synced = syncSeasonalWorkerForMonth(w, m, y);
+        if (w.payrollCycleType === 'TEAM') return synced;
+        const adv = sumWorkerAdvancesForTimeRange(advances, 'SEASONAL', synced, { year: y, month: m });
+        const totalDeductions = (synced.personalIncomeTax || 0) + adv;
+        return {
+          ...synced,
+          advancePayment: adv,
+          totalDeductions,
+          netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
+        };
+      })
+      .filter((w) => (w.status || 'ACTIVE') === 'ACTIVE');
+
+    const seasonalAllow = (w: SeasonalWorker) =>
+      Number(w.mealAllowance || 0) + Number(w.travelSafetyAllowance || 0) + Number(w.otherBonus || 0);
+
+    // 1 & 2. Hệ lương 1 tuần / 2 tuần: tính theo từng kỳ, chỉ lấy ngày thuộc đúng tháng
+    (['1_WEEK', '2_WEEKS'] as const).forEach((cycle) => {
+      const workers = mSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === cycle);
+      if (workers.length === 0) return;
+      getPayrollPeriods(y, m, cycle).forEach((period) => {
+        workers.forEach((w) => {
+          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
+          const days = Number(wp.actualWorkDays || 0);
+          const ot = Number(wp.overtimeHours || 0);
+          if (days <= 0 && ot <= 0) return;
+          items.push({
+            system: cycle,
+            periodKey: period.periodKey,
+            workerKey: `S:${w.id}`,
+            project: w.project || '',
+            workDays: days,
+            otHours: ot,
+            orders: 0,
+            salaryByDays: Number(wp.salaryByDays || 0),
+            overtimePay: Number(wp.overtimePay || 0),
+            allowancesAndBonus: seasonalAllow(wp),
+            totalIncome: Number(wp.totalIncome || 0),
+            deductions: Number(wp.totalDeductions || 0),
+            netSalary: Number(wp.netSalary || 0),
+            companyInsurance: 0,
+          });
+        });
       });
-      const totalDeductions = (synced.personalIncomeTax || 0) + adv;
-      return {
-        ...synced,
-        advancePayment: adv,
-        totalDeductions,
-        netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
-      };
     });
-  }, [seasonalWorkers, advances, selectedMonth, selectedYear]);
+
+    // 3. Hệ lương tháng (thời vụ)
+    mSeasonal
+      .filter(
+        (w) =>
+          (w.payrollCycleType || '1_MONTH') === '1_MONTH' &&
+          (Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0)
+      )
+      .forEach((w) => {
+        items.push({
+          system: '1_MONTH',
+          periodKey: `${y}-${String(m).padStart(2, '0')}_MONTH`,
+          workerKey: `S:${w.id}`,
+          project: w.project || '',
+          workDays: Number(w.actualWorkDays || 0),
+          otHours: Number(w.overtimeHours || 0),
+          orders: 0,
+          salaryByDays: Number(w.salaryByDays || 0),
+          overtimePay: Number(w.overtimePay || 0),
+          allowancesAndBonus: seasonalAllow(w),
+          totalIncome: Number(w.totalIncome || 0),
+          deductions: Number(w.totalDeductions || 0),
+          netSalary: Number(w.netSalary || 0),
+          companyInsurance: 0,
+        });
+      });
+
+    // 4. Hệ lương tổ đội: từng lệnh chi của đúng tháng (kể cả lịch sử tổ đội của thợ đã chuyển hệ)
+    mSeasonal.forEach((w) => {
+      const archivedVouchers = getTeamWorkerVouchersForMonth(w, m, y);
+      const effectiveVouchers =
+        archivedVouchers.length > 0
+          ? archivedVouchers
+          : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
+          ? w.teamVouchers
+          : [];
+      if (effectiveVouchers.length > 0) {
+        effectiveVouchers.forEach((v) => {
+          const sal = Number(v.salaryByDays || 0);
+          const bon = Number(v.otherBonus || 0);
+          const inc = Number(v.totalIncome ?? sal + bon);
+          const ded = Number(v.totalDeductions ?? (v.personalIncomeTax || 0) + (v.advancePayment || 0));
+          items.push({
+            system: 'TEAM',
+            periodKey: `${y}-${String(m).padStart(2, '0')}_TEAM`,
+            workerKey: `S:${w.id}`,
+            project: v.project || w.project || '',
+            workDays: 0,
+            otHours: 0,
+            orders: 1,
+            salaryByDays: sal,
+            overtimePay: 0,
+            allowancesAndBonus: bon,
+            totalIncome: inc,
+            deductions: ded,
+            netSalary: Number(v.netSalary ?? Math.max(0, inc - ded)),
+            companyInsurance: 0,
+          });
+        });
+      } else if (
+        w.payrollCycleType === 'TEAM' &&
+        (Boolean(w.selectedForAttendance) ||
+          Number(w.actualWorkDays || 0) > 0 ||
+          Number(w.totalIncome || 0) > 0)
+      ) {
+        items.push({
+          system: 'TEAM',
+          periodKey: `${y}-${String(m).padStart(2, '0')}_TEAM`,
+          workerKey: `S:${w.id}`,
+          project: w.project || '',
+          workDays: 0,
+          otHours: 0,
+          orders: 1,
+          salaryByDays: Number(w.salaryByDays || 0),
+          overtimePay: Number(w.overtimePay || 0),
+          allowancesAndBonus: seasonalAllow(w),
+          totalIncome: Number(w.totalIncome || 0),
+          deductions: Number(w.totalDeductions || 0),
+          netSalary: Number(w.netSalary || 0),
+          companyInsurance: 0,
+        });
+      }
+    });
+
+    // 5. Hệ lương nhân viên chính thức
+    employees.forEach((e) => {
+      const synced = syncEmployeeForMonth(e, m, y, stdDays);
+      const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, { year: y, month: m });
+      const emp = recomputeEmployeePayroll({ ...synced, advancePayment: adv });
+      if (
+        emp.status === 'RESIGNED' ||
+        emp.selectedForAttendance === false ||
+        !(
+          Number(emp.actualWorkDays || 0) > 0 ||
+          Number(emp.overtimeHours || 0) > 0 ||
+          Number(emp.paidLeaveDays || 0) > 0
+        )
+      ) {
+        return;
+      }
+      items.push({
+        system: 'PERMANENT',
+        periodKey: `${y}-${String(m).padStart(2, '0')}_PERM`,
+        workerKey: `P:${emp.id}`,
+        project: emp.department || '',
+        workDays: Number(emp.actualWorkDays || 0),
+        otHours: Number(emp.overtimeHours || 0),
+        orders: 0,
+        salaryByDays: Number(emp.salaryByActualDays || 0),
+        overtimePay: Number(emp.overtimePay || 0),
+        allowancesAndBonus:
+          Number(emp.responsibilityAllowance || 0) +
+          Number(emp.projectAllowance || 0) +
+          Number(emp.mealAllowance || 0) +
+          Number(emp.phoneTravelAllowance || 0) +
+          Number(emp.kpiBonus || 0),
+        totalIncome: Number(emp.totalIncome || 0),
+        deductions: Number(emp.totalDeductions || 0),
+        netSalary: Number(emp.netSalary || 0),
+        // Doanh nghiệp đóng: BHXH 17.5% + BHYT 3% + BHTN 1% = 21.5%
+        companyInsurance: Math.round(Number(emp.insuranceSalary || 0) * 0.215),
+      });
+    });
+
+    return items;
+  };
+
+  // Dòng chi của cả 12 tháng trong năm đang chọn (dùng chung cho Tháng / Quý / Năm / Dự án / Biểu đồ)
+  const itemsByMonth = useMemo(
+    () => Array.from({ length: 12 }, (_, idx) => computeMonthItems(idx + 1, selectedYear)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [seasonalWorkers, employees, advances, selectedYear, config.standardWorkDays]
+  );
 
   // Hàm kiểm tra khớp bộ lọc dự án
   const matchesProject = (projName?: string) => {
@@ -162,294 +342,113 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     return projName.toLowerCase().includes(selectedProjectFilter.toLowerCase());
   };
 
+  const selectedMonthItems = useMemo(
+    () => (itemsByMonth[selectedMonth - 1] || []).filter((it) => matchesProject(it.project)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itemsByMonth, selectedMonth, selectedProjectFilter]
+  );
+
   // ============================================================================
   // BẢNG THỐNG KÊ CHI TIẾT: LƯƠNG 1 TUẦN, LƯƠNG 2 TUẦN & LƯƠNG THÁNG THEO THÁNG
   // ============================================================================
   const cycleBreakdownStats = useMemo(() => {
-    const activeSeasonal = syncedSeasonalForSelectedMonth.filter(
-      (w) => (w.status || 'ACTIVE') === 'ACTIVE' && matchesProject(w.project)
-    );
-
-    // 1. HỆ LƯƠNG 1 TUẦN (Tuần 1 -> Tuần 5/6 của tháng đang chọn)
-    const weeklyWorkers = activeSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === '1_WEEK');
-    const weeklyPeriods = getPayrollPeriods(selectedYear, selectedMonth, '1_WEEK');
-    const weeklyRows: PeriodBreakdownRow[] = weeklyPeriods.map((period) => {
-      let workerCount = 0;
-      let totalWorkDays = 0;
-      let totalOtHours = 0;
-      let salaryByDays = 0;
-      let overtimePay = 0;
-      let allowancesAndBonus = 0;
-      let totalIncome = 0;
-      let deductions = 0;
-      let netSalary = 0;
-
-      weeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
-        const days = Number(wPeriod.actualWorkDays || 0);
-        const ot = Number(wPeriod.overtimeHours || 0);
-        if (days > 0 || ot > 0) {
-          workerCount += 1;
-          totalWorkDays += days;
-          totalOtHours += ot;
-          salaryByDays += Number(wPeriod.salaryByDays || 0);
-          overtimePay += Number(wPeriod.overtimePay || 0);
-          allowancesAndBonus +=
-            Number(wPeriod.mealAllowance || 0) +
-            Number(wPeriod.travelSafetyAllowance || 0) +
-            Number(wPeriod.otherBonus || 0);
-          totalIncome += Number(wPeriod.totalIncome || 0);
-          deductions += Number(wPeriod.totalDeductions || 0);
-          netSalary += Number(wPeriod.netSalary || 0);
-        }
-      });
-
-      return {
-        id: period.periodKey,
-        systemType: '1_WEEK',
-        systemLabel: 'Lương 1 Tuần',
-        periodLabel: period.shortLabel,
-        dateRangeLabel: `${period.dates[0]} - ${period.dates[period.dates.length - 1]}`,
-        workerCount,
-        totalWorkDays: Math.round(totalWorkDays * 10) / 10,
-        totalOtHours: Math.round(totalOtHours * 10) / 10,
-        salaryByDays,
-        overtimePay,
-        allowancesAndBonus,
-        totalIncome,
-        deductions,
-        netSalary,
-      };
-    });
-
-    // 2. HỆ LƯƠNG 2 TUẦN (Đợt 1: 01-15 & Đợt 2: 16-Cuối tháng)
-    const biWeeklyWorkers = activeSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === '2_WEEKS');
-    const biWeeklyPeriods = getPayrollPeriods(selectedYear, selectedMonth, '2_WEEKS');
-    const biWeeklyRows: PeriodBreakdownRow[] = biWeeklyPeriods.map((period) => {
-      let workerCount = 0;
-      let totalWorkDays = 0;
-      let totalOtHours = 0;
-      let salaryByDays = 0;
-      let overtimePay = 0;
-      let allowancesAndBonus = 0;
-      let totalIncome = 0;
-      let deductions = 0;
-      let netSalary = 0;
-
-      biWeeklyWorkers.forEach((w) => {
-        const wPeriod = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
-        const days = Number(wPeriod.actualWorkDays || 0);
-        const ot = Number(wPeriod.overtimeHours || 0);
-        if (days > 0 || ot > 0) {
-          workerCount += 1;
-          totalWorkDays += days;
-          totalOtHours += ot;
-          salaryByDays += Number(wPeriod.salaryByDays || 0);
-          overtimePay += Number(wPeriod.overtimePay || 0);
-          allowancesAndBonus +=
-            Number(wPeriod.mealAllowance || 0) +
-            Number(wPeriod.travelSafetyAllowance || 0) +
-            Number(wPeriod.otherBonus || 0);
-          totalIncome += Number(wPeriod.totalIncome || 0);
-          deductions += Number(wPeriod.totalDeductions || 0);
-          netSalary += Number(wPeriod.netSalary || 0);
-        }
-      });
-
-      return {
-        id: period.periodKey,
-        systemType: '2_WEEKS',
-        systemLabel: 'Lương 2 Tuần',
-        periodLabel: period.shortLabel,
-        dateRangeLabel: `${period.dates[0]} - ${period.dates[period.dates.length - 1]}`,
-        workerCount,
-        totalWorkDays: Math.round(totalWorkDays * 10) / 10,
-        totalOtHours: Math.round(totalOtHours * 10) / 10,
-        salaryByDays,
-        overtimePay,
-        allowancesAndBonus,
-        totalIncome,
-        deductions,
-        netSalary,
-      };
-    });
-
-    // 3. HỆ LƯƠNG THÁNG (Công nhân Thời vụ Lương Tháng)
+    const pad = String(selectedMonth).padStart(2, '0');
     const monthlyPeriod = getPayrollPeriods(selectedYear, selectedMonth, '1_MONTH')[0];
     const monthRangeStr = monthlyPeriod
       ? `${monthlyPeriod.dates[0]} - ${monthlyPeriod.dates[monthlyPeriod.dates.length - 1]}`
-      : `01/${String(selectedMonth).padStart(2, '0')} - 30/${String(selectedMonth).padStart(2, '0')}`;
+      : `01/${pad} - 30/${pad}`;
 
-    const monthlySeasonalWorkers = activeSeasonal.filter(
-      (w) =>
-        (w.payrollCycleType || '1_MONTH') === '1_MONTH' &&
-        (Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0)
+    const buildRow = (
+      rowItems: LaborItem[],
+      base: Pick<PeriodBreakdownRow, 'id' | 'systemType' | 'systemLabel' | 'periodLabel' | 'dateRangeLabel'>,
+      useOrdersAsDays = false
+    ): PeriodBreakdownRow => ({
+      ...base,
+      workerCount: new Set(rowItems.map((it) => it.workerKey)).size,
+      totalWorkDays: useOrdersAsDays
+        ? rowItems.reduce((s, it) => s + it.orders, 0)
+        : Math.round(rowItems.reduce((s, it) => s + it.workDays, 0) * 10) / 10,
+      totalOtHours: Math.round(rowItems.reduce((s, it) => s + it.otHours, 0) * 10) / 10,
+      salaryByDays: rowItems.reduce((s, it) => s + it.salaryByDays, 0),
+      overtimePay: rowItems.reduce((s, it) => s + it.overtimePay, 0),
+      allowancesAndBonus: rowItems.reduce((s, it) => s + it.allowancesAndBonus, 0),
+      totalIncome: rowItems.reduce((s, it) => s + it.totalIncome, 0),
+      deductions: rowItems.reduce((s, it) => s + it.deductions, 0),
+      netSalary: rowItems.reduce((s, it) => s + it.netSalary, 0),
+    });
+
+    const bySystem = (sys: SystemKey) => selectedMonthItems.filter((it) => it.system === sys);
+
+    const weeklyItems = bySystem('1_WEEK');
+    const weeklyRows = getPayrollPeriods(selectedYear, selectedMonth, '1_WEEK').map((period) =>
+      buildRow(
+        weeklyItems.filter((it) => it.periodKey === period.periodKey),
+        {
+          id: period.periodKey,
+          systemType: '1_WEEK',
+          systemLabel: 'Lương 1 Tuần',
+          periodLabel: period.shortLabel,
+          dateRangeLabel: `${period.dates[0]} - ${period.dates[period.dates.length - 1]}`,
+        }
+      )
     );
-    const seasonalMonthRow: PeriodBreakdownRow = {
-      id: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}_SEA_MONTH`,
+
+    const biWeeklyItems = bySystem('2_WEEKS');
+    const biWeeklyRows = getPayrollPeriods(selectedYear, selectedMonth, '2_WEEKS').map((period) =>
+      buildRow(
+        biWeeklyItems.filter((it) => it.periodKey === period.periodKey),
+        {
+          id: period.periodKey,
+          systemType: '2_WEEKS',
+          systemLabel: 'Lương 2 Tuần',
+          periodLabel: period.shortLabel,
+          dateRangeLabel: `${period.dates[0]} - ${period.dates[period.dates.length - 1]}`,
+        }
+      )
+    );
+
+    const monthlyItems = bySystem('1_MONTH');
+    const seasonalMonthRow = buildRow(monthlyItems, {
+      id: `${selectedYear}-${pad}_SEA_MONTH`,
       systemType: '1_MONTH',
       systemLabel: '3. Lương Tháng (Thời Vụ)',
       periodLabel: `Thời vụ Lương Tháng (T${selectedMonth}/${selectedYear})`,
       dateRangeLabel: monthRangeStr,
-      workerCount: monthlySeasonalWorkers.length,
-      totalWorkDays:
-        Math.round(
-          monthlySeasonalWorkers.reduce((s, w) => s + Number(w.actualWorkDays || 0), 0) * 10
-        ) / 10,
-      totalOtHours:
-        Math.round(
-          monthlySeasonalWorkers.reduce((s, w) => s + Number(w.overtimeHours || 0), 0) * 10
-        ) / 10,
-      salaryByDays: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.salaryByDays || 0), 0),
-      overtimePay: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.overtimePay || 0), 0),
-      allowancesAndBonus: monthlySeasonalWorkers.reduce(
-        (s, w) =>
-          s +
-          Number(w.mealAllowance || 0) +
-          Number(w.travelSafetyAllowance || 0) +
-          Number(w.otherBonus || 0),
-        0
-      ),
-      totalIncome: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.totalIncome || 0), 0),
-      deductions: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.totalDeductions || 0), 0),
-      netSalary: monthlySeasonalWorkers.reduce((s, w) => s + Number(w.netSalary || 0), 0),
-    };
-
-    // 4. HỆ LƯƠNG TỔ ĐỘI (Bản Lương Tổ Đội — bảo lưu cả dữ liệu Tổ Đội cũ của công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng)
-    const activeSeasonalForTeamCheck = syncedSeasonalForSelectedMonth.filter(
-      (w) => (w.status || 'ACTIVE') === 'ACTIVE'
-    );
-    let teamWorkerCount = 0;
-    let teamVoucherOrderCount = 0;
-    let teamSalaryByDays = 0;
-    let teamOvertimePay = 0;
-    let teamAllowancesAndBonus = 0;
-    let teamTotalIncome = 0;
-    let teamDeductions = 0;
-    let teamNetSalary = 0;
-
-    activeSeasonalForTeamCheck.forEach((w) => {
-      const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
-      const effectiveVouchers =
-        archivedVouchers.length > 0
-          ? archivedVouchers
-          : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
-          ? w.teamVouchers
-          : [];
-
-      if (effectiveVouchers.length > 0) {
-        const matchedVouchers = effectiveVouchers.filter((v) =>
-          matchesProject(v.project || w.project)
-        );
-        if (matchedVouchers.length > 0) {
-          teamWorkerCount += 1;
-          teamVoucherOrderCount += matchedVouchers.length;
-          matchedVouchers.forEach((v) => {
-            const sal = Number(v.salaryByDays || 0);
-            const bon = Number(v.otherBonus || 0);
-            const inc = Number(v.totalIncome ?? sal + bon);
-            const ded = Number(v.totalDeductions ?? (v.personalIncomeTax || 0) + (v.advancePayment || 0));
-            const net = Number(v.netSalary ?? Math.max(0, inc - ded));
-            teamSalaryByDays += sal;
-            teamAllowancesAndBonus += bon;
-            teamTotalIncome += inc;
-            teamDeductions += ded;
-            teamNetSalary += net;
-          });
-        }
-      } else if (
-        w.payrollCycleType === 'TEAM' &&
-        (Boolean(w.selectedForAttendance) ||
-          Number(w.actualWorkDays || 0) > 0 ||
-          Number(w.totalIncome || 0) > 0) &&
-        matchesProject(w.project)
-      ) {
-        teamWorkerCount += 1;
-        teamVoucherOrderCount += 1;
-        teamSalaryByDays += Number(w.salaryByDays || 0);
-        teamOvertimePay += Number(w.overtimePay || 0);
-        teamAllowancesAndBonus +=
-          Number(w.mealAllowance || 0) +
-          Number(w.travelSafetyAllowance || 0) +
-          Number(w.otherBonus || 0);
-        teamTotalIncome += Number(w.totalIncome || 0);
-        teamDeductions += Number(w.totalDeductions || 0);
-        teamNetSalary += Number(w.netSalary || 0);
-      }
     });
 
-    const activeSeasonalTeams = { length: teamWorkerCount };
-    const teamMonthRow: PeriodBreakdownRow = {
-      id: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}_TEAM_MONTH`,
-      systemType: 'TEAM',
-      systemLabel: '4. Hệ Lương Tổ Đội',
-      periodLabel:
-        teamVoucherOrderCount > teamWorkerCount
-          ? `Bản Lương Tổ Đội (T${selectedMonth}/${selectedYear} • ${teamVoucherOrderCount} lệnh chi)`
-          : `Bản Lương Tổ Đội (T${selectedMonth}/${selectedYear})`,
-      dateRangeLabel: monthRangeStr,
-      workerCount: teamWorkerCount,
-      totalWorkDays: teamVoucherOrderCount,
-      totalOtHours: 0,
-      salaryByDays: teamSalaryByDays,
-      overtimePay: teamOvertimePay,
-      allowancesAndBonus: teamAllowancesAndBonus,
-      totalIncome: teamTotalIncome,
-      deductions: teamDeductions,
-      netSalary: teamNetSalary,
-    };
-
-    // 5. HỆ LƯƠNG NHÂN VIÊN CHÍNH THỨC (Bản Lương NV Chính Thức)
-    const activePermanent = syncedEmployeesForSelectedMonth.filter(
-      (e) =>
-        e.status !== 'RESIGNED' &&
-        e.selectedForAttendance !== false &&
-        (Number(e.actualWorkDays || 0) > 0 ||
-          Number(e.overtimeHours || 0) > 0 ||
-          Number(e.paidLeaveDays || 0) > 0) &&
-        (selectedProjectFilter === 'ALL' || matchesProject(e.department))
+    const teamItems = bySystem('TEAM');
+    const teamWorkerCount = new Set(teamItems.map((it) => it.workerKey)).size;
+    const teamOrderCount = teamItems.reduce((s, it) => s + it.orders, 0);
+    const teamMonthRow = buildRow(
+      teamItems,
+      {
+        id: `${selectedYear}-${pad}_TEAM_MONTH`,
+        systemType: 'TEAM',
+        systemLabel: '4. Hệ Lương Tổ Đội',
+        periodLabel:
+          teamOrderCount > teamWorkerCount
+            ? `Bản Lương Tổ Đội (T${selectedMonth}/${selectedYear} • ${teamOrderCount} lệnh chi)`
+            : `Bản Lương Tổ Đội (T${selectedMonth}/${selectedYear})`,
+        dateRangeLabel: monthRangeStr,
+      },
+      true
     );
-    const permanentMonthRow: PeriodBreakdownRow = {
-      id: `${selectedYear}-${String(selectedMonth).padStart(2, '0')}_PERM_MONTH`,
+
+    const permanentItems = bySystem('PERMANENT');
+    const permanentMonthRow = buildRow(permanentItems, {
+      id: `${selectedYear}-${pad}_PERM_MONTH`,
       systemType: 'PERMANENT',
       systemLabel: '5. Hệ Lương Nhân Viên Chính Thức',
       periodLabel: `Bản Lương NV Chính Thức (T${selectedMonth}/${selectedYear})`,
       dateRangeLabel: monthRangeStr,
-      workerCount: activePermanent.length,
-      totalWorkDays:
-        Math.round(
-          activePermanent.reduce((s, e) => s + Number(e.actualWorkDays || 0), 0) * 10
-        ) / 10,
-      totalOtHours:
-        Math.round(
-          activePermanent.reduce((s, e) => s + Number(e.overtimeHours || 0), 0) * 10
-        ) / 10,
-      salaryByDays: activePermanent.reduce(
-        (s, e) => s + Number(e.salaryByActualDays || 0),
-        0
-      ),
-      overtimePay: activePermanent.reduce((s, e) => s + Number(e.overtimePay || 0), 0),
-      allowancesAndBonus: activePermanent.reduce(
-        (s, e) =>
-          s +
-          Number(e.responsibilityAllowance || 0) +
-          Number(e.projectAllowance || 0) +
-          Number(e.mealAllowance || 0) +
-          Number(e.phoneTravelAllowance || 0) +
-          Number(e.kpiBonus || 0),
-        0
-      ),
-      totalIncome: activePermanent.reduce((s, e) => s + Number(e.totalIncome || 0), 0),
-      deductions: activePermanent.reduce((s, e) => s + Number(e.totalDeductions || 0), 0),
-      netSalary: activePermanent.reduce((s, e) => s + Number(e.netSalary || 0), 0),
-    };
+    });
 
     const monthlyRows: PeriodBreakdownRow[] = [seasonalMonthRow];
     const teamRows: PeriodBreakdownRow[] = [teamMonthRow];
     const permanentRows: PeriodBreakdownRow[] = [permanentMonthRow];
 
-    const sumRows = (rows: PeriodBreakdownRow[], maxWorkerCount: number) => ({
-      workerCount: maxWorkerCount,
+    const sumRows = (rows: PeriodBreakdownRow[], sysItems: LaborItem[]) => ({
+      workerCount: new Set(sysItems.map((it) => it.workerKey)).size,
       totalWorkDays: Math.round(rows.reduce((s, r) => s + r.totalWorkDays, 0) * 10) / 10,
       totalOtHours: Math.round(rows.reduce((s, r) => s + r.totalOtHours, 0) * 10) / 10,
       salaryByDays: rows.reduce((s, r) => s + r.salaryByDays, 0),
@@ -460,80 +459,24 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       netSalary: rows.reduce((s, r) => s + r.netSalary, 0),
     });
 
-    const weeklyParticipatingCount = weeklyWorkers.filter(
-      (w) => Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0
-    ).length;
-    const biWeeklyParticipatingCount = biWeeklyWorkers.filter(
-      (w) => Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0
-    ).length;
-
-    const weeklySummary = sumRows(weeklyRows, weeklyParticipatingCount);
-    const biWeeklySummary = sumRows(biWeeklyRows, biWeeklyParticipatingCount);
-    const monthlySummary = sumRows(monthlyRows, monthlySeasonalWorkers.length);
-    const teamSummary = sumRows(teamRows, activeSeasonalTeams.length);
-    const permanentSummary = sumRows(permanentRows, activePermanent.length);
+    const weeklySummary = sumRows(weeklyRows, weeklyItems);
+    const biWeeklySummary = sumRows(biWeeklyRows, biWeeklyItems);
+    const monthlySummary = sumRows(monthlyRows, monthlyItems);
+    const teamSummary = sumRows(teamRows, teamItems);
+    const permanentSummary = sumRows(permanentRows, permanentItems);
+    const summaries = [weeklySummary, biWeeklySummary, monthlySummary, teamSummary, permanentSummary];
+    const total = (key: keyof typeof weeklySummary) => summaries.reduce((s, x) => s + x[key], 0);
 
     const grandTotal = {
-      workerCount:
-        weeklySummary.workerCount +
-        biWeeklySummary.workerCount +
-        monthlySummary.workerCount +
-        teamSummary.workerCount +
-        permanentSummary.workerCount,
-      totalWorkDays:
-        Math.round(
-          (weeklySummary.totalWorkDays +
-            biWeeklySummary.totalWorkDays +
-            monthlySummary.totalWorkDays +
-            teamSummary.totalWorkDays +
-            permanentSummary.totalWorkDays) *
-            10
-        ) / 10,
-      totalOtHours:
-        Math.round(
-          (weeklySummary.totalOtHours +
-            biWeeklySummary.totalOtHours +
-            monthlySummary.totalOtHours +
-            teamSummary.totalOtHours +
-            permanentSummary.totalOtHours) *
-            10
-        ) / 10,
-      salaryByDays:
-        weeklySummary.salaryByDays +
-        biWeeklySummary.salaryByDays +
-        monthlySummary.salaryByDays +
-        teamSummary.salaryByDays +
-        permanentSummary.salaryByDays,
-      overtimePay:
-        weeklySummary.overtimePay +
-        biWeeklySummary.overtimePay +
-        monthlySummary.overtimePay +
-        teamSummary.overtimePay +
-        permanentSummary.overtimePay,
-      allowancesAndBonus:
-        weeklySummary.allowancesAndBonus +
-        biWeeklySummary.allowancesAndBonus +
-        monthlySummary.allowancesAndBonus +
-        teamSummary.allowancesAndBonus +
-        permanentSummary.allowancesAndBonus,
-      totalIncome:
-        weeklySummary.totalIncome +
-        biWeeklySummary.totalIncome +
-        monthlySummary.totalIncome +
-        teamSummary.totalIncome +
-        permanentSummary.totalIncome,
-      deductions:
-        weeklySummary.deductions +
-        biWeeklySummary.deductions +
-        monthlySummary.deductions +
-        teamSummary.deductions +
-        permanentSummary.deductions,
-      netSalary:
-        weeklySummary.netSalary +
-        biWeeklySummary.netSalary +
-        monthlySummary.netSalary +
-        teamSummary.netSalary +
-        permanentSummary.netSalary,
+      workerCount: total('workerCount'),
+      totalWorkDays: Math.round(total('totalWorkDays') * 10) / 10,
+      totalOtHours: Math.round(total('totalOtHours') * 10) / 10,
+      salaryByDays: total('salaryByDays'),
+      overtimePay: total('overtimePay'),
+      allowancesAndBonus: total('allowancesAndBonus'),
+      totalIncome: total('totalIncome'),
+      deductions: total('deductions'),
+      netSalary: total('netSalary'),
     };
 
     return {
@@ -549,204 +492,77 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       permanentSummary,
       grandTotal,
     };
-  }, [
-    syncedSeasonalForSelectedMonth,
-    syncedEmployeesForSelectedMonth,
-    selectedYear,
-    selectedMonth,
-    selectedProjectFilter,
-  ]);
+  }, [selectedMonthItems, selectedYear, selectedMonth]);
 
-  // Tính toán nhân công chính thức
-  const permanentStats = useMemo(() => {
-    const active = syncedEmployeesForSelectedMonth.filter(
-      (e) =>
-        e.status !== 'RESIGNED' &&
-        e.selectedForAttendance !== false &&
-        (Number(e.actualWorkDays || 0) > 0 ||
-          Number(e.overtimeHours || 0) > 0 ||
-          Number(e.paidLeaveDays || 0) > 0)
-    );
-    const count = active.length;
-    const baseTotal = active.reduce((s, e) => s + (e.salaryByActualDays || 0), 0);
-    const otTotal = active.reduce((s, e) => s + (e.overtimePay || 0), 0);
-    const allowanceTotal = active.reduce(
-      (s, e) =>
-        s +
-        (e.responsibilityAllowance || 0) +
-        (e.projectAllowance || 0) +
-        (e.mealAllowance || 0) +
-        (e.phoneTravelAllowance || 0) +
-        (e.kpiBonus || 0),
-      0
-    );
-    const totalIncome = active.reduce((s, e) => s + (e.totalIncome || 0), 0);
-    const employeeInsurance = active.reduce((s, e) => s + (e.totalInsurance || 0), 0);
-    // Doanh nghiệp đóng: BHXH 17.5% + BHYT 3% + BHTN 1% = 21.5%
-    const companyInsurance = active.reduce((s, e) => s + Math.round((e.insuranceSalary || 0) * 0.215), 0);
-    const netTotal = active.reduce((s, e) => s + (e.netSalary || 0), 0);
+  // Các tháng thuộc kỳ báo cáo đang chọn (Tháng / Quý / Cả năm) — cộng số thật từng tháng, không nhân ước tính
+  const reportMonths = useMemo(() => {
+    if (timeViewMode === 'MONTH') return [selectedMonth];
+    if (timeViewMode === 'YEAR') return Array.from({ length: 12 }, (_, i) => i + 1);
+    const q = Number(timeViewMode.slice(1));
+    return [(q - 1) * 3 + 1, (q - 1) * 3 + 2, (q - 1) * 3 + 3];
+  }, [timeViewMode, selectedMonth]);
 
+  const reportItems = useMemo(
+    () =>
+      reportMonths
+        .flatMap((m) => itemsByMonth[m - 1] || [])
+        .filter((it) => matchesProject(it.project)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reportMonths, itemsByMonth, selectedProjectFilter]
+  );
+
+  const aggregateItems = (list: LaborItem[]) => {
+    const count = new Set(list.map((it) => it.workerKey)).size;
     return {
       count,
-      baseTotal,
-      otTotal,
-      allowanceTotal,
-      totalIncome,
-      employeeInsurance,
-      companyInsurance,
-      netTotal,
+      totalWorkers: count,
+      baseTotal: list.reduce((s, it) => s + it.salaryByDays, 0),
+      otTotal: list.reduce((s, it) => s + it.overtimePay, 0),
+      allowanceTotal: list.reduce((s, it) => s + it.allowancesAndBonus, 0),
+      totalIncome: list.reduce((s, it) => s + it.totalIncome, 0),
+      deductionTotal: list.reduce((s, it) => s + it.deductions, 0),
+      companyInsurance: list.reduce((s, it) => s + it.companyInsurance, 0),
+      netTotal: list.reduce((s, it) => s + it.netSalary, 0),
     };
-  }, [syncedEmployeesForSelectedMonth]);
+  };
 
-  // Tính toán nhân công thời vụ (1 tuần, 2 tuần, tháng)
-  const seasonalStats = useMemo(() => {
-    const active = syncedSeasonalForSelectedMonth.filter(
-      (w) => (w.status || 'ACTIVE') === 'ACTIVE' && w.payrollCycleType !== 'TEAM'
-    );
-    const filtered =
-      selectedProjectFilter === 'ALL'
-        ? active
-        : active.filter(
-            (w) => w.project && w.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())
-          );
+  // Nhân viên chính thức
+  const permanentStats = useMemo(
+    () => aggregateItems(reportItems.filter((it) => it.system === 'PERMANENT')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reportItems]
+  );
 
-    const count = filtered.length;
-    const baseTotal = filtered.reduce((s, w) => s + (w.salaryByDays || 0), 0);
-    const otTotal = filtered.reduce((s, w) => s + (w.overtimePay || 0), 0);
-    const allowanceTotal = filtered.reduce(
-      (s, w) => s + (w.mealAllowance || 0) + (w.travelSafetyAllowance || 0) + (w.otherBonus || 0),
-      0
-    );
-    const totalIncome = filtered.reduce((s, w) => s + (w.totalIncome || 0), 0);
-    const taxTotal = filtered.reduce((s, w) => s + (w.personalIncomeTax || 0), 0);
-    const netTotal = filtered.reduce((s, w) => s + (w.netSalary || 0), 0);
+  // Công nhân thời vụ (1 tuần, 2 tuần, tháng)
+  const seasonalStats = useMemo(
+    () =>
+      aggregateItems(
+        reportItems.filter((it) => it.system === '1_WEEK' || it.system === '2_WEEKS' || it.system === '1_MONTH')
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reportItems]
+  );
 
-    return {
-      count,
-      baseTotal,
-      otTotal,
-      allowanceTotal,
-      totalIncome,
-      taxTotal,
-      netTotal,
-    };
-  }, [syncedSeasonalForSelectedMonth, selectedProjectFilter]);
-
-  // Tính toán nhân công tổ đội (bao gồm cả nhân viên thuộc nhóm Tổ Đội được chọn trả lương trong tháng)
-  const teamStats = useMemo(() => {
-    const active = teamWorkers.filter((t) => t.status !== 'PAUSED');
-    const filtered =
-      selectedProjectFilter === 'ALL'
-        ? active
-        : active.filter(
-            (t) => t.project && t.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())
-          );
-
-    const seasonalTeamCandidates = syncedSeasonalForSelectedMonth.filter(
-      (w) => (w.status || 'ACTIVE') === 'ACTIVE'
-    );
-
-    let seaTeamCount = 0;
-    let seaTeamBase = 0;
-    let seaTeamOt = 0;
-    let seaTeamAllow = 0;
-    let seaTeamInc = 0;
-    let seaTeamAdv = 0;
-    let seaTeamNet = 0;
-
-    seasonalTeamCandidates.forEach((w) => {
-      const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
-      const effectiveVouchers =
-        archivedVouchers.length > 0
-          ? archivedVouchers
-          : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
-          ? w.teamVouchers
-          : [];
-
-      if (effectiveVouchers.length > 0) {
-        const matchedVouchers =
-          selectedProjectFilter === 'ALL'
-            ? effectiveVouchers
-            : effectiveVouchers.filter(
-                (v) =>
-                  (v.project || w.project || '')
-                    .toLowerCase()
-                    .includes(selectedProjectFilter.toLowerCase())
-              );
-        if (matchedVouchers.length > 0) {
-          seaTeamCount += 1;
-          matchedVouchers.forEach((v) => {
-            const sal = Number(v.salaryByDays || 0);
-            const bon = Number(v.otherBonus || 0);
-            const adv = Number(v.advancePayment || 0);
-            const inc = Number(v.totalIncome ?? sal + bon);
-            const ded = Number(v.totalDeductions ?? (v.personalIncomeTax || 0) + adv);
-            seaTeamBase += sal;
-            seaTeamAllow += bon;
-            seaTeamInc += inc;
-            seaTeamAdv += adv;
-            seaTeamNet += Number(v.netSalary ?? Math.max(0, inc - ded));
-          });
-        }
-      } else if (
-        w.payrollCycleType === 'TEAM' &&
-        (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0) &&
-        (selectedProjectFilter === 'ALL' ||
-          (w.project && w.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())))
-      ) {
-        seaTeamCount += 1;
-        seaTeamBase += w.salaryByDays || 0;
-        seaTeamOt += w.overtimePay || 0;
-        seaTeamAllow += (w.mealAllowance || 0) + (w.travelSafetyAllowance || 0) + (w.otherBonus || 0);
-        seaTeamInc += w.totalIncome || 0;
-        seaTeamAdv += w.advancePayment || 0;
-        seaTeamNet += w.netSalary || 0;
-      }
-    });
-
-    const count = filtered.length + seaTeamCount;
-    const totalWorkers =
-      filtered.reduce((s, t) => s + (t.workerCount || 1), 0) + seaTeamCount;
-    const baseTotal =
-      filtered.reduce((s, t) => s + (t.salaryByDays || 0), 0) + seaTeamBase;
-    const otTotal =
-      filtered.reduce((s, t) => s + (t.overtimePay || 0), 0) + seaTeamOt;
-    const allowanceTotal =
-      filtered.reduce((s, t) => s + (t.mealAllowance || 0) + (t.otherBonus || 0), 0) +
-      seaTeamAllow;
-    const totalIncome =
-      filtered.reduce((s, t) => s + (t.totalIncome || 0), 0) + seaTeamInc;
-    const advanceTotal =
-      filtered.reduce((s, t) => s + (t.advancePayment || 0), 0) + seaTeamAdv;
-    const netTotal =
-      filtered.reduce((s, t) => s + (t.netSalary || 0), 0) + seaTeamNet;
-
-    return {
-      count,
-      totalWorkers,
-      baseTotal,
-      otTotal,
-      allowanceTotal,
-      totalIncome,
-      advanceTotal,
-      netTotal,
-    };
-  }, [teamWorkers, syncedSeasonalForSelectedMonth, selectedProjectFilter, selectedMonth, selectedYear]);
-
-  // Hệ số nhân theo chu kỳ thời gian (Tháng: 1x, Quý: 3x, Năm: 12x)
-  const multiplier = useMemo(() => {
-    if (timeViewMode === 'MONTH') return 1;
-    if (timeViewMode === 'YEAR') return 12;
-    return 3; // Quý (Q1, Q2, Q3, Q4)
-  }, [timeViewMode]);
+  // Tổ đội (lệnh chi tổ đội của đúng các tháng trong kỳ)
+  const teamStats = useMemo(
+    () => aggregateItems(reportItems.filter((it) => it.system === 'TEAM')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reportItems]
+  );
 
   // Tổng hợp tài chính toàn công ty
   const grandTotalLaborBudget = useMemo(() => {
-    const totalPayroll = (permanentStats.totalIncome + seasonalStats.totalIncome + teamStats.totalIncome) * multiplier;
-    const totalCompanyInsurance = permanentStats.companyInsurance * multiplier;
+    const totalPayroll = permanentStats.totalIncome + seasonalStats.totalIncome + teamStats.totalIncome;
+    const totalCompanyInsurance = permanentStats.companyInsurance;
     const totalLaborExpense = totalPayroll + totalCompanyInsurance;
-    const totalNetDisbursement = (permanentStats.netTotal + seasonalStats.netTotal + teamStats.netTotal) * multiplier;
-    const totalAdvances = advances.reduce((s, a) => s + (a.amount || 0), 0) * (timeViewMode === 'MONTH' ? 1 : multiplier * 0.8);
+    const totalNetDisbursement = permanentStats.netTotal + seasonalStats.netTotal + teamStats.netTotal;
+    // Tạm ứng: chỉ các phiếu (không bị từ chối) có ngày ứng thuộc đúng các tháng trong kỳ & đúng dự án đang lọc
+    const totalAdvances = advances.reduce((s, a) => {
+      if (!a || a.status === 'REJECTED') return s;
+      if (!reportMonths.some((m) => doesAdvanceBelongToMonth(a, m, selectedYear))) return s;
+      if (selectedProjectFilter !== 'ALL' && !matchesProject(a.departmentOrProject)) return s;
+      return s + Math.max(0, Number(a.amount) || 0);
+    }, 0);
 
     return {
       totalPayroll,
@@ -755,10 +571,12 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       totalNetDisbursement,
       totalAdvances,
     };
-  }, [permanentStats, seasonalStats, teamStats, multiplier, advances, timeViewMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permanentStats, seasonalStats, teamStats, advances, reportMonths, selectedYear, selectedProjectFilter]);
 
-  // Phân tích chi phí theo từng dự án
+  // Phân tích chi phí theo từng dự án (cộng số thật của các tháng trong kỳ)
   const projectExpenses = useMemo(() => {
+    const periodItems = reportMonths.flatMap((m) => itemsByMonth[m - 1] || []);
     return projects.map((p) => {
       const matchProj = (projStr?: string) => {
         if (!projStr) return false;
@@ -772,58 +590,25 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           (pc.length > 0 && wp.includes(pc))
         );
       };
-      const pSeasonal = syncedSeasonalForSelectedMonth.filter(
-        (w) => w.payrollCycleType !== 'TEAM' && matchProj(w.project)
-      );
-      let seaTeamProjectIncome = 0;
-      syncedSeasonalForSelectedMonth.forEach((w) => {
-        const archivedVouchers = getTeamWorkerVouchersForMonth(w, selectedMonth, selectedYear);
-        const effectiveVouchers =
-          archivedVouchers.length > 0
-            ? archivedVouchers
-            : w.payrollCycleType === 'TEAM' && Array.isArray(w.teamVouchers)
-            ? w.teamVouchers
-            : [];
-
-        if (effectiveVouchers.length > 0) {
-          effectiveVouchers.forEach((v) => {
-            if (matchProj(v.project || w.project)) {
-              seaTeamProjectIncome += Number(
-                v.totalIncome ?? (v.salaryByDays || 0) + (v.otherBonus || 0)
-              );
-            }
-          });
-        } else if (
-          w.payrollCycleType === 'TEAM' &&
-          (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0) &&
-          matchProj(w.project)
-        ) {
-          seaTeamProjectIncome += w.totalIncome || 0;
-        }
-      });
-      const pTeams = teamWorkers.filter((t) => matchProj(t.project));
-
-      const seasonalMonthly = pSeasonal.reduce((s, w) => s + (w.totalIncome || 0), 0);
-      const teamMonthly =
-        pTeams.reduce((s, t) => s + (t.totalIncome || 0), 0) + seaTeamProjectIncome;
-      const engineersMonthly = 35000000; // Chi phí kỹ sư giám sát tại dự án ước tính
-      const monthlyTotal = seasonalMonthly + teamMonthly + engineersMonthly;
-      const actualCost =
-        seasonalMonthly + teamMonthly > 0
-          ? monthlyTotal * multiplier
-          : p.actualLaborCost || monthlyTotal * multiplier;
-      const budgetPercent = p.laborBudget > 0 ? Math.min(Math.round((actualCost / p.laborBudget) * 100), 100) : 0;
+      const pItems = periodItems.filter((it) => matchProj(it.project));
+      const seasonalCost = pItems
+        .filter((it) => it.system === '1_WEEK' || it.system === '2_WEEKS' || it.system === '1_MONTH')
+        .reduce((s, it) => s + it.totalIncome, 0);
+      const teamCost = pItems.filter((it) => it.system === 'TEAM').reduce((s, it) => s + it.totalIncome, 0);
+      const actualCost = pItems.reduce((s, it) => s + it.totalIncome + it.companyInsurance, 0);
+      const budgetPercent =
+        p.laborBudget > 0 ? Math.min(Math.round((actualCost / p.laborBudget) * 100), 100) : 0;
 
       return {
         ...p,
-        seasonalCost: seasonalMonthly * multiplier,
-        teamCost: teamMonthly * multiplier,
+        seasonalCost,
+        teamCost,
         totalLaborCost: actualCost,
         budgetPercent,
         remainingBudget: Math.max(0, p.laborBudget - actualCost),
       };
     });
-  }, [projects, syncedSeasonalForSelectedMonth, teamWorkers, multiplier, selectedMonth, selectedYear]);
+  }, [projects, itemsByMonth, reportMonths]);
 
   // Xuất file Excel Báo Cáo Tài Chính (kèm Sheet Thống Kê Lương Tuần / 2 Tuần / Tháng)
   const handleExportExcel = async () => {
@@ -881,32 +666,32 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       {
         'Nhóm Nhân Lực': '1. Nhân viên chính thức (Khối VP & Kỹ sư)',
         'Số Lượng': `${permanentStats.count} người`,
-        'Lương Theo Công (VNĐ)': permanentStats.baseTotal * multiplier,
-        'Tiền Tăng Ca OT (VNĐ)': permanentStats.otTotal * multiplier,
-        'Phụ Cấp & Thưởng (VNĐ)': permanentStats.allowanceTotal * multiplier,
-        'Tổng Thu Nhập (VNĐ)': permanentStats.totalIncome * multiplier,
-        'BHXH Doanh Nghiệp Đóng 21.5% (VNĐ)': permanentStats.companyInsurance * multiplier,
-        'Thực Lĩnh Chi Trả (VNĐ)': permanentStats.netTotal * multiplier,
+        'Lương Theo Công (VNĐ)': permanentStats.baseTotal,
+        'Tiền Tăng Ca OT (VNĐ)': permanentStats.otTotal,
+        'Phụ Cấp & Thưởng (VNĐ)': permanentStats.allowanceTotal,
+        'Tổng Thu Nhập (VNĐ)': permanentStats.totalIncome,
+        'BHXH Doanh Nghiệp Đóng 21.5% (VNĐ)': permanentStats.companyInsurance,
+        'Thực Lĩnh Chi Trả (VNĐ)': permanentStats.netTotal,
       },
       {
         'Nhóm Nhân Lực': '2. Công nhân kỹ thuật & Thời vụ',
         'Số Lượng': `${seasonalStats.count} thợ`,
-        'Lương Theo Công (VNĐ)': seasonalStats.baseTotal * multiplier,
-        'Tiền Tăng Ca OT (VNĐ)': seasonalStats.otTotal * multiplier,
-        'Phụ Cấp & Thưởng (VNĐ)': seasonalStats.allowanceTotal * multiplier,
-        'Tổng Thu Nhập (VNĐ)': seasonalStats.totalIncome * multiplier,
+        'Lương Theo Công (VNĐ)': seasonalStats.baseTotal,
+        'Tiền Tăng Ca OT (VNĐ)': seasonalStats.otTotal,
+        'Phụ Cấp & Thưởng (VNĐ)': seasonalStats.allowanceTotal,
+        'Tổng Thu Nhập (VNĐ)': seasonalStats.totalIncome,
         'BHXH Doanh Nghiệp Đóng 21.5% (VNĐ)': 0,
-        'Thực Lĩnh Chi Trả (VNĐ)': seasonalStats.netTotal * multiplier,
+        'Thực Lĩnh Chi Trả (VNĐ)': seasonalStats.netTotal,
       },
       {
         'Nhóm Nhân Lực': '3. Nhân viên tổ đội thi công (Khoán việc)',
-        'Số Lượng': `${teamStats.count} tổ (${teamStats.totalWorkers} thợ)`,
-        'Lương Theo Công (VNĐ)': teamStats.baseTotal * multiplier,
-        'Tiền Tăng Ca OT (VNĐ)': teamStats.otTotal * multiplier,
-        'Phụ Cấp & Thưởng (VNĐ)': teamStats.allowanceTotal * multiplier,
-        'Tổng Thu Nhập (VNĐ)': teamStats.totalIncome * multiplier,
+        'Số Lượng': `${teamStats.count} người`,
+        'Lương Theo Công (VNĐ)': teamStats.baseTotal,
+        'Tiền Tăng Ca OT (VNĐ)': teamStats.otTotal,
+        'Phụ Cấp & Thưởng (VNĐ)': teamStats.allowanceTotal,
+        'Tổng Thu Nhập (VNĐ)': teamStats.totalIncome,
         'BHXH Doanh Nghiệp Đóng 21.5% (VNĐ)': 0,
-        'Thực Lĩnh Chi Trả (VNĐ)': teamStats.netTotal * multiplier,
+        'Thực Lĩnh Chi Trả (VNĐ)': teamStats.netTotal,
       },
     ];
 
@@ -1023,143 +808,31 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     });
   };
 
-  // Tổng hợp dữ liệu biểu đồ cột cho cả 12 tháng trong năm đang chọn (5 Hệ Lương)
+  // Tổng hợp dữ liệu biểu đồ cột cho cả 12 tháng trong năm đang chọn (5 Hệ Lương) — cùng nguồn với bảng & thẻ tổng
   const yearlyMonthlyChartData = useMemo(() => {
-    const stdDays = config.standardWorkDays || 26;
-
-    return Array.from({ length: 12 }, (_, idx) => {
+    const systems: SystemKey[] = ['1_WEEK', '2_WEEKS', '1_MONTH', 'TEAM', 'PERMANENT'];
+    return itemsByMonth.map((monthItems, idx) => {
       const m = idx + 1;
-      const mSeasonal = seasonalWorkers
-        .map((w) => {
-          const synced = syncSeasonalWorkerForMonth(w, m, selectedYear);
-          if (w.payrollCycleType === 'TEAM') return synced;
-          const adv = sumWorkerAdvancesForTimeRange(advances, 'SEASONAL', synced, {
-            year: selectedYear,
-            month: m,
-          });
-          const totalDeductions = (synced.personalIncomeTax || 0) + adv;
-          return {
-            ...synced,
-            advancePayment: adv,
-            totalDeductions,
-            netSalary: Math.max(0, (synced.totalIncome || 0) - totalDeductions),
-          };
-        })
-        .filter(
-          (w) =>
-            (w.status || 'ACTIVE') === 'ACTIVE' &&
-            (selectedProjectFilter === 'ALL' ||
-              (w.project && w.project.toLowerCase().includes(selectedProjectFilter.toLowerCase())))
-        );
-
-      // 1. Hệ Lương 1 Tuần
-      const mWeeklyWorkers = mSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === '1_WEEK');
-      const mWeeklyPeriods = getPayrollPeriods(selectedYear, m, '1_WEEK');
-      let weeklyGross = 0;
-      let weeklyNet = 0;
-      mWeeklyPeriods.forEach((period) => {
-        mWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
-          const d = Number(wp.actualWorkDays || 0);
-          const ot = Number(wp.overtimeHours || 0);
-          if (d > 0 || ot > 0) {
-            weeklyGross += Number(wp.totalIncome || 0);
-            weeklyNet += Number(wp.netSalary || 0);
-          }
-        });
+      const filtered = monthItems.filter((it) => matchesProject(it.project));
+      const values = {} as Record<SystemKey, { net: number; gross: number }>;
+      systems.forEach((sys) => {
+        const sysItems = filtered.filter((it) => it.system === sys);
+        values[sys] = {
+          net: sysItems.reduce((s, it) => s + it.netSalary, 0),
+          gross: sysItems.reduce((s, it) => s + it.totalIncome, 0),
+        };
       });
-
-      // 2. Hệ Lương 2 Tuần
-      const mBiWeeklyWorkers = mSeasonal.filter((w) => (w.payrollCycleType || '1_MONTH') === '2_WEEKS');
-      const mBiWeeklyPeriods = getPayrollPeriods(selectedYear, m, '2_WEEKS');
-      let biWeeklyGross = 0;
-      let biWeeklyNet = 0;
-      mBiWeeklyPeriods.forEach((period) => {
-        mBiWeeklyWorkers.forEach((w) => {
-          const wp = getWorkerForPeriod(w, period, advances, { strictMonthOnly: true });
-          const d = Number(wp.actualWorkDays || 0);
-          const ot = Number(wp.overtimeHours || 0);
-          if (d > 0 || ot > 0) {
-            biWeeklyGross += Number(wp.totalIncome || 0);
-            biWeeklyNet += Number(wp.netSalary || 0);
-          }
-        });
-      });
-
-      // 3. Hệ Lương Tháng (Thời vụ)
-      const mMonthlyWorkers = mSeasonal.filter(
-        (w) =>
-          (w.payrollCycleType || '1_MONTH') === '1_MONTH' &&
-          (Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0)
-      );
-      const monthlyGross = mMonthlyWorkers.reduce((s, w) => s + Number(w.totalIncome || 0), 0);
-      const monthlyNet = mMonthlyWorkers.reduce((s, w) => s + Number(w.netSalary || 0), 0);
-
-      // 4. Hệ Lương Tổ Đội (bao gồm cả lịch sử Tổ Đội của công nhân đã chuyển sang Lương Tuần / 2 Tuần / Tháng)
-      let teamGross = 0;
-      let teamNet = 0;
-      mSeasonal.forEach((w) => {
-        const archivedVouchers = getTeamWorkerVouchersForMonth(w, m, selectedYear);
-        if (archivedVouchers.length > 0) {
-          archivedVouchers.forEach((v) => {
-            const sal = Number(v.salaryByDays || 0);
-            const bon = Number(v.otherBonus || 0);
-            const inc = Number(v.totalIncome ?? sal + bon);
-            const ded = Number(v.totalDeductions ?? (v.personalIncomeTax || 0) + (v.advancePayment || 0));
-            teamGross += inc;
-            teamNet += Number(v.netSalary ?? Math.max(0, inc - ded));
-          });
-        } else if (
-          w.payrollCycleType === 'TEAM' &&
-          (Boolean(w.selectedForAttendance) ||
-            Number(w.actualWorkDays || 0) > 0 ||
-            Number(w.totalIncome || 0) > 0)
-        ) {
-          teamGross += Number(w.totalIncome || 0);
-          teamNet += Number(w.netSalary || 0);
-        }
-      });
-
-      // 5. Hệ Lương Nhân Viên Chính Thức
-      const mPermanent = employees
-        .map((e) => {
-          const synced = syncEmployeeForMonth(e, m, selectedYear, stdDays);
-          const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, {
-            year: selectedYear,
-            month: m,
-          });
-          return recomputeEmployeePayroll({ ...synced, advancePayment: adv });
-        })
-        .filter(
-          (e) =>
-            e.status !== 'RESIGNED' &&
-            e.selectedForAttendance !== false &&
-            (Number(e.actualWorkDays || 0) > 0 ||
-              Number(e.overtimeHours || 0) > 0 ||
-              Number(e.paidLeaveDays || 0) > 0) &&
-            (selectedProjectFilter === 'ALL' ||
-              (e.department &&
-                e.department.toLowerCase().includes(selectedProjectFilter.toLowerCase())))
-        );
-      const permanentGross = mPermanent.reduce((s, e) => s + Number(e.totalIncome || 0), 0);
-      const permanentNet = mPermanent.reduce((s, e) => s + Number(e.netSalary || 0), 0);
-
       return {
         month: m,
         label: `T${m}`,
         fullLabel: `Tháng ${m}/${selectedYear}`,
-        values: {
-          '1_WEEK': { net: weeklyNet, gross: weeklyGross },
-          '2_WEEKS': { net: biWeeklyNet, gross: biWeeklyGross },
-          '1_MONTH': { net: monthlyNet, gross: monthlyGross },
-          TEAM: { net: teamNet, gross: teamGross },
-          PERMANENT: { net: permanentNet, gross: permanentGross },
-        },
-        totalNet: weeklyNet + biWeeklyNet + monthlyNet + teamNet + permanentNet,
-        totalGross: weeklyGross + biWeeklyGross + monthlyGross + teamGross + permanentGross,
+        values,
+        totalNet: systems.reduce((s, sys) => s + values[sys].net, 0),
+        totalGross: systems.reduce((s, sys) => s + values[sys].gross, 0),
       };
     });
-  }, [seasonalWorkers, employees, advances, selectedYear, selectedProjectFilter, config.standardWorkDays]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsByMonth, selectedYear, selectedProjectFilter]);
 
   return (
     <div className="space-y-4">
@@ -2197,22 +1870,22 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   {permanentStats.count} người
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(permanentStats.baseTotal * multiplier)}
+                  {formatVND(permanentStats.baseTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(permanentStats.otTotal * multiplier)}
+                  {formatVND(permanentStats.otTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(permanentStats.allowanceTotal * multiplier)}
+                  {formatVND(permanentStats.allowanceTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
-                  {formatVND(permanentStats.totalIncome * multiplier)}
+                  {formatVND(permanentStats.totalIncome)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-blue-800">
-                  {formatVND(permanentStats.companyInsurance * multiplier)}
+                  {formatVND(permanentStats.companyInsurance)}
                 </td>
                 <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
-                  {formatVND(permanentStats.netTotal * multiplier)}
+                  {formatVND(permanentStats.netTotal)}
                 </td>
               </tr>
 
@@ -2226,22 +1899,22 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   {seasonalStats.count} thợ
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(seasonalStats.baseTotal * multiplier)}
+                  {formatVND(seasonalStats.baseTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(seasonalStats.otTotal * multiplier)}
+                  {formatVND(seasonalStats.otTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(seasonalStats.allowanceTotal * multiplier)}
+                  {formatVND(seasonalStats.allowanceTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
-                  {formatVND(seasonalStats.totalIncome * multiplier)}
+                  {formatVND(seasonalStats.totalIncome)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
                   0 đ (Theo cam kết 08)
                 </td>
                 <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
-                  {formatVND(seasonalStats.netTotal * multiplier)}
+                  {formatVND(seasonalStats.netTotal)}
                 </td>
               </tr>
 
@@ -2252,25 +1925,25 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   <span>3. Nhân viên tổ đội thi công (Khoán công trình)</span>
                 </td>
                 <td className="p-3 border-r border-slate-200 text-center font-semibold">
-                  {teamStats.count} tổ ({teamStats.totalWorkers} thợ)
+                  {teamStats.count} người
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.baseTotal * multiplier)}
+                  {formatVND(teamStats.baseTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.otTotal * multiplier)}
+                  {formatVND(teamStats.otTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.allowanceTotal * multiplier)}
+                  {formatVND(teamStats.allowanceTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
-                  {formatVND(teamStats.totalIncome * multiplier)}
+                  {formatVND(teamStats.totalIncome)}
                 </td>
                 <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
                   0 đ (Khoán tổ đội)
                 </td>
                 <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
-                  {formatVND(teamStats.netTotal * multiplier)}
+                  {formatVND(teamStats.netTotal)}
                 </td>
               </tr>
 
@@ -2281,13 +1954,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   {permanentStats.count + seasonalStats.count + teamStats.totalWorkers} nhân sự
                 </td>
                 <td className="p-3 border-r border-slate-300 text-right font-mono">
-                  {formatVND((permanentStats.baseTotal + seasonalStats.baseTotal + teamStats.baseTotal) * multiplier)}
+                  {formatVND(permanentStats.baseTotal + seasonalStats.baseTotal + teamStats.baseTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-300 text-right font-mono">
-                  {formatVND((permanentStats.otTotal + seasonalStats.otTotal + teamStats.otTotal) * multiplier)}
+                  {formatVND(permanentStats.otTotal + seasonalStats.otTotal + teamStats.otTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-300 text-right font-mono">
-                  {formatVND((permanentStats.allowanceTotal + seasonalStats.allowanceTotal + teamStats.allowanceTotal) * multiplier)}
+                  {formatVND(permanentStats.allowanceTotal + seasonalStats.allowanceTotal + teamStats.allowanceTotal)}
                 </td>
                 <td className="p-3 border-r border-slate-300 text-right font-mono font-black text-blue-950">
                   {formatVND(grandTotalLaborBudget.totalPayroll)}
