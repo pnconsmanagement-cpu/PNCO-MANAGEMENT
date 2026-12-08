@@ -43,6 +43,8 @@ import {
   syncPayrollRecordsToSupabase,
   syncSingleEmployeeToSupabase,
   syncSingleSeasonalWorkerToSupabase,
+  SEASONAL_WORKER_NOT_ON_CLOUD,
+  EMPLOYEE_NOT_ON_CLOUD,
   deleteBatchSeasonalWorkersFromSupabase,
   clearAllSeasonalWorkersFromSupabase,
   deleteEmployeeFromSupabase,
@@ -1335,11 +1337,18 @@ export default function App() {
   // Danh sách ID tổ đội / dự án / phiếu ứng mà máy này đã thấy trên Cloud ở lần đồng bộ gần nhất.
   // Dùng để biết chính xác dòng nào người dùng đã XÓA trên máy này (có trong lần trước, nay không còn),
   // thay vì xóa mọi dòng "không có trên máy này" (có thể là dòng máy khác vừa thêm).
-  const lastCloudIdsRef = useRef<{ team: Set<string>; proj: Set<string>; adv: Set<string>; sea: Set<string> }>({
+  const lastCloudIdsRef = useRef<{
+    team: Set<string>;
+    proj: Set<string>;
+    adv: Set<string>;
+    sea: Set<string>;
+    emp: Set<string>;
+  }>({
     team: new Set(),
     proj: new Set(),
     adv: new Set(),
     sea: new Set(),
+    emp: new Set(),
   });
   // Ảnh chụp từng nhân viên / thợ đúng như bản đang có trên Cloud ở lần tải hoặc lưu gần nhất.
   // Khi lưu, ai giống hệt ảnh chụp (máy này không sửa gì) sẽ không bị ghi đè lên Cloud,
@@ -1389,6 +1398,7 @@ export default function App() {
       adv: new Set((advs || []).map(cloudRowIdOf.adv).filter(Boolean)),
       // Danh sách thợ thời vụ chỉ cập nhật từ dữ liệu THỰC SỰ có trên Cloud (xem reloadLatestFromCloud & runSingleManualSync)
       sea: lastCloudIdsRef.current.sea,
+      emp: lastCloudIdsRef.current.emp,
     };
     lastCloudPartsRef.current = {
       initialized: true,
@@ -2301,6 +2311,9 @@ export default function App() {
         sea: appliedSeaFromCloud
           ? new Set((cloudSea || []).map((w) => String(w.id || '').trim()).filter(Boolean))
           : lastCloudIdsRef.current.sea,
+        emp: appliedEmpFromCloud
+          ? new Set((cloudEmp || []).map((e) => String(e.id || '').trim()).filter(Boolean))
+          : lastCloudIdsRef.current.emp,
       };
       lastCloudPartsRef.current = {
         initialized:
@@ -2390,12 +2403,14 @@ export default function App() {
             ? syncSeasonalWorkersToSupabase(appliedSea, curPeriod, {
                 fastLocalAuthoritative: false,
                 allowDeleteMissing: false,
+                onlyExisting: true,
               })
             : Promise.resolve({ success: true }),
           rescuedLocalEmployeeCount > 0
             ? syncEmployeesToSupabase(appliedEmp, curPeriod, {
                 fastLocalAuthoritative: false,
                 allowDeleteMissing: false,
+                onlyExisting: true,
               })
             : Promise.resolve({ success: true }),
         ])
@@ -2718,53 +2733,9 @@ export default function App() {
     }
   };
 
-  // TỰ ĐỘNG QUÉT KHÔI PHỤC NẾU ĐÃ KẾT NỐI SUPABASE NHƯNG DANH SÁCH THỜI VỤ CHỈ HIỆN 12 CÔNG NHÂN MẪU
-  useEffect(() => {
-    if (!isSupabaseConfigured()) return;
-    if (autoRecoveryAttemptedRef.current) return;
-    if (!isDefaultMockSeasonalWorkerList(seasonalWorkers)) return;
-    autoRecoveryAttemptedRef.current = true;
-    // Không tự ghi lên Cloud: người dùng xem lại rồi tự nhấn "Lưu Data"
-    void handleRecoverFromSupabaseHistory({ persistToCloud: false, auto: true });
-  }, [seasonalWorkers, supabaseConfigVersion]);
-
-  // TỰ ĐỘNG VÁ CHẤM CÔNG CÒN SÓT TỪ CACHE TRÌNH DUYỆT (pncons_mobile_days_*) & ATTENDANCE_RECORDS CHO CÁC THỢ ĐANG HIỆN 0 CÔNG
-  const attendanceHealAttemptedRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (attendanceHealAttemptedRef.current) return;
-    if (seasonalWorkers.length === 0 || isDefaultMockSeasonalWorkerList(seasonalWorkers)) return;
-    const curM = activeMonthRef.current;
-    const curY = activeYearRef.current;
-    const curMonthKey = `${curY}-${String(curM).padStart(2, '0')}`;
-    const hasAnyZeroDayWorker = seasonalWorkers.some(
-      (w) =>
-        w.payrollCycleType !== 'TEAM' &&
-        !isValidDailyAttendanceMap(w.monthlyAttendance?.[curMonthKey]?.days)
-    );
-    if (!hasAnyZeroDayWorker) return;
-    attendanceHealAttemptedRef.current = true;
-
-    void (async () => {
-      try {
-        const { updatedWorkers, recoveredCodes } = await recoverMissingAttendanceFromLocalCacheAndCloud(
-          seasonalWorkersRef.current,
-          curM,
-          curY
-        );
-        if (recoveredCodes.length > 0) {
-          seasonalWorkersRef.current = updatedWorkers;
-          setSeasonalWorkers(updatedWorkers);
-          localStorage.setItem('payroll_seasonal_workers', JSON.stringify(updatedWorkers));
-          if (isSupabaseConfigured()) {
-            void syncSeasonalWorkersToSupabase(updatedWorkers, periodCodeRef.current).catch(() => {});
-          }
-          setRecoveryBannerMsg(
-            `✓ Đã tự động vá lại chấm công chi tiết cho ${recoveredCodes.length} công nhân (${recoveredCodes.slice(0, 6).join(', ')}${recoveredCodes.length > 6 ? '...' : ''}) từ bộ nhớ đệm trình duyệt & lịch sử Cloud!`
-          );
-        }
-      } catch {}
-    })();
-  }, [seasonalWorkers, supabaseConfigVersion]);
+  // ĐÃ BỎ 2 cơ chế tự khôi phục chạy ngầm khi mở app (tự tái tạo công nhân từ lịch sử khi danh sách trống,
+  // và tự "vá" ngày công từ bộ nhớ đệm trình duyệt rồi ghi lên Cloud). Chúng có thể đưa lại dữ liệu người dùng đã xóa.
+  // Quy tắc: dữ liệu chỉ được ghi khi người dùng nhập, chỉ bị xóa khi người dùng xóa. Khôi phục chỉ làm khi người dùng bấm nút.
 
   // 1. Lắng nghe BroadcastChannel khi tab khác ĐÃ NHẤN LƯU DATA (bỏ qua nếu tab này đang có dữ liệu chưa lưu)
   useEffect(() => {
@@ -3020,7 +2991,8 @@ export default function App() {
               .catch(() => {});
             endSyncTask('synced');
           } else {
-            endSyncTask('error');
+            // Thợ chưa có trên Cloud (mới thêm, chờ "Lưu Data") hoặc đã bị xóa: không ghi, không báo lỗi
+            endSyncTask(res.error === SEASONAL_WORKER_NOT_ON_CLOUD ? 'synced' : 'error');
           }
         } catch {
           endSyncTask('error');
@@ -3072,7 +3044,7 @@ export default function App() {
               .catch(() => {});
             endSyncTask('synced');
           } else {
-            endSyncTask('error');
+            endSyncTask(res.error === EMPLOYEE_NOT_ON_CLOUD ? 'synced' : 'error');
           }
         } catch {
           endSyncTask('error');
@@ -3084,7 +3056,6 @@ export default function App() {
   // Cập nhật công nhân thời vụ (cập nhật ngay + tự động gộp an toàn lên Cloud sau 650ms)
   const handleUpdateSeasonalWorker = (updated: SeasonalWorker) => {
     const workerKey = String(updated.code || updated.id || '').trim();
-    markUnsaved('SEASONAL', workerKey);
     const recalculated = recomputeSeasonal(updated);
     const prev = seasonalWorkersRef.current;
 
@@ -3113,6 +3084,7 @@ export default function App() {
     let next: SeasonalWorker[];
     let finalWorker: SeasonalWorker;
     if (idx !== -1) {
+      markUnsaved('SEASONAL', workerKey);
       next = [...prev];
       const effectiveCycleType =
         recalculated.payrollCycleType || next[idx].payrollCycleType || '1_MONTH';
@@ -3179,13 +3151,10 @@ export default function App() {
       } as SeasonalWorker;
       next[idx] = finalWorker;
     } else {
-      finalWorker = {
-        ...recalculated,
-        bankUpdatedAt: Date.now(),
-        dailyRateUpdatedAt: Date.now(),
-        updatedAt: Date.now(),
-      } as SeasonalWorker;
-      next = [...prev, finalWorker];
+      // SỬA không bao giờ được TẠO MỚI: thợ không còn trong danh sách (đã bị xóa) -> bỏ qua, không thêm lại.
+      // Thêm thợ mới chỉ đi qua nút "Thêm Nhân Viên Thời Vụ".
+      console.warn('[Seasonal] Bỏ qua cập nhật cho thợ không còn trong danh sách:', workerKey);
+      return;
     }
 
     seasonalWorkersRef.current = next;
@@ -3378,10 +3347,6 @@ export default function App() {
   const handleUpdateEmployee = (updated: Employee) => {
     const nowTs = Date.now();
     const empKey = String(updated.code || updated.id || '').trim();
-    markUnsaved('EMPLOYEE', empKey);
-    pendingDeletedEmpRef.current.removedKeys.push(
-      ...[updated.id, updated.code].filter(Boolean).map((k) => String(k).trim())
-    );
     const curM = configRef.current.month || realDateInfo.realMonth;
     const curY = configRef.current.year || realDateInfo.realYear;
     const curMonthKey = `${curY}-${String(curM).padStart(2, '0')}`;
@@ -3398,6 +3363,13 @@ export default function App() {
     if (matchIdx === -1 && recalculated.code) {
       matchIdx = prevList.findIndex((emp) => String(emp.code) === String(recalculated.code));
     }
+    if (matchIdx === -1) {
+      // SỬA không bao giờ được TẠO MỚI: nhân viên không còn trong danh sách (đã bị xóa) -> bỏ qua.
+      // Thêm nhân viên mới chỉ đi qua nút "Thêm nhân viên".
+      console.warn('[Employee] Bỏ qua cập nhật cho nhân viên không còn trong danh sách:', empKey);
+      return;
+    }
+    markUnsaved('EMPLOYEE', empKey);
 
     const nextList = [...prevList];
     if (matchIdx !== -1) {
@@ -3437,11 +3409,6 @@ export default function App() {
           ...(recalculated.periodRecords || {}),
         },
       };
-    } else {
-      nextList.push({
-        ...recalculated,
-        updatedAt: nowTs,
-      });
     }
 
     employeesRef.current = nextList;
@@ -3816,6 +3783,7 @@ export default function App() {
             ? syncEmployeesToSupabase(latestEmps, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasEmpExplicitDelete,
+                knownCloudIds: lastCloudIdsRef.current.emp,
                 untouchedIds: collectUntouchedIds(empsBeforeSaveStamp, lastCloudEmpSnapRef.current),
               })
             : Promise.resolve(okRes),
@@ -3830,16 +3798,19 @@ export default function App() {
           teamChanged
             ? syncTeamWorkersToSupabase(latestTeams, cfgToSync.periodCode, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.team, latestTeams, cloudRowIdOf.team),
+                knownCloudIds: lastCloudIdsRef.current.team,
               })
             : Promise.resolve(okRes),
           projChanged
             ? syncProjectsToSupabase(latestProjects, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.proj, latestProjects, cloudRowIdOf.proj),
+                knownCloudIds: lastCloudIdsRef.current.proj,
               })
             : Promise.resolve(okRes),
           advChanged
             ? syncSalaryAdvancesToSupabase(latestAdvances, cfgToSync.periodCode, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.adv, latestAdvances, cloudRowIdOf.adv),
+                knownCloudIds: lastCloudIdsRef.current.adv,
               })
             : Promise.resolve(okRes),
         ]);
@@ -3863,6 +3834,12 @@ export default function App() {
         } else {
           mergedEmpsFromCloud = (empRes as any).mergedEmployees;
           mergedSeasFromCloud = (seaRes as any).mergedWorkers;
+          if (empChanged && Array.isArray(mergedEmpsFromCloud)) {
+            // Danh sách vừa đẩy lên thành công -> đây là danh sách nhân viên đang có trên Cloud
+            lastCloudIdsRef.current.emp = new Set(
+              mergedEmpsFromCloud.map((e) => String(e.id || '').trim()).filter(Boolean)
+            );
+          }
           if (seaChanged && Array.isArray(mergedSeasFromCloud)) {
             // Toàn bộ danh sách vừa đẩy lên thành công -> đây là danh sách đang có trên Cloud
             lastCloudIdsRef.current.sea = new Set(
@@ -5262,14 +5239,9 @@ export default function App() {
                 try {
                   localStorage.setItem('payroll_seasonal_workers', JSON.stringify(nextSeasonal));
                 } catch {}
-              } else if (!(updatedWorker as any).__isUrlFallback) {
-                const nextSeasonal = [...seasonalWorkersRef.current, workerForActiveView];
-                seasonalWorkersRef.current = nextSeasonal;
-                setSeasonalWorkers(nextSeasonal);
-                try {
-                  localStorage.setItem('payroll_seasonal_workers', JSON.stringify(nextSeasonal));
-                } catch {}
               }
+              // Thợ không còn trong danh sách (đã bị xóa): KHÔNG thêm lại vào danh sách.
+              // Việc ghi chấm công lên Cloud bên dưới cũng tự từ chối nếu thợ không còn trên Cloud.
 
               const cacheCode = cleanWorkerForState.code || updatedWorker.code;
               if (cacheCode) {
