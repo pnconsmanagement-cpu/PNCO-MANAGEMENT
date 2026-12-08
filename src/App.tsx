@@ -4177,6 +4177,8 @@ export default function App() {
     const updated = projectsRef.current.filter((item) => item.id !== id);
     projectsRef.current = updated;
     setProjects(updated);
+    // Xóa là xóa thật: ghi ngay lên Supabase (giống xóa nhân viên / thợ), không chờ bấm "Lưu Data"
+    void handleManualForceSync().catch(() => {});
   };
 
   // Handlers for Team Workers (chỉ cập nhật trên giao diện, chờ nhấn "Lưu Data")
@@ -4197,6 +4199,7 @@ export default function App() {
     const updated = teamWorkersRef.current.filter((item) => item.id !== id);
     teamWorkersRef.current = updated;
     setTeamWorkers(updated);
+    void handleManualForceSync().catch(() => {});
   };
   const handleBatchUpdateTeamWorkers = (list: TeamWorker[]) => {
     markUnsaved();
@@ -4595,6 +4598,7 @@ export default function App() {
     salaryAdvancesRef.current = updated;
     setSalaryAdvances(updated);
     syncAdvancesIntoWorkers(updated);
+    void handleManualForceSync().catch(() => {});
   };
 
   // Cập nhật hàng loạt công nhân thời vụ trong bộ nhớ (chỉ lưu khi nhấn "Lưu Data")

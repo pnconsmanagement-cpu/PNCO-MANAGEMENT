@@ -42,7 +42,7 @@ interface SalaryAdvancesTabProps {
   onUpdateAdvance: (advance: SalaryAdvance) => void;
   onDeleteAdvance: (id: string) => void;
   forcedTargetType?: 'PERMANENT' | 'SEASONAL' | 'TEAM';
-  onSaveData?: () => Promise<void> | void;
+  onSaveData?: () => Promise<boolean | void> | boolean | void;
   onOpenSupabaseModal?: () => void;
   hasUnsavedChanges?: boolean;
   isSavingData?: boolean;
@@ -149,21 +149,33 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
         return;
       }
 
-      // Ghi trực tiếp bảng salary_advances lên Supabase trước tiên (nhanh ~200ms) có bảo vệ timeout 10s
-      const res = await withSyncTimeout(
-        syncSalaryAdvancesToSupabase(targetList, periodKeyHint || config.periodCode),
-        10000,
-        {
-          success: false,
-          count: 0,
-          message: 'Quá thời gian phản hồi từ mạng khi ghi bảng salary_advances.',
-          error: 'Mạng phản hồi chậm — vui lòng nhấn Lưu Data Lên Supabase để đồng bộ lại.',
-        }
-      );
-
-      // Đồng bộ nền sang toàn cục (LocalStorage, Server, Bản Lương) không chặn giao diện
+      // Ghi qua đúng 1 đường "Lưu Data" chung: đường này biết phiếu nào bạn đã xóa và phiếu nào máy khác đã xóa,
+      // nên không bao giờ ghi lại phiếu đã bị xóa (trước đây ghi thẳng cả danh sách nên có thể làm phiếu đã xóa hiện lại).
+      let res: { success: boolean; count: number; message?: string; error?: string };
       if (onSaveData) {
-        void Promise.resolve(onSaveData()).catch(() => {});
+        const ok = await withSyncTimeout(
+          Promise.resolve(onSaveData()).then((r) => r !== false),
+          15000,
+          false
+        );
+        res = ok
+          ? { success: true, count: targetList.length }
+          : {
+              success: false,
+              count: 0,
+              error: 'Chưa ghi được lên Supabase — vui lòng nhấn Lưu Data để thử lại.',
+            };
+      } else {
+        res = await withSyncTimeout(
+          syncSalaryAdvancesToSupabase(targetList, periodKeyHint || config.periodCode),
+          10000,
+          {
+            success: false,
+            count: 0,
+            message: 'Quá thời gian phản hồi từ mạng khi ghi bảng salary_advances.',
+            error: 'Mạng phản hồi chậm — vui lòng nhấn Lưu Data Lên Supabase để đồng bộ lại.',
+          }
+        );
       }
 
       if (!res.success) {
