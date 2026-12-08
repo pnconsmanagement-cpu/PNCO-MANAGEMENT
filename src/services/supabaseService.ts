@@ -1210,7 +1210,15 @@ export const loadCompanyConfigFromSupabase = async (): Promise<CompanyConfig | n
 export const syncEmployeesToSupabase = async (
   employees: Employee[],
   periodCode?: string,
-  options?: { fastLocalAuthoritative?: boolean; allowDeleteMissing?: boolean; untouchedIds?: Set<string> }
+  options?: {
+    fastLocalAuthoritative?: boolean;
+    allowDeleteMissing?: boolean;
+    untouchedIds?: Set<string>;
+    /** ID nhân viên máy này đã từng thấy trên Cloud (để nhận ra người đã bị xóa ở máy khác) */
+    knownCloudIds?: Set<string>;
+    /** Chỉ cập nhật nhân viên đang có trên Cloud, không bao giờ tạo dòng mới (dùng cho lưu tự động) */
+    onlyExisting?: boolean;
+  }
 ): Promise<{ success: boolean; count: number; message: string; error?: string; mergedEmployees?: Employee[] }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -1228,6 +1236,7 @@ export const syncEmployeesToSupabase = async (
     const existingAttMap = new Map<string, string>();
     const cloudAttByWorker = new Map<string, any[]>();
     const duplicateEmpAttIds: string[] = [];
+    let empLookupFailed = false;
     try {
       const empLookupRows = await fetchAllRowsPaginated(client, 'employees', 'id, code, employee_data');
       // Chỉ tải bản chấm công của nhân viên chính thức (theo mã), không tải cả bảng chấm công của thợ thời vụ
@@ -1263,7 +1272,51 @@ export const syncEmployeesToSupabase = async (
           }
         }
       });
-    } catch {}
+    } catch {
+      empLookupFailed = true;
+    }
+
+    // CHỐNG "HỒI SINH" NHÂN VIÊN ĐÃ BỊ XÓA:
+    // - Lưu tự động (onlyExisting): chỉ cập nhật người đang có trên Cloud.
+    // - Lưu Data: người mà máy này đã từng thấy trên Cloud nhưng nay không còn (máy khác đã xóa) -> không đẩy lên lại.
+    const isOnCloud = (e: Employee) => {
+      const eId = String(e.id || '').trim();
+      const eCode = String(e.code || '').trim();
+      return Boolean((eId && existingById.has(eId)) || (eCode && existingByCode.has(eCode)));
+    };
+    if (options?.onlyExisting) {
+      if (empLookupFailed) {
+        return {
+          success: false,
+          count: 0,
+          message: 'Không kiểm tra được danh sách nhân viên trên Supabase Cloud, chưa ghi.',
+          error: 'Không kiểm tra được danh sách nhân viên trên Supabase Cloud, chưa ghi.',
+        };
+      }
+      employees = employees.filter(isOnCloud);
+      if (employees.length === 0) {
+        return { success: true, count: 0, message: 'Không có nhân viên nào để đồng bộ.' };
+      }
+    }
+    const knownEmpIds = options?.knownCloudIds;
+    if (!empLookupFailed && knownEmpIds && knownEmpIds.size > 0 && existingById.size > 0) {
+      const removedElsewhere = employees.filter((e) => {
+        const eId = String(e.id || '').trim();
+        return Boolean(eId && knownEmpIds.has(eId) && !isOnCloud(e));
+      });
+      const safeLimit = Math.max(3, Math.floor(employees.length * 0.2));
+      if (removedElsewhere.length > 0 && removedElsewhere.length <= safeLimit) {
+        console.warn(
+          `[Supabase Sync] Bỏ qua ${removedElsewhere.length} nhân viên đã bị xóa trên Cloud từ máy khác:`,
+          removedElsewhere.map((e) => e.code || e.id)
+        );
+        const removedSet = new Set(removedElsewhere);
+        employees = employees.filter((e) => !removedSet.has(e));
+        if (employees.length === 0) {
+          return { success: true, count: 0, message: 'Không có nhân viên nào để đồng bộ.', mergedEmployees: [] };
+        }
+      }
+    }
 
     let payload = employees.map((rawEmp, idx) => {
       const emp = sanitizeEmployeeMonthlyAttendance(rawEmp);
@@ -1852,6 +1905,11 @@ export const syncSeasonalWorkersToSupabase = async (
     allowDeleteMissing?: boolean;
     knownCloudIds?: Set<string>;
     untouchedIds?: Set<string>;
+    /**
+     * Chỉ cập nhật những công nhân ĐANG CÓ trên Cloud, không bao giờ tạo thêm dòng mới.
+     * Dùng cho mọi lần lưu tự động (vá chấm công, gộp sau F5...) để không hồi sinh công nhân đã bị xóa.
+     */
+    onlyExisting?: boolean;
   }
 ): Promise<{ success: boolean; count: number; message: string; error?: string; mergedWorkers?: SeasonalWorker[] }> => {
   const client = getSupabaseClient();
@@ -1873,6 +1931,7 @@ export const syncSeasonalWorkersToSupabase = async (
     const duplicateSeaAttIds: string[] = [];
     // Vị trí các thợ KHÔNG sửa trên máy này -> không tải chi tiết và không ghi lên Cloud
     const skipWorkerRefs = new Set<SeasonalWorker>();
+    let seaLookupFailed = false;
     try {
       // TĂNG TỐC: bước 1 chỉ tải danh sách nhẹ (id, mã, tên) của toàn bộ thợ;
       // bước 2 chỉ tải chi tiết (worker_data + chấm công) của những thợ máy này có sửa và cần ghi.
@@ -1955,6 +2014,27 @@ export const syncSeasonalWorkersToSupabase = async (
       });
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup existing seasonal_workers warning:', lookupErr);
+      seaLookupFailed = true;
+    }
+
+    if (options?.onlyExisting) {
+      if (seaLookupFailed) {
+        return {
+          success: false,
+          count: 0,
+          message: 'Không kiểm tra được danh sách thợ trên Supabase Cloud, chưa ghi.',
+          error: 'Không kiểm tra được danh sách thợ trên Supabase Cloud, chưa ghi.',
+        };
+      }
+      // Lưu tự động: bỏ qua mọi thợ không còn trên Cloud (đã bị xóa) — không tạo lại
+      workers = workers.filter((w) => {
+        const wId = String(w.id || '').trim();
+        const wCode = String(w.code || '').trim();
+        return Boolean((wId && existingById.has(wId)) || (wCode && existingByCode.has(wCode)));
+      });
+      if (workers.length === 0) {
+        return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.' };
+      }
     }
 
     // CHỐNG "HỒI SINH" THỢ ĐÃ BỊ XÓA Ở MÁY KHÁC:
@@ -2496,7 +2576,7 @@ export const syncTeamBatchWorkersToSupabase = async (
   if (!client) {
     return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.', error: 'Chưa cấu hình Supabase Client.' };
   }
-  const targetWorkers = (teamWorkers || []).filter((w) => {
+  let targetWorkers = (teamWorkers || []).filter((w) => {
     if (!w) return false;
     if (w.payrollCycleType === 'TEAM') return true;
     const pRecs = w.periodRecords || {};
@@ -2536,8 +2616,27 @@ export const syncTeamBatchWorkersToSupabase = async (
           if (row?.id) existingById.set(String(row.id).trim(), String(row.id).trim());
         });
       }
+      if ((byCodeRes as any).error || (byIdRes as any).error) {
+        throw (byCodeRes as any).error || (byIdRes as any).error;
+      }
     } catch (lookupErr) {
       console.warn('[Supabase Team Batch] Lookup warning:', lookupErr);
+      return {
+        success: false,
+        count: 0,
+        message: 'Không kiểm tra được danh sách thợ trên Supabase Cloud, chưa ghi.',
+        error: 'Không kiểm tra được danh sách thợ trên Supabase Cloud, chưa ghi.',
+      };
+    }
+
+    // Chỉ cập nhật thợ đang có trên Cloud — không bao giờ tạo lại thợ đã bị xóa
+    targetWorkers = targetWorkers.filter((w) => {
+      const wCode = String(w.code || '').trim();
+      const wId = String(w.id || '').trim();
+      return Boolean((wCode && existingByCode.has(wCode)) || (wId && existingById.has(wId)));
+    });
+    if (targetWorkers.length === 0) {
+      return { success: true, count: 0, message: 'Không có công nhân Tổ Đội nào thay đổi.' };
     }
 
     const nowTs = Date.now();
@@ -2965,10 +3064,53 @@ const deleteExplicitRowsFromSupabase = async (
   if (error) console.error(`Delete ${table} failed:`, error);
 };
 
+/**
+ * CHỐNG "HỒI SINH" DÒNG ĐÃ BỊ XÓA Ở MÁY KHÁC:
+ * Dòng mà máy này đã từng thấy trên Cloud (knownIds) nhưng nay không còn trên Cloud nghĩa là đã có người bấm Xóa
+ * -> bỏ khỏi danh sách ghi, không tạo lại. Dòng mới thêm trên máy này (chưa từng có trên Cloud) vẫn được ghi bình thường.
+ * Nếu không đọc được Cloud thì giữ nguyên (không xóa gì, chỉ là không lọc).
+ */
+const dropRowsDeletedElsewhere = async <T,>(
+  client: SupabaseClient,
+  table: 'team_workers' | 'projects' | 'salary_advances',
+  rows: T[],
+  idOf: (x: T) => string,
+  knownIds?: Set<string>
+): Promise<T[]> => {
+  if (!knownIds || knownIds.size === 0 || rows.length === 0) return rows;
+  const candidates = rows.filter((r) => {
+    const id = idOf(r);
+    return Boolean(id && knownIds.has(id));
+  });
+  if (candidates.length === 0) return rows;
+  try {
+    const live = new Set<string>();
+    const ids = candidates.map(idOf);
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data, error } = await client
+        .from(table)
+        .select('id')
+        .in('id', ids.slice(i, i + 100));
+      if (error || !Array.isArray(data)) return rows;
+      data.forEach((r: any) => live.add(String(r.id || '').trim()));
+    }
+    const gone = new Set(candidates.filter((r) => !live.has(idOf(r))));
+    if (gone.size > 0) {
+      console.warn(
+        `[Supabase Sync] Bỏ qua ${gone.size} dòng ${table} đã bị xóa trên Cloud từ máy khác:`,
+        Array.from(gone).map(idOf)
+      );
+    }
+    return rows.filter((r) => !gone.has(r));
+  } catch {
+    return rows;
+  }
+};
+
 export const syncTeamWorkersToSupabase = async (
   teamWorkers: TeamWorker[],
   periodCode?: string,
-  options?: { deletedIds?: string[] }
+  options?: { deletedIds?: string[]; knownCloudIds?: Set<string> }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) {
@@ -2979,6 +3121,13 @@ export const syncTeamWorkersToSupabase = async (
     // CHỐNG MẤT DỮ LIỆU: chỉ xóa trên Cloud những dòng người dùng đã thực sự bấm Xóa trên máy này.
     // Danh sách trống hoặc thiếu dòng (máy mới, máy chưa tải bản mới) KHÔNG còn làm xóa dữ liệu của máy khác.
     await deleteExplicitRowsFromSupabase(client, 'team_workers', options?.deletedIds);
+    teamWorkers = await dropRowsDeletedElsewhere(
+      client,
+      'team_workers',
+      teamWorkers,
+      (t) => String(t.id || t.code || '').trim(),
+      options?.knownCloudIds
+    );
     if (teamWorkers.length === 0) {
       return { success: true, count: 0, message: 'Không có tổ đội nào để đồng bộ.' };
     }
@@ -3088,7 +3237,7 @@ export const loadTeamWorkersFromSupabase = async (
  */
 export const syncProjectsToSupabase = async (
   projects: Project[],
-  options?: { deletedIds?: string[] }
+  options?: { deletedIds?: string[]; knownCloudIds?: Set<string> }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
@@ -3096,6 +3245,13 @@ export const syncProjectsToSupabase = async (
   try {
     // CHỐNG MẤT DỮ LIỆU: chỉ xóa những dự án người dùng đã bấm Xóa trên máy này.
     await deleteExplicitRowsFromSupabase(client, 'projects', options?.deletedIds);
+    projects = await dropRowsDeletedElsewhere(
+      client,
+      'projects',
+      projects,
+      (p) => String(p.id || p.code || '').trim(),
+      options?.knownCloudIds
+    );
     if (projects.length === 0) {
       return { success: true, count: 0, message: 'Danh sách rỗng.' };
     }
@@ -3165,7 +3321,7 @@ export const loadProjectsFromSupabase = async (): Promise<Project[] | null> => {
 export const syncSalaryAdvancesToSupabase = async (
   advances: SalaryAdvance[],
   periodCode?: string,
-  options?: { deletedIds?: string[] }
+  options?: { deletedIds?: string[]; knownCloudIds?: Set<string> }
 ): Promise<{ success: boolean; count: number; message: string; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, count: 0, message: 'Chưa cấu hình Supabase Client.' };
@@ -3173,6 +3329,13 @@ export const syncSalaryAdvancesToSupabase = async (
   try {
     // CHỐNG MẤT DỮ LIỆU: chỉ xóa những phiếu ứng người dùng đã bấm Xóa trên máy này.
     await deleteExplicitRowsFromSupabase(client, 'salary_advances', options?.deletedIds);
+    advances = await dropRowsDeletedElsewhere(
+      client,
+      'salary_advances',
+      advances,
+      (a) => String(a.id || a.advanceCode || '').trim(),
+      options?.knownCloudIds
+    );
     if (advances.length === 0) {
       return { success: true, count: 0, message: 'Danh sách rỗng.' };
     }
@@ -3700,6 +3863,8 @@ const singleWorkerSyncLocks = new Map<string, Promise<any>>();
 /**
  * Đồng bộ ngay lập tức 1 công nhân thời vụ lên Supabase (tuần tự hóa theo mã thợ để không bao giờ bị race condition khi chấm công liên tiếp)
  */
+export const SEASONAL_WORKER_NOT_ON_CLOUD = 'SEASONAL_WORKER_NOT_ON_CLOUD';
+
 export const syncSingleSeasonalWorkerToSupabase = async (
   worker: SeasonalWorker,
   periodCode?: string
@@ -3723,6 +3888,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
   try {
     const workerCode = String(worker.code || worker.id).trim();
     let existingRowId: string | null = null;
+    let lookupFailed = false;
     let existingWorkerData: SeasonalWorker | null = null;
     const existingWorkerAttMap = new Map<string, string>();
     let existingWorkerAttRows: any[] = [];
@@ -3750,6 +3916,9 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
           : Promise.resolve({ data: null }),
       ]);
 
+      if ((codeRes as any).error || (idRes as any).error) {
+        lookupFailed = true;
+      }
       const codeMatches = codeRes.data;
       const idMatches = idRes.data;
 
@@ -3783,6 +3952,25 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       }
     } catch (lookupErr) {
       console.warn('[Supabase Sync] Lookup worker error:', lookupErr);
+      lookupFailed = true;
+    }
+
+    // KHÔNG BAO GIỜ TỰ TẠO LẠI CÔNG NHÂN: lưu 1 người (tự lưu sau khi sửa, chấm công từ điện thoại)
+    // chỉ được CẬP NHẬT dòng đang có trên Cloud. Không tìm thấy dòng (đã bị xóa) hoặc không kiểm tra được
+    // -> không ghi gì cả. Thêm công nhân mới chỉ đi qua nút "Lưu Data".
+    if (lookupFailed) {
+      return {
+        success: false,
+        message: 'Không kiểm tra được công nhân trên Supabase Cloud, chưa ghi.',
+        error: 'Không kiểm tra được công nhân trên Supabase Cloud, chưa ghi.',
+      };
+    }
+    if (!existingRowId) {
+      return {
+        success: false,
+        message: `Công nhân ${workerCode} không còn trên Supabase Cloud (đã bị xóa) nên không ghi lại.`,
+        error: SEASONAL_WORKER_NOT_ON_CLOUD,
+      };
     }
 
     const canonicalId = existingRowId || worker.id || workerCode;
@@ -4318,6 +4506,8 @@ export const clearAllSeasonalWorkersFromSupabase = async (
   }
 };
 
+export const EMPLOYEE_NOT_ON_CLOUD = 'EMPLOYEE_NOT_ON_CLOUD';
+
 /**
  * Đồng bộ ngay lập tức 1 nhân viên chính thức lên Supabase
  */
@@ -4331,6 +4521,7 @@ export const syncSingleEmployeeToSupabase = async (
   try {
     const empCode = String(employee.code || employee.id).trim();
     let existingRowId: string | null = null;
+    let empLookupFailed = false;
     let existingEmpData: Employee | null = null;
     const existingEmpAttMap = new Map<string, string>();
     let existingEmpAttRows: any[] = [];
@@ -4354,6 +4545,9 @@ export const syncSingleEmployeeToSupabase = async (
           .select('id, month, year, total_work_days, total_ot_hours, attendance_data, updated_at, worker_type')
           .eq('worker_code', empCode),
       ]);
+      if ((codeRes as any).error || (idRes as any).error) {
+        empLookupFailed = true;
+      }
       if (codeRes.data && codeRes.data.length > 0) {
         existingRowId = codeRes.data[0].id;
         existingEmpData = codeRes.data[0].employee_data as Employee;
@@ -4374,7 +4568,25 @@ export const syncSingleEmployeeToSupabase = async (
           }
         });
       }
-    } catch {}
+    } catch {
+      empLookupFailed = true;
+    }
+
+    // KHÔNG BAO GIỜ TỰ TẠO LẠI NHÂN VIÊN: lưu 1 người chỉ được CẬP NHẬT dòng đang có trên Cloud.
+    if (empLookupFailed) {
+      return {
+        success: false,
+        message: 'Không kiểm tra được nhân viên trên Supabase Cloud, chưa ghi.',
+        error: 'Không kiểm tra được nhân viên trên Supabase Cloud, chưa ghi.',
+      };
+    }
+    if (!existingRowId) {
+      return {
+        success: false,
+        message: `Nhân viên ${empCode} không còn trên Supabase Cloud (đã bị xóa) nên không ghi lại.`,
+        error: EMPLOYEE_NOT_ON_CLOUD,
+      };
+    }
 
     const canonicalId = existingRowId || String(employee.id || empCode);
 

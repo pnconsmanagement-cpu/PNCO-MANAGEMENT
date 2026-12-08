@@ -1650,7 +1650,11 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                   const count = selectedWorkerIds.length;
                   setSelectedWorkerIds([]);
                   setIsBatchDeleting(false);
-                  showToast(`Đã xóa thành công ${count} công nhân đã chọn!`);
+                  showToast(`Đang xóa & đồng bộ ${count} công nhân đã chọn...`);
+                  // Xóa là xóa thật: ghi ngay lên Supabase như khi xóa từng người (không chờ bấm "Lưu Data")
+                  if (onSaveData) {
+                    void Promise.resolve(onSaveData()).catch(() => {});
+                  }
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition cursor-pointer flex items-center gap-1.5"
               >
@@ -1748,7 +1752,10 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                   }
                   setSelectedWorkerIds([]);
                   setIsClearAllConfirming(false);
-                  showToast('Đã xóa sạch toàn bộ danh sách công nhân thời vụ!');
+                  showToast('Đang xóa toàn bộ danh sách công nhân thời vụ & đồng bộ...');
+                  if (onSaveData) {
+                    void Promise.resolve(onSaveData()).catch(() => {});
+                  }
                 }}
                 className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm transition cursor-pointer flex items-center gap-1.5"
               >

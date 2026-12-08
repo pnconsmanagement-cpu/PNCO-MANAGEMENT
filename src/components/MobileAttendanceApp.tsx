@@ -36,6 +36,8 @@ import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
 import {
   syncSingleSeasonalWorkerToSupabase,
+  SEASONAL_WORKER_NOT_ON_CLOUD,
+  EMPLOYEE_NOT_ON_CLOUD,
   syncSingleEmployeeToSupabase,
   loadSeasonalWorkersFromSupabase,
   loadEmployeesFromSupabase,
@@ -1253,6 +1255,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         const readableErr =
           cloudError === 'NO_SUPABASE_CONFIG'
             ? 'Link chấm công cũ chưa có khóa Cloud — hãy xin Quản lý gửi lại Link chấm công mới nhất!'
+            : cloudError === SEASONAL_WORKER_NOT_ON_CLOUD || cloudError === EMPLOYEE_NOT_ON_CLOUD
+            ? 'Công nhân này đã bị xóa khỏi danh sách — không thể chấm công. Vui lòng liên hệ Quản lý.'
             : cloudError || 'Không thể kết nối máy chủ Cloud, vui lòng nhấn Lưu Data lại!';
         try {
           localStorage.setItem(`pncons_mobile_backup_at_${workerCode}`, formattedBackup);

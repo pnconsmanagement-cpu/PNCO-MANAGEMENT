@@ -427,19 +427,10 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
             fetchSalaryAdvancesFromSupabase(config.periodCode),
           ]);
 
-          let finalCloudSea = cloudSea || undefined;
-          let recoverySummary = '';
-          if (!finalCloudSea || isDefaultMockSeasonalWorkerList(finalCloudSea)) {
-            const scan = await scanRecoverableSupabaseHistory(
-              config.month || 11,
-              config.year || 2026
-            );
-            if (scan.connected && scan.recoverableSeasonalWorkers.length > 0) {
-              finalCloudSea = scan.recoverableSeasonalWorkers;
-              await syncSeasonalWorkersToSupabase(finalCloudSea, config.periodCode).catch(() => {});
-              recoverySummary = ` (Đã tự động tái tạo ${finalCloudSea.length} công nhân thật từ bảng lương & chấm công lịch sử!)`;
-            }
-          }
+          // Tải đúng những gì đang có trên Cloud. KHÔNG tự tái tạo công nhân từ bảng lương / chấm công lịch sử
+          // (có thể đưa lại người đã bị xóa). Muốn khôi phục thì dùng nút khôi phục riêng.
+          const finalCloudSea = cloudSea || undefined;
+          const recoverySummary = '';
 
           if (onDataLoadedFromCloud) {
             onDataLoadedFromCloud({
