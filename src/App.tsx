@@ -4250,11 +4250,21 @@ export default function App() {
   }
 
   // Khôi phục tự động các khoản tạm ứng thực tế đã ghi trong periodRecords của công nhân / nhân viên nếu bảng salary_advances bị thiếu
+  // Tắt hẳn việc tự khôi phục phiếu ứng từ hồ sơ chấm công-lương (theo yêu cầu: chỉ ghi khi nhập liệu, chỉ xóa khi bấm xóa)
+  const AUTO_RESTORE_ADVANCES_FROM_RECORDS: boolean = false;
   function reconcileWorkerAdvancesIntoList(
     baseAdvances: SalaryAdvance[],
     empList: Employee[],
     seaList: SeasonalWorker[]
   ): SalaryAdvance[] {
+    // Bảng salary_advances (Bản Ứng Lương) là nguồn chuẩn duy nhất của phiếu ứng.
+    // Phiếu ứng chỉ được tạo khi người dùng nhập liệu và chỉ bị xóa khi người dùng bấm xóa:
+    // KHÔNG BAO GIỜ tự khôi phục / tự sinh phiếu từ hồ sơ chấm công-lương (kể cả khi bảng trống).
+    // Trước đây app tự tạo lại phiếu (ngày 10, "Tạm ứng lương công trường") mỗi khi hồ sơ tháng còn số ứng cũ,
+    // làm phiếu đã sửa/xóa tự sinh lại.
+    if (AUTO_RESTORE_ADVANCES_FROM_RECORDS === false) {
+      return Array.isArray(baseAdvances) ? [...baseAdvances] : [];
+    }
     const deletedAdvKeys = getDeletedKeys(DELETED_ADV_STORAGE_KEY);
     const nextList = [...baseAdvances];
 
