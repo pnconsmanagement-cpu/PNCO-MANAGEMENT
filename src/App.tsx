@@ -4255,6 +4255,13 @@ export default function App() {
     empList: Employee[],
     seaList: SeasonalWorker[]
   ): SalaryAdvance[] {
+    // Bảng salary_advances (Bản Ứng Lương) là nguồn chuẩn duy nhất của phiếu ứng.
+    // Chỉ khôi phục phiếu từ hồ sơ chấm công/lương khi bảng phiếu ứng hoàn toàn trống (mất dữ liệu).
+    // Trước đây app tự tạo lại phiếu (ngày 10, "Tạm ứng lương công trường") mỗi khi hồ sơ tháng còn số ứng cũ,
+    // làm phiếu đã sửa/xóa tự sinh lại.
+    if (Array.isArray(baseAdvances) && baseAdvances.length > 0) {
+      return [...baseAdvances];
+    }
     const deletedAdvKeys = getDeletedKeys(DELETED_ADV_STORAGE_KEY);
     const nextList = [...baseAdvances];
 
