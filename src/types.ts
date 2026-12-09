@@ -149,6 +149,11 @@ export interface TeamPaymentVoucher {
   netSalary?: number;
   notes?: string;
   updatedAt?: number;
+  /**
+   * Tháng gốc của kỳ lương ("YYYY-MM"), ghi một lần khi tạo kỳ (hoặc khi người dùng chủ động chuyển tháng).
+   * Mọi chỗ đọc/ghi luôn trả phiếu về đúng tháng này, kể cả khi một máy khác lưu đè bản chép ở tháng sai.
+   */
+  periodMonth?: string;
 }
 
 export interface DailyAttendanceDetail {
