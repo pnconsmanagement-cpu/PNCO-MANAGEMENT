@@ -5358,7 +5358,10 @@ export const scanRecoverableSupabaseHistory = async (
         const periodCodeStr = String(row.period_code || pData.periodCode || '');
         // Dòng lưu từ tháng bị chép nhầm vẫn mang id phiếu gốc trong payroll_data.activeVoucher -> ưu tiên tháng gốc đó.
         const origVoucherId = String(pData?.activeVoucher?.id || '');
+        // Dấu tháng gốc ghi trên phiếu (periodMonth "YYYY-MM") là chính xác nhất -> ưu tiên trước mọi nguồn khác.
+        const stampMatch = String(pData?.activeVoucher?.periodMonth || '').trim().match(/^(\d{4})-(\d{1,2})$/);
         const pm =
+          (stampMatch ? [stampMatch[0], stampMatch[2], stampMatch[1]] : null) ||
           origVoucherId.match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/) ||
           periodCodeStr.match(/(?:^|\D)(\d{1,2})\/(\d{4})(?:\D|$)/) ||
           rowId.match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/);
@@ -5383,7 +5386,8 @@ export const scanRecoverableSupabaseHistory = async (
         const totInc = salAmt + bonAmt;
         const netSal = Math.max(0, Number(row.net_salary ?? pData.netSalary ?? totInc - taxAmt - advAmt));
         if (salAmt > 0 || bonAmt > 0 || netSal > 0) {
-          const vId = (/^PR-TEAMKL-/.test(origVoucherId) ? origVoucherId : '') || rowId || `TVOUCHER-REC-${monthKey}-${list.length + 1}`;
+          // Giữ id phiếu gốc (kể cả dạng TVOUCHER_...) để bản chép ở tháng khác được nhận ra là cùng một kỳ.
+          const vId = origVoucherId || rowId || `TVOUCHER-REC-${monthKey}-${list.length + 1}`;
           if (!list.some((v) => v.id === vId)) {
             list.push({
               id: vId,
@@ -5404,6 +5408,7 @@ export const scanRecoverableSupabaseHistory = async (
               netSalary: netSal,
               notes: notesStr,
               updatedAt: row.updated_at ? new Date(row.updated_at).getTime() : Date.now(),
+              ...(stampMatch ? { periodMonth: monthKey } : {}),
             });
             mMap.set(monthKey, list);
           }
@@ -5592,7 +5597,9 @@ export const scanRecoverableSupabaseHistory = async (
               year: yVal,
               month: mVal,
             },
-            mergedVouchers
+            mergedVouchers,
+            // Tháng lấy từ period_code của dòng payroll_records có thể sai (dòng ghi từ bản chép) -> không ghi dấu tháng.
+            { stampPeriodMonth: false }
           );
         });
       }

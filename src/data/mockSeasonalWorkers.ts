@@ -673,6 +673,7 @@ export function normalizeSingleTeamVoucher(
     netSalary: net,
     notes: v.notes,
     updatedAt: v.updatedAt || Date.now(),
+    ...(parseTeamVoucherPeriodMonth(v.periodMonth) ? { periodMonth: String(v.periodMonth).trim() } : {}),
   };
 }
 
@@ -734,10 +735,6 @@ export function isTeamPeriodKey(periodKey?: string): boolean {
 /**
  * "THÁNG NÀO RA THÁNG ĐÓ" cho kỳ lương Tổ Đội.
  * Phiếu có id dạng "PR-TEAMKL-<tháng>_<năm>-..." (id dòng payroll_records) luôn thuộc đúng tháng ghi trong id.
- * Bản khôi phục cũ (trước 07/12/2026) từng chép các phiếu này sang tháng đang xem; máy nào còn giữ bản cũ
- * mà nhấn Lưu thì lại đẩy chúng lên Cloud. Hàm này trả mọi phiếu như vậy về đúng tháng gốc:
- * - tháng gốc chưa có phiếu đó -> chuyển về (giữ nguyên số tiền, sửa ngày chi theo ghi chú),
- * - tháng gốc đã có -> chỉ bỏ bản chép ở tháng sai. Không bao giờ xóa phiếu thật.
  */
 export function getTeamVoucherSourceMonth(id?: string): { year: number; month: number } | null {
   const m = String(id || '').match(/^PR-TEAMKL-(\d{1,2})_(\d{4})-/);
@@ -746,6 +743,32 @@ export function getTeamVoucherSourceMonth(id?: string): { year: number; month: n
   const year = Number(m[2]);
   if (!(month >= 1 && month <= 12) || !(year >= 2000)) return null;
   return { year, month };
+}
+
+/** Đọc dấu tháng gốc "YYYY-MM" đã ghi trên phiếu. */
+export function parseTeamVoucherPeriodMonth(raw?: unknown): { year: number; month: number } | null {
+  const m = String(raw || '').trim().match(/^(\d{4})-(\d{1,2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (!(month >= 1 && month <= 12) || !(year >= 2000)) return null;
+  return { year, month };
+}
+
+export const formatTeamVoucherPeriodMonth = (year: number, month: number): string =>
+  `${year}-${String(month).padStart(2, '0')}`;
+
+/**
+ * Tháng gốc của một phiếu lương Tổ Đội:
+ * 1) dấu tháng periodMonth ghi lúc tạo kỳ / lúc người dùng chủ động chuyển tháng,
+ * 2) id dạng PR-TEAMKL-<tháng>_<năm>-... (phiếu khôi phục từ payroll_records).
+ * Phiếu cũ không có cả hai thì trả null (giữ ở tháng đang nằm).
+ */
+export function getTeamVoucherHomeMonth(
+  v?: Partial<TeamPaymentVoucher> | null
+): { year: number; month: number } | null {
+  if (!v) return null;
+  return parseTeamVoucherPeriodMonth(v.periodMonth) || getTeamVoucherSourceMonth(v.id);
 }
 
 export function isSameTeamVoucher(a: Partial<TeamPaymentVoucher>, b: Partial<TeamPaymentVoucher>): boolean {
@@ -760,12 +783,28 @@ export function isSameTeamVoucher(a: Partial<TeamPaymentVoucher>, b: Partial<Tea
   );
 }
 
+/**
+ * Cùng một kỳ lương bị chép sang tháng khác: cùng id, hoặc cùng mã kỳ (KL xxxx) + cùng tiền lương + phụ cấp.
+ * Mã kỳ KL được đánh số chung cho mọi tháng nên một mã kỳ chỉ thuộc đúng một tháng.
+ */
+function isCopiedTeamVoucher(a: Partial<TeamPaymentVoucher>, b: Partial<TeamPaymentVoucher>): boolean {
+  if (a.id && b.id && a.id === b.id) return true;
+  const codeA = String(a.batchCode || '').replace(/\s+/g, '').toUpperCase();
+  const codeB = String(b.batchCode || '').replace(/\s+/g, '').toUpperCase();
+  return (
+    Boolean(codeA) &&
+    codeA === codeB &&
+    Math.round(Number(a.salaryByDays || 0)) === Math.round(Number(b.salaryByDays || 0)) &&
+    Math.round(Number(a.otherBonus || 0)) === Math.round(Number(b.otherBonus || 0))
+  );
+}
+
 export const correctedTeamVoucherDate = (v: Partial<TeamPaymentVoucher>, year: number, month: number): string => {
   const mm = String(month).padStart(2, '0');
   const fromNotes = (String(v.notes || '').match(/Ngày chi:\s*(\d{4}-\d{2}-\d{2})/) || [])[1];
   if (fromNotes && fromNotes.startsWith(`${year}-${mm}-`)) return fromNotes;
   if (String(v.paymentDate || '').startsWith(`${year}-${mm}-`)) return String(v.paymentDate);
-  return fromNotes || `${year}-${mm}-28`;
+  return fromNotes || String(v.paymentDate || '') || `${year}-${mm}-28`;
 };
 
 const withTeamVoucherTotals = (
@@ -792,57 +831,138 @@ const withTeamVoucherTotals = (
   };
 };
 
-const relocateCache = new WeakMap<object, Record<string, SeasonalPeriodRecord>>();
+/** Một phiếu đang nằm sai tháng: chuyển về tháng gốc (MOVE) hoặc chỉ là bản chép của phiếu đã có ở tháng gốc (DUPLICATE). */
+export interface TeamVoucherPlacementFix {
+  fromKey: string;
+  toKey: string;
+  voucher: TeamPaymentVoucher;
+  action: 'MOVE' | 'DUPLICATE';
+}
 
-export function relocateMisplacedTeamVouchers(
-  records: Record<string, SeasonalPeriodRecord> | undefined
-): Record<string, SeasonalPeriodRecord> {
-  if (!records) return {};
-  const cached = relocateCache.get(records);
+interface TeamVoucherPlacementPlan {
+  records: Record<string, SeasonalPeriodRecord>;
+  fixes: TeamVoucherPlacementFix[];
+}
+
+const placementCache = new WeakMap<object, TeamVoucherPlacementPlan>();
+
+const keyOfMonth = (ym: { year: number; month: number }) => getTeamHistoryPeriodKey(ym.year, ym.month);
+
+/**
+ * Xếp lại phiếu lương Tổ Đội về đúng tháng gốc. Không bao giờ xóa phiếu thật:
+ * - Phiếu có tháng gốc (periodMonth / id PR-TEAMKL-...) nằm ở tháng khác -> chuyển về tháng gốc
+ *   (nếu tháng gốc đã có phiếu đó thì chỉ bỏ bản chép ở tháng sai).
+ * - Cùng một kỳ (cùng id, hoặc cùng mã KL + cùng tiền) nằm ở nhiều tháng -> giữ ở tháng gốc nếu biết,
+ *   nếu không biết thì giữ ở THÁNG SỚM NHẤT (lỗi cũ luôn chép kỳ lương tháng trước sang tháng hiện tại,
+ *   chưa bao giờ chép ngược về tháng trước), bỏ các bản chép ở tháng sau.
+ */
+function planTeamVoucherPlacement(
+  records: Record<string, SeasonalPeriodRecord>
+): TeamVoucherPlacementPlan {
+  const cached = placementCache.get(records);
   if (cached) return cached;
 
-  let changed = false;
-  const next: Record<string, SeasonalPeriodRecord> = { ...records };
-  const additions = new Map<string, TeamPaymentVoucher[]>();
-
-  Object.entries(records).forEach(([key, rec]) => {
-    const km = key.match(/^(\d{4})-(\d{2})_TEAM$/);
-    if (!km || !rec || !Array.isArray(rec.teamVouchers) || rec.teamVouchers.length === 0) return;
-    const kYear = Number(km[1]);
-    const kMonth = Number(km[2]);
-    const keep: TeamPaymentVoucher[] = [];
+  const teamKeys = Object.keys(records)
+    .filter((k) => /^\d{4}-\d{2}_TEAM$/.test(k))
+    .sort();
+  type Entry = { key: string; v: TeamPaymentVoucher; stamp: string | null; idHome: string | null };
+  const entries: Entry[] = [];
+  teamKeys.forEach((key) => {
+    const rec = records[key];
+    if (!rec || !Array.isArray(rec.teamVouchers)) return;
     rec.teamVouchers.forEach((v) => {
-      const src = v ? getTeamVoucherSourceMonth(v.id) : null;
-      if (!src || (src.year === kYear && src.month === kMonth)) {
-        keep.push(v);
-        return;
-      }
-      const targetKey = getTeamHistoryPeriodKey(src.year, src.month);
-      const list = additions.get(targetKey) || [];
-      list.push({ ...v, paymentDate: correctedTeamVoucherDate(v, src.year, src.month) });
-      additions.set(targetKey, list);
+      if (!v) return;
+      const st = parseTeamVoucherPeriodMonth(v.periodMonth);
+      const ih = getTeamVoucherSourceMonth(v.id);
+      entries.push({ key, v, stamp: st ? keyOfMonth(st) : null, idHome: ih ? keyOfMonth(ih) : null });
     });
-    if (keep.length !== rec.teamVouchers.length) {
-      changed = true;
-      next[key] = withTeamVoucherTotals(rec, keep);
+  });
+
+  // Gom các bản của cùng một kỳ (ở nhiều tháng khác nhau) thành một nhóm.
+  const groupOf = new Map<Entry, Entry[]>();
+  const groups: Entry[][] = [];
+  entries.forEach((e) => {
+    const g = groups.find((grp) => grp.some((o) => o.key !== e.key && isCopiedTeamVoucher(o.v, e.v)));
+    if (g) {
+      g.push(e);
+      groupOf.set(e, g);
+    } else {
+      const ng = [e];
+      groups.push(ng);
+      groupOf.set(e, ng);
     }
   });
 
-  additions.forEach((moved, targetKey) => {
-    const target = next[targetKey];
-    const existing: TeamPaymentVoucher[] = Array.isArray(target?.teamVouchers) ? [...target!.teamVouchers] : [];
-    let added = false;
-    moved.forEach((mv) => {
-      if (existing.some((ev) => isSameTeamVoucher(ev, mv))) return;
-      existing.push({ ...mv, orderIndex: existing.length + 1 });
-      added = true;
+  const fixes: TeamVoucherPlacementFix[] = [];
+  const keepByKey = new Map<string, TeamPaymentVoucher[]>();
+  const addToKey = new Map<string, TeamPaymentVoucher[]>();
+  teamKeys.forEach((k) => keepByKey.set(k, []));
+
+  groups.forEach((grp) => {
+    // Tháng đúng của cả nhóm:
+    // 1) dấu tháng periodMonth (ghi lúc tạo kỳ / người dùng chủ động chuyển) — tin cậy nhất;
+    // 2) kỳ đang nằm ở nhiều tháng -> tháng sớm nhất (id PR-TEAMKL-<tháng> của bản chép có thể mang tháng sai);
+    // 3) chỉ có 1 bản -> tháng trong id PR-TEAMKL-<tháng> nếu có, không thì giữ nguyên chỗ.
+    // Nhiều bản có dấu tháng khác nhau (vd. người dùng vừa chuyển kỳ sang tháng khác) -> lấy bản sửa sau cùng.
+    const stamped = grp
+      .filter((e) => e.stamp)
+      .sort((a, b) => Number(b.v.updatedAt || 0) - Number(a.v.updatedAt || 0));
+    const months = Array.from(new Set(grp.map((e) => e.key))).sort();
+    const target =
+      stamped[0]?.stamp ||
+      (months.length > 1 ? months[0] : grp.find((e) => e.idHome)?.idHome || months[0]);
+    const alreadyThere = grp.filter((e) => e.key === target);
+    const elsewhere = grp.filter((e) => e.key !== target);
+
+    alreadyThere.forEach((e, idx) => {
+      // Trong cùng 1 tháng, chỉ bỏ bản trùng khi trùng id (giữ nguyên hành vi cũ cho các phiếu khác nhau).
+      if (idx > 0 && alreadyThere.slice(0, idx).some((o) => o.v.id && o.v.id === e.v.id)) return;
+      keepByKey.get(e.key)!.push(e.v);
     });
-    if (!added) return;
+
+    let movedOne = alreadyThere.length > 0;
+    elsewhere.forEach((e) => {
+      if (movedOne) {
+        fixes.push({ fromKey: e.key, toKey: target, voucher: e.v, action: 'DUPLICATE' });
+        return;
+      }
+      movedOne = true;
+      const ty = Number(target.slice(0, 4));
+      const tm = Number(target.slice(5, 7));
+      const moved: TeamPaymentVoucher = {
+        ...e.v,
+        periodMonth: formatTeamVoucherPeriodMonth(ty, tm),
+        paymentDate: correctedTeamVoucherDate(e.v, ty, tm),
+      };
+      const list = addToKey.get(target) || [];
+      list.push(moved);
+      addToKey.set(target, list);
+      fixes.push({ fromKey: e.key, toKey: target, voucher: e.v, action: 'MOVE' });
+    });
+  });
+
+  if (fixes.length === 0) {
+    const plan = { records, fixes };
+    placementCache.set(records, plan);
+    return plan;
+  }
+
+  const next: Record<string, SeasonalPeriodRecord> = { ...records };
+  const touched = new Set<string>([...fixes.map((f) => f.fromKey), ...addToKey.keys()]);
+  touched.forEach((key) => {
+    const original = records[key];
+    const kept = keepByKey.get(key) || [];
+    // Giữ đúng thứ tự gốc của tháng đó, sau đó nối các phiếu chuyển về.
+    const ordered = original && Array.isArray(original.teamVouchers)
+      ? original.teamVouchers.filter((v) => kept.includes(v))
+      : [];
+    const added = addToKey.get(key) || [];
+    const vouchers = [...ordered, ...added].map((v, i) => (added.includes(v) ? { ...v, orderIndex: i + 1 } : v));
     const base: SeasonalPeriodRecord =
-      target ||
+      original ||
       ({
-        periodKey: targetKey,
-        periodLabel: `Lương Tổ Đội Tháng ${targetKey.slice(5, 7)}/${targetKey.slice(0, 4)}`,
+        periodKey: key,
+        periodLabel: `Lương Tổ Đội Tháng ${key.slice(5, 7)}/${key.slice(0, 4)}`,
         cycleType: 'TEAM',
         dailyRate: 0,
         overtimeHours: 0,
@@ -853,13 +973,28 @@ export function relocateMisplacedTeamVouchers(
         weeklyTimesheet: [],
         updatedAt: Date.now(),
       } as any);
-    next[targetKey] = withTeamVoucherTotals({ ...base, periodKey: targetKey }, existing);
-    changed = true;
+    next[key] = withTeamVoucherTotals({ ...base, periodKey: key }, vouchers);
   });
 
-  const out = changed ? next : records;
-  relocateCache.set(records, out);
-  return out;
+  const plan = { records: next, fixes };
+  placementCache.set(records, plan);
+  placementCache.set(next, { records: next, fixes: [] });
+  return plan;
+}
+
+export function relocateMisplacedTeamVouchers(
+  records: Record<string, SeasonalPeriodRecord> | undefined
+): Record<string, SeasonalPeriodRecord> {
+  if (!records) return {};
+  return planTeamVoucherPlacement(records).records;
+}
+
+/** Danh sách phiếu đang nằm sai tháng (trong dữ liệu thô) mà màn hình đã tự trả về đúng tháng. */
+export function listMisplacedTeamVoucherFixes(
+  records: Record<string, SeasonalPeriodRecord> | undefined
+): TeamVoucherPlacementFix[] {
+  if (!records) return [];
+  return planTeamVoucherPlacement(records).fixes;
 }
 
 /** Đếm số phiếu đang nằm sai tháng trong dữ liệu thô (chưa sửa) của một công nhân. */
@@ -868,12 +1003,10 @@ export function countMisplacedTeamVouchersInMonth(
   month: number,
   year: number
 ): TeamPaymentVoucher[] {
-  const rec = worker?.periodRecords?.[getTeamHistoryPeriodKey(year, month)];
-  if (!rec || !Array.isArray(rec.teamVouchers)) return [];
-  return rec.teamVouchers.filter((v) => {
-    const src = v ? getTeamVoucherSourceMonth(v.id) : null;
-    return Boolean(src && !(src.year === year && src.month === month));
-  });
+  const key = getTeamHistoryPeriodKey(year, month);
+  return listMisplacedTeamVoucherFixes(worker?.periodRecords)
+    .filter((f) => f.fromKey === key)
+    .map((f) => f.voucher);
 }
 
 export function archiveTeamVouchersInPeriodRecords(
@@ -984,7 +1117,8 @@ export function getAllArchivedTeamVouchersSummary(worker: SeasonalWorker | undef
 export function buildTeamPeriodRecordFromVouchers(
   rawWorker: SeasonalWorker,
   period: PayrollPeriodOption,
-  rawVouchers: Partial<TeamPaymentVoucher>[]
+  rawVouchers: Partial<TeamPaymentVoucher>[],
+  options?: { stampPeriodMonth?: boolean }
 ): SeasonalWorker {
   const worker = sanitizeSeasonalWorkerAttendance(rawWorker);
   const pYear = period.year || parseInt(period.periodKey?.split('-')[0], 10) || 2026;
@@ -993,8 +1127,17 @@ export function buildTeamPeriodRecordFromVouchers(
   const monthKey = `${pYear}-${String(pMonth).padStart(2, '0')}_MONTH`;
   const pKey = period.periodKey || monthKey;
   const emptySheet = createEmptyTimesheetForPeriod(period);
+  // Ghi dấu tháng gốc cho phiếu chưa có (phiếu mới tạo / phiếu cũ đã được xếp đúng tháng) để sau này
+  // dù máy nào lưu đè bản chép sang tháng khác, app vẫn tự trả phiếu về đúng tháng này.
+  const stampMonth = formatTeamVoucherPeriodMonth(pYear, pMonth);
   const normalizedVouchers = rawVouchers.map((v, idx) =>
-    normalizeSingleTeamVoucher(v, worker, idx + 1)
+    normalizeSingleTeamVoucher(
+      options?.stampPeriodMonth === false || parseTeamVoucherPeriodMonth(v.periodMonth)
+        ? v
+        : { ...v, periodMonth: stampMonth },
+      worker,
+      idx + 1
+    )
   );
   const hasVouchers = normalizedVouchers.length > 0;
   const sumSalaryByDays = normalizedVouchers.reduce((s, v) => s + (v.salaryByDays || 0), 0);

@@ -19,6 +19,8 @@ import {
   getPayrollPeriods,
   getTeamWorkerVouchersForMonth,
   buildTeamPeriodRecordFromVouchers,
+  relocateMisplacedTeamVouchers,
+  formatTeamVoucherPeriodMonth,
 } from '../data/mockSeasonalWorkers';
 import { searchIncludes } from '../utils/searchText';
 
@@ -117,6 +119,23 @@ export function generateNextTeamBatchCode(allSeasonalWorkers: SeasonalWorker[]):
   return `KL ${String(nextNum).padStart(4, '0')}`;
 }
 
+/** Các tháng ("YYYY-MM") đang có mã kỳ lương này (đã xếp phiếu về đúng tháng gốc). */
+function findMonthsUsingBatchCode(allSeasonalWorkers: SeasonalWorker[], code: string): string[] {
+  const norm = (c?: string) => String(c || '').replace(/\s+/g, '').toUpperCase();
+  const target = norm(code);
+  const months = new Set<string>();
+  if (!target) return [];
+  allSeasonalWorkers.forEach((w) => {
+    const recs = relocateMisplacedTeamVouchers(w.periodRecords);
+    Object.entries(recs).forEach(([key, rec]) => {
+      const km = key.match(/^(\d{4})-(\d{2})_TEAM$/);
+      if (!km || !rec || !Array.isArray(rec.teamVouchers)) return;
+      if (rec.teamVouchers.some((v) => norm(v?.batchCode) === target)) months.add(`${km[1]}-${km[2]}`);
+    });
+  });
+  return Array.from(months).sort();
+}
+
 export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
   isOpen,
   onClose,
@@ -132,6 +151,8 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
   const [selectedProject, setSelectedProject] = useState<string>('');
   const [batchCode, setBatchCode] = useState<string>('');
   const [paymentDate, setPaymentDate] = useState<string>('');
+  // Kỳ lương thuộc tháng nào ("YYYY-MM"). Mặc định = tháng đang xem; đổi sang tháng khác để chuyển cả kỳ sang tháng đó.
+  const [targetYm, setTargetYm] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [tradeFilter, setTradeFilter] = useState<string>('ALL');
   const [selectedMap, setSelectedMap] = useState<Record<string, SelectedWorkerSalaryItem>>({});
@@ -194,6 +215,7 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
     setSearchQuery('');
     setTradeFilter('ALL');
     setQuickFillSalary('');
+    setTargetYm(formatTeamVoucherPeriodMonth(currentYear, currentMonth));
 
     if (editingGroup) {
       const preselected: Record<string, SelectedWorkerSalaryItem> = {};
@@ -430,9 +452,36 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
       return;
     }
 
+    const ymMatch = String(targetYm || '').match(/^(\d{4})-(\d{2})$/);
+    const targetYear = ymMatch ? Number(ymMatch[1]) : currentYear;
+    const targetMonth = ymMatch ? Number(ymMatch[2]) : currentMonth;
+    const targetYmStr = formatTeamVoucherPeriodMonth(targetYear, targetMonth);
+    const isMovingMonth = targetYear !== currentYear || targetMonth !== currentMonth;
+
+    // Một mã kỳ KL chỉ thuộc đúng 1 tháng (mã đánh số chung cho mọi tháng) -> chặn dùng lại mã của tháng khác.
+    const codeChanged =
+      !editingGroup ||
+      String(editingGroup.rawBatchCode || '').replace(/\s+/g, '').toUpperCase() !==
+        cleanedBatchCode.replace(/\s+/g, '');
+    if (codeChanged) {
+      const usedIn = findMonthsUsingBatchCode(allSeasonalWorkers, cleanedBatchCode).filter(
+        (ym) => ym !== targetYmStr
+      );
+      if (usedIn.length > 0) {
+        const label = usedIn.map((ym) => `${ym.slice(5, 7)}/${ym.slice(0, 4)}`).join(', ');
+        setErrorMsg(
+          `Mã kỳ ${cleanedBatchCode} đã dùng ở tháng ${label}. Vui lòng dùng mã khác (ví dụ ${generateNextTeamBatchCode(
+            allSeasonalWorkers
+          )}).`
+        );
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
-      const targetPeriod = getPayrollPeriods(currentYear, currentMonth, 'TEAM')[0];
+      const currentPeriod = getPayrollPeriods(currentYear, currentMonth, 'TEAM')[0];
+      const targetPeriod = getPayrollPeriods(targetYear, targetMonth, 'TEAM')[0];
       const nowTs = Date.now();
       const updatedTeamWorkers: SeasonalWorker[] = [];
 
@@ -446,8 +495,8 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
 
         const existingVouchers = getTeamWorkerVouchersForMonth(
           baseWorker,
-          currentMonth,
-          currentYear
+          editingGroup ? currentMonth : targetMonth,
+          editingGroup ? currentYear : targetYear
         );
         const tickedData = selectedMap[wKey];
 
@@ -508,11 +557,40 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
           }
 
           const preservedCycle = baseWorker.payrollCycleType || 'TEAM';
-          const rebuilt = buildTeamPeriodRecordFromVouchers(
-            { ...baseWorker, payrollCycleType: preservedCycle },
-            targetPeriod,
-            nextVouchers
-          );
+          let rebuilt: SeasonalWorker;
+          if (!isMovingMonth) {
+            rebuilt = buildTeamPeriodRecordFromVouchers(
+              { ...baseWorker, payrollCycleType: preservedCycle },
+              currentPeriod,
+              nextVouchers
+            );
+          } else {
+            // CHUYỂN KỲ SANG THÁNG KHÁC: bỏ kỳ này khỏi tháng đang xem, ghi vào tháng đã chọn với dấu tháng mới.
+            const isEditedRow = (v: Partial<TeamPaymentVoucher>) =>
+              (v.batchCode || '').trim().toUpperCase() === cleanedBatchCode ||
+              (v.id ? editingGroup.voucherIds.has(v.id) : false);
+            const stayInCurrent = existingVouchers.filter((v) => !isVoucherInEditedGroup(v));
+            const movedVouchers = nextVouchers
+              .filter((v) => !stayInCurrent.includes(v as TeamPaymentVoucher) && isEditedRow(v))
+              .map((v) => ({
+                ...v,
+                periodMonth: targetYmStr,
+                updatedAt: nowTs,
+              }));
+            const afterRemove = buildTeamPeriodRecordFromVouchers(
+              { ...baseWorker, payrollCycleType: preservedCycle },
+              currentPeriod,
+              stayInCurrent
+            );
+            const targetExisting = getTeamWorkerVouchersForMonth(afterRemove, targetMonth, targetYear).filter(
+              (v) => (v.batchCode || '').trim().toUpperCase() !== cleanedBatchCode
+            );
+            rebuilt = buildTeamPeriodRecordFromVouchers(
+              { ...afterRemove, payrollCycleType: preservedCycle },
+              targetPeriod,
+              [...targetExisting, ...movedVouchers]
+            );
+          }
           updatedTeamWorkers.push({
             ...rebuilt,
             payrollCycleType: preservedCycle,
@@ -699,12 +777,23 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
                   onChange={(e) => setPaymentDate(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-300 hover:border-sky-500 focus:border-sky-600 rounded-xl text-xs sm:text-sm font-bold font-mono text-slate-900 focus:outline-none cursor-pointer transition"
                 />
-                <p className="text-[11px] text-slate-500 mt-1.5">
-                  Kỳ bảng lương:{' '}
-                  <strong className="text-slate-700">
-                    Tháng {String(currentMonth).padStart(2, '0')}/{currentYear}
-                  </strong>
-                </p>
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span className="shrink-0">Thuộc bảng lương tháng:</span>
+                  <input
+                    type="month"
+                    value={targetYm}
+                    onChange={(e) => setTargetYm(e.target.value)}
+                    title="Kỳ lương này thuộc tháng nào. Đổi sang tháng khác để chuyển cả kỳ sang tháng đó."
+                    className="px-1.5 py-0.5 bg-white border border-slate-300 rounded-md text-[11px] font-bold font-mono text-slate-800 focus:outline-none focus:border-sky-600"
+                  />
+                </div>
+                {targetYm && targetYm !== `${currentYear}-${String(currentMonth).padStart(2, '0')}` && (
+                  <p className="text-[11px] font-bold text-amber-700 mt-1">
+                    {editingGroup ? 'Kỳ lương này sẽ được chuyển sang' : 'Kỳ lương này sẽ được lưu vào'} tháng{' '}
+                    {targetYm.slice(5, 7)}/{targetYm.slice(0, 4)} (không nằm ở tháng{' '}
+                    {String(currentMonth).padStart(2, '0')}/{currentYear} nữa).
+                  </p>
+                )}
               </div>
             </div>
           </div>
