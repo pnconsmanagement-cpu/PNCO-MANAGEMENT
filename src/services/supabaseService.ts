@@ -5804,6 +5804,22 @@ export const CLOUD_BACKUP_TABLES = [
 
 export type CloudBackupTable = (typeof CLOUD_BACKUP_TABLES)[number];
 
+/** Bảng hồ sơ nhân sự (supabase_hr_records.sql): sao lưu nếu đã tạo, bỏ qua nếu chưa */
+export const OPTIONAL_CLOUD_BACKUP_TABLES = [
+  'hr_document_types',
+  'hr_person_profiles',
+  'hr_documents',
+  'hr_project_requirements',
+] as const;
+
+/** Bảng được phép khôi phục từ data_history */
+const HISTORY_RESTORABLE_TABLES: readonly string[] = [
+  ...CLOUD_BACKUP_TABLES,
+  'hr_person_profiles',
+  'hr_documents',
+  'hr_project_requirements',
+];
+
 /**
  * Tải NGUYÊN VẸN toàn bộ 8 bảng trên Supabase (đúng dữ liệu đang lưu trên Cloud, không phải bản trên máy này).
  */
@@ -5823,6 +5839,13 @@ export const exportFullCloudBackup = async (): Promise<{
       if (probeErr) {
         return { success: false, error: `Không đọc được bảng ${table}: ${probeErr.message}` };
       }
+      const rows = await fetchAllRowsPaginated(client, table, '*');
+      tables[table] = rows;
+      counts[table] = rows.length;
+    }
+    for (const table of OPTIONAL_CLOUD_BACKUP_TABLES) {
+      const { error: probeErr } = await client.from(table).select('*').limit(1);
+      if (probeErr) continue; // chưa chạy supabase_hr_records.sql
       const rows = await fetchAllRowsPaginated(client, table, '*');
       tables[table] = rows;
       counts[table] = rows.length;
@@ -5878,7 +5901,7 @@ export const restoreDataHistoryEntry = async (
 ): Promise<{ success: boolean; error?: string }> => {
   const client = getSupabaseClient();
   if (!client) return { success: false, error: 'Chưa cấu hình Supabase.' };
-  if (!(CLOUD_BACKUP_TABLES as readonly string[]).includes(entry.table_name)) {
+  if (!HISTORY_RESTORABLE_TABLES.includes(entry.table_name)) {
     return { success: false, error: `Bảng không hợp lệ: ${entry.table_name}` };
   }
   if (!entry.old_data || typeof entry.old_data !== 'object' || !entry.old_data.id) {

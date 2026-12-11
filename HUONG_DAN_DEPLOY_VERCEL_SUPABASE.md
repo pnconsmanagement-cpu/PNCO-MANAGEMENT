@@ -115,3 +115,23 @@ Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay t�
   - **Tùy chỉnh**: tự tích từng sheet.
 - Mỗi người tự **Đổi mật khẩu** / **Đăng xuất** ở góc dưới thanh menu bên trái.
 - Lưu ý: máy mới chưa kết nối Supabase cần Quản trị đăng nhập (tài khoản tạm trên máy) để cấu hình Supabase trước, sau đó app sẽ dùng danh sách tài khoản trên Cloud.
+
+---
+
+## PHẦN BỔ SUNG: 0. QUẢN LÝ HỒ SƠ NHÂN SỰ
+
+Chạy file `supabase_hr_records.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao, không xóa dữ liệu).
+Chưa chạy file này thì sheet 0 chỉ xem được, chưa sửa được (app sẽ hiện nhắc).
+
+File tạo các bảng riêng cho hồ sơ:
+- `hr_document_types`: danh mục loại giấy tờ (CCCD, Thẻ an toàn, HĐLĐ, Bảo hiểm 24/7, Chứng chỉ xe nâng, Khám sức khỏe, Chứng chỉ nghề, Lý lịch, Khác). Muốn thêm loại mới: thêm 1 dòng vào bảng này, app tự hiện.
+- `hr_person_profiles`: thông tin bổ sung của từng người (ngày sinh, địa chỉ, liên hệ khẩn cấp).
+- `hr_documents`: **mỗi giấy tờ 1 dòng** (số, ngày cấp, ngày hết hạn, nơi cấp, link file scan, người sửa cuối). Xóa trên app chỉ đánh dấu `is_deleted = true`, không mất dữ liệu.
+- `hr_project_requirements`: giấy tờ bắt buộc của từng dự án.
+- `hr_save_person(...)`: hàm lưu hồ sơ 1 người trong 1 giao dịch. Nếu máy khác vừa sửa cùng giấy tờ đó, app báo "Tải lại" thay vì ghi đè.
+- View `hr_v_expiring_items`: xem nhanh mọi giấy tờ + HĐLĐ sắp hết hạn ngay trong Supabase, ví dụ
+  `SELECT * FROM hr_v_expiring_items WHERE days_left <= 30 ORDER BY days_left;`
+- Nếu đã chạy `supabase_history.sql`, mọi lần sửa/xóa hồ sơ cũng được lưu bản cũ 90 ngày. Bản sao lưu Cloud (.json) cũng gồm các bảng hồ sơ.
+
+Phân quyền: sheet Phân quyền có thêm 3 quyền **0.1 Hồ sơ nhân sự** (xem & sửa giấy tờ), **0.2 Cảnh báo hết hạn**, **0.3 Kiểm tra vào dự án**.
+Quản trị và Kế toán (tạo mới) có sẵn; vai trò Chấm công có sẵn 0.2 và 0.3. Tài khoản đã tạo trước đây cần Quản trị tích thêm quyền.
