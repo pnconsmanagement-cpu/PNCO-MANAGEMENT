@@ -99,3 +99,19 @@ Trong app: mở **Cấu hình Supabase Cloud** → mục **Sao lưu dữ liệu 
 Chạy file `supabase_cycle_guard.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao).
 Sau đó chu kỳ lương (Lương 1 Tuần / 2 Tuần / Tháng / Tổ Đội) chỉ đổi khi có người chủ động chọn chu kỳ mới trên app.
 Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay tạm ứng sẽ không còn ghi đè chu kỳ cũ lên Cloud.
+
+---
+
+## PHẦN BỔ SUNG: ĐĂNG NHẬP & SHEET PHÂN QUYỀN
+
+- Trang quản trị giờ **bắt buộc đăng nhập**. Link chấm công di động cho thợ (`?view=chamcong`, `?worker=...`) vẫn mở thẳng, không cần mật khẩu.
+- **Lần đầu mở app** (chưa có tài khoản nào): app hiện màn hình **"Tạo tài khoản quản trị đầu tiên"** → nhập họ tên, tên đăng nhập, mật khẩu (ít nhất 6 ký tự).
+- Danh sách tài khoản lưu trên Supabase trong bảng `company_config`, dòng `id = 'app_users'` → **không cần chạy thêm SQL**, mọi máy dùng chung tài khoản.
+- Mật khẩu chỉ lưu dạng mã băm SHA-256 có muối, không ai xem lại được. Quên mật khẩu → Quản trị vào sheet **Phân quyền** bấm **Đặt lại mật khẩu**.
+- Sheet **6. Phân quyền** (chỉ Quản trị thấy): thêm/xóa/khóa tài khoản, chọn vai trò và tích từng sheet được xem:
+  - **Quản trị**: toàn quyền + quản lý tài khoản.
+  - **Kế toán**: mọi sheet, trừ Cấu hình (Công ty, Supabase, Zalo).
+  - **Chấm công**: chỉ Danh sách & Chấm công (chính thức + thời vụ) và Dự án, không xem lương/ứng.
+  - **Tùy chỉnh**: tự tích từng sheet.
+- Mỗi người tự **Đổi mật khẩu** / **Đăng xuất** ở góc dưới thanh menu bên trái.
+- Lưu ý: máy mới chưa kết nối Supabase cần Quản trị đăng nhập (tài khoản tạm trên máy) để cấu hình Supabase trước, sau đó app sẽ dùng danh sách tài khoản trên Cloud.

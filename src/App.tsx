@@ -21,6 +21,21 @@ import { ZaloOASettingsModal } from './components/ZaloOASettingsModal';
 import { BatchSendZaloModal } from './components/BatchSendZaloModal';
 import { SupabaseSyncModal } from './components/SupabaseSyncModal';
 import { MobileAttendanceApp } from './components/MobileAttendanceApp';
+import { LoginScreen } from './components/LoginScreen';
+import { PhanQuyenTab, ChangePasswordModal } from './components/PhanQuyenTab';
+import {
+  AppUser,
+  LoadUsersResult,
+  PermissionKey,
+  ROLE_DEFS,
+  clearSession,
+  effectivePermissions,
+  isSessionRemembered,
+  loadUsers,
+  resolveSession,
+  saveSession,
+  saveUsers,
+} from './services/authService';
 import {
   isSupabaseConfigured,
   getSupabaseConfig,
@@ -925,6 +940,127 @@ export default function App() {
       setEmployeeSubTab('SEASONAL');
     }
   };
+  // ===================== ĐĂNG NHẬP & PHÂN QUYỀN =====================
+  const [authUsers, setAuthUsers] = useState<LoadUsersResult | null>(null);
+  const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const [isChangePwOpen, setIsChangePwOpen] = useState(false);
+
+  const refreshAuthUsers = async () => {
+    const res = await loadUsers();
+    setAuthUsers(res);
+    // Phiên hết hiệu lực nếu tài khoản bị khóa/xóa hoặc đã đổi mật khẩu ở máy khác
+    setCurrentUser(resolveSession(res.users));
+  };
+
+  useEffect(() => {
+    void refreshAuthUsers();
+    const onCfgChanged = () => void refreshAuthUsers();
+    window.addEventListener('pncons-supabase-config-changed', onCfgChanged);
+    // Kiểm tra lại định kỳ (tài khoản bị khóa / đổi quyền ở máy khác)
+    const timer = setInterval(() => void refreshAuthUsers(), 5 * 60 * 1000);
+    return () => {
+      window.removeEventListener('pncons-supabase-config-changed', onCfgChanged);
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const userPerms = useMemo(() => effectivePermissions(currentUser), [currentUser]);
+  const isAdminUser = currentUser?.role === 'ADMIN';
+  const canView = (key: PermissionKey) => userPerms.has(key);
+  const canPayroll = canView('PERM_PAYROLL') || canView('SEA_PAYROLL');
+  const canSettings = canView('SETTINGS');
+
+  const persistUsers = async (users: AppUser[]) => {
+    const res = await saveUsers(users);
+    if (res.success || !authUsers || authUsers.source !== 'cloud') {
+      setAuthUsers((prev) => ({ ...(prev || { source: 'local' as const }), users } as LoadUsersResult));
+      // Cập nhật thông tin/quyền của chính mình nếu vừa sửa
+      setCurrentUser((me) => (me ? users.find((u) => u.username === me.username && u.active) || null : me));
+    }
+    return res;
+  };
+
+  const handleLogout = () => {
+    if (hasUnsavedChangesRef.current) {
+      void handleManualForceSync();
+    }
+    clearSession();
+    setCurrentUser(null);
+  };
+
+  /** Sheet (tab + tab con) đang mở cần quyền nào */
+  const permissionForView = (
+    tab: TabType,
+    permSub: SubViewType,
+    seaSub: SubViewType
+  ): PermissionKey | 'ADMIN_ONLY' => {
+    switch (tab) {
+      case 'PERMANENT_EMPLOYEES':
+      case 'EMPLOYEE_LIST':
+        return `PERM_${permSub}` as PermissionKey;
+      case 'SEASONAL_WORKERS':
+        return `SEA_${seaSub}` as PermissionKey;
+      case 'PERMANENT_PAYROLL':
+      case 'PAYROLL_TABLE':
+      case 'PAYSLIP':
+        return 'PERM_PAYROLL';
+      case 'SEASONAL_PAYROLL':
+        return 'SEA_PAYROLL';
+      case 'ATTENDANCE':
+        return 'PERM_ATTENDANCE';
+      case 'SALARY_ADVANCES':
+        return 'PERM_ADVANCES';
+      case 'DEPARTMENT':
+        return 'FINANCIAL_REPORT';
+      case 'PHAN_QUYEN':
+        return 'ADMIN_ONLY';
+      default:
+        return tab as PermissionKey;
+    }
+  };
+
+  const currentViewAllowed = (() => {
+    if (!currentUser) return false;
+    const need = permissionForView(activeTab, permanentSubTab, seasonalSubTab);
+    return need === 'ADMIN_ONLY' ? isAdminUser : canView(need);
+  })();
+  const hasAnyView = userPerms.size > 0 && Array.from(userPerms).some((k) => k !== 'SETTINGS');
+
+  // Nếu sheet đang mở không được phép xem -> chuyển sang sheet đầu tiên được phép
+  useEffect(() => {
+    if (!currentUser || currentViewAllowed) return;
+    const subs: SubViewType[] = ['LIST', 'ATTENDANCE', 'PAYROLL', 'ADVANCES'];
+    const tryPerm = () => {
+      const sub = subs.find((x) => canView(`PERM_${x}` as PermissionKey));
+      if (!sub) return false;
+      setActiveTab('PERMANENT_EMPLOYEES');
+      setPermanentSubTab(sub);
+      setEmployeeSubTab('PERMANENT');
+      return true;
+    };
+    const trySea = () => {
+      const sub = subs.find((x) => canView(`SEA_${x}` as PermissionKey));
+      if (!sub) return false;
+      setActiveTab('SEASONAL_WORKERS');
+      setSeasonalSubTab(sub);
+      setEmployeeSubTab('SEASONAL');
+      return true;
+    };
+    // Ưu tiên ở lại cùng nhóm sheet
+    if (activeTab === 'SEASONAL_WORKERS' && trySea()) return;
+    if ((activeTab === 'PERMANENT_EMPLOYEES' || activeTab === 'EMPLOYEE_LIST') && tryPerm()) return;
+    if (trySea() || tryPerm()) return;
+    const other = (['PROJECTS', 'FINANCIAL_REPORT', 'DATA_AUDIT'] as PermissionKey[]).find((k) => canView(k));
+    if (other) {
+      setActiveTab(other as TabType);
+      return;
+    }
+    if (isAdminUser) setActiveTab('PHAN_QUYEN');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, currentViewAllowed, activeTab, permanentSubTab, seasonalSubTab]);
+  // ===================================================================
+
   const [isSidebarMobileOpen, setIsSidebarMobileOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBankExportOpen, setIsBankExportOpen] = useState(false);
@@ -5404,6 +5540,31 @@ export default function App() {
     );
   }
 
+  // Trang quản trị: bắt buộc đăng nhập
+  if (!currentUser) {
+    return (
+      <LoginScreen
+        companyName={config.name}
+        usersState={authUsers}
+        onRetry={() => {
+          setAuthUsers(null);
+          void refreshAuthUsers();
+        }}
+        onLoggedIn={(user, remember) => {
+          saveSession(user, remember);
+          setCurrentUser(user);
+        }}
+        onCreateFirstAdmin={async (user) => {
+          const res = await saveUsers([user]);
+          if (res.success) {
+            setAuthUsers((prev) => ({ ...(prev || { source: 'local' as const }), users: [user] } as LoadUsersResult));
+          }
+          return res;
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col font-sans">
       {/* Thông báo xác nhận khi nhấn nút Lưu Data */}
@@ -5445,18 +5606,18 @@ export default function App() {
       {/* Top Header */}
       <Header
         config={config}
-        onOpenImport={() => setIsImportOpen(true)}
-        onOpenBankExport={() => setIsBankExportOpen(true)}
-        onEditCompany={() => setIsCompanyOpen(true)}
-        onOpenZaloSettings={() => setIsZaloSettingsOpen(true)}
-        onOpenBatchZalo={() => {
+        onOpenImport={canPayroll ? () => setIsImportOpen(true) : undefined}
+        onOpenBankExport={canPayroll ? () => setIsBankExportOpen(true) : undefined}
+        onEditCompany={canSettings ? () => setIsCompanyOpen(true) : undefined}
+        onOpenZaloSettings={canSettings ? () => setIsZaloSettingsOpen(true) : undefined}
+        onOpenBatchZalo={!canPayroll ? undefined : () => {
           if (hasUnsavedChangesRef.current) {
             void handleManualForceSync();
           }
           setIsBatchZaloOpen(true);
         }}
         onToggleSidebar={() => setIsSidebarMobileOpen((prev) => !prev)}
-        onOpenSupabaseModal={() => setIsSupabaseOpen(true)}
+        onOpenSupabaseModal={canSettings ? () => setIsSupabaseOpen(true) : undefined}
         onReloadCloud={async () => {
           if (hasUnsavedChangesRef.current) return;
           beginSyncTask(true);
@@ -5501,15 +5662,21 @@ export default function App() {
           config={config}
           isOpenMobile={isSidebarMobileOpen}
           onCloseMobile={() => setIsSidebarMobileOpen(false)}
-          onOpenBatchZalo={() => {
+          canView={canView}
+          isAdmin={isAdminUser}
+          currentUserName={currentUser.fullName || currentUser.username}
+          currentUserRoleLabel={`${ROLE_DEFS[currentUser.role].label} • ${currentUser.username}`}
+          onLogout={handleLogout}
+          onChangePassword={() => setIsChangePwOpen(true)}
+          onOpenBatchZalo={!canPayroll ? undefined : () => {
             if (hasUnsavedChangesRef.current) {
               void handleManualForceSync();
             }
             setIsBatchZaloOpen(true);
           }}
-          onOpenCompanyModal={() => setIsCompanyOpen(true)}
-          onOpenSupabaseModal={() => setIsSupabaseOpen(true)}
-          onOpenMobileAttendance={() => {
+          onOpenCompanyModal={canSettings ? () => setIsCompanyOpen(true) : undefined}
+          onOpenSupabaseModal={canSettings ? () => setIsSupabaseOpen(true) : undefined}
+          onOpenMobileAttendance={!(canView('PERM_ATTENDANCE') || canView('SEA_ATTENDANCE')) ? undefined : () => {
             if (hasUnsavedChangesRef.current) {
               void handleManualForceSync();
             }
@@ -5604,6 +5771,8 @@ export default function App() {
                 teamCount={teamWorkers.length}
                 projectCount={projects.length}
                 advanceCount={salaryAdvances.length}
+                canView={canView}
+                isAdmin={isAdminUser}
               />
             </div>
 
@@ -5619,12 +5788,28 @@ export default function App() {
 
             {/* Tab Views */}
             <div className="flex-1">
+              {/* SHEET PHÂN QUYỀN (chỉ Quản trị) */}
+              {activeTab === 'PHAN_QUYEN' && isAdminUser && (
+                <PhanQuyenTab
+                  users={authUsers?.users || []}
+                  currentUser={currentUser}
+                  onSaveUsers={persistUsers}
+                />
+              )}
+
+              {!hasAnyView && !isAdminUser && (
+                <div className="bg-white border border-amber-300 rounded-xl p-6 text-center text-sm text-amber-900 font-semibold">
+                  Tài khoản của bạn chưa được cấp quyền xem sheet nào. Vui lòng liên hệ quản trị.
+                </div>
+              )}
+
               {/* TAB 1: BẢN NHÂN VIÊN CHÍNH THỨC (CÓ 4 SUB-TABS BÊN TRONG) */}
               {(activeTab === 'PERMANENT_EMPLOYEES' || activeTab === 'EMPLOYEE_LIST') && (
                 <div className="space-y-3">
                   {/* Thanh chuyển đổi 4 Tab con bên trong Tab 1 */}
                   <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      {canView('PERM_LIST') && (
                       <button
                         type="button"
                         id="subtab-perm-list"
@@ -5643,7 +5828,9 @@ export default function App() {
                           {syncedEmployees.length}
                         </span>
                       </button>
+                      )}
 
+                      {canView('PERM_ATTENDANCE') && (
                       <button
                         type="button"
                         id="subtab-perm-att"
@@ -5660,7 +5847,9 @@ export default function App() {
                           {syncedEmployees.filter((e) => (e.status || 'ACTIVE') === 'ACTIVE').length} đang làm việc
                         </span>
                       </button>
+                      )}
 
+                      {canView('PERM_PAYROLL') && (
                       <button
                         type="button"
                         id="subtab-perm-payroll"
@@ -5686,7 +5875,9 @@ export default function App() {
                           tham gia chấm công
                         </span>
                       </button>
+                      )}
 
+                      {canView('PERM_ADVANCES') && (
                       <button
                         type="button"
                         id="subtab-perm-advances"
@@ -5705,6 +5896,7 @@ export default function App() {
                           {salaryAdvances.filter((a) => a.targetType === 'PERMANENT' && doesAdvanceMatchMonthYear(a, config.month || realDateInfo.realMonth, config.year || realDateInfo.realYear)).length}
                         </span>
                       </button>
+                      )}
                     </div>
 
                     {/* Hiển thị ngày thực hiện tại & Nút chọn nhanh Tháng 9 / Tháng 10 / Tháng hiện tại */}
@@ -5853,6 +6045,7 @@ export default function App() {
                   {seasonalSubTab !== 'LIST' && (
                     <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        {canView('SEA_LIST') && (
                         <button
                           type="button"
                           id="subtab-seas-list"
@@ -5865,7 +6058,9 @@ export default function App() {
                             {syncedSeasonalWorkers.length}
                           </span>
                         </button>
+                        )}
 
+                        {canView('SEA_ATTENDANCE') && (
                         <button
                           type="button"
                           id="subtab-seas-att"
@@ -5887,7 +6082,9 @@ export default function App() {
                             đang làm việc
                           </span>
                         </button>
+                        )}
 
+                        {canView('SEA_PAYROLL') && (
                         <button
                           type="button"
                           id="subtab-seas-payroll"
@@ -5914,7 +6111,9 @@ export default function App() {
                             nhận lương
                           </span>
                         </button>
+                        )}
 
+                        {canView('SEA_ADVANCES') && (
                         <button
                           type="button"
                           id="subtab-seas-advances"
@@ -5933,6 +6132,7 @@ export default function App() {
                             {salaryAdvances.filter((a) => (a.targetType === 'SEASONAL' || a.targetType === 'TEAM') && doesAdvanceMatchMonthYear(a, config.month || realDateInfo.realMonth, config.year || realDateInfo.realYear)).length}
                           </span>
                         </button>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -6228,8 +6428,20 @@ export default function App() {
       </div>
 
       {/* Modals */}
+      {isChangePwOpen && (
+        <ChangePasswordModal
+          user={currentUser}
+          onClose={() => setIsChangePwOpen(false)}
+          onSave={async (updated) => {
+            const latest = authUsers?.users || [];
+            const res = await persistUsers(latest.map((u) => (u.username === updated.username ? updated : u)));
+            if (res.success) saveSession(updated, isSessionRemembered());
+            return res;
+          }}
+        />
+      )}
       <ImportModal
-        isOpen={isImportOpen}
+        isOpen={isImportOpen && canPayroll}
         onClose={() => setIsImportOpen(false)}
         onImportSuccess={(newEmployees) => {
           markUnsaved();
@@ -6240,14 +6452,14 @@ export default function App() {
       />
 
       <BankExportModal
-        isOpen={isBankExportOpen}
+        isOpen={isBankExportOpen && canPayroll}
         onClose={() => setIsBankExportOpen(false)}
         employees={employees}
         config={config}
       />
 
       <CompanyModal
-        isOpen={isCompanyOpen}
+        isOpen={isCompanyOpen && canSettings}
         onClose={() => setIsCompanyOpen(false)}
         config={config}
         onSave={(newCfg) => {
@@ -6270,7 +6482,7 @@ export default function App() {
       />
 
       <ZaloOASettingsModal
-        isOpen={isZaloSettingsOpen}
+        isOpen={isZaloSettingsOpen && canSettings}
         onClose={() => setIsZaloSettingsOpen(false)}
         config={config}
         onSave={(newZaloConfig) => {
@@ -6287,7 +6499,7 @@ export default function App() {
       />
 
       <BatchSendZaloModal
-        isOpen={isBatchZaloOpen}
+        isOpen={isBatchZaloOpen && canPayroll}
         onClose={() => setIsBatchZaloOpen(false)}
         employees={employees}
         config={config}
@@ -6298,7 +6510,7 @@ export default function App() {
       />
 
       <SupabaseSyncModal
-        isOpen={isSupabaseOpen}
+        isOpen={isSupabaseOpen && canSettings}
         onClose={() => setIsSupabaseOpen(false)}
         config={config}
         employees={employees}

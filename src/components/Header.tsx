@@ -5,9 +5,9 @@ import { isSupabaseConfigured } from '../services/supabaseService';
 
 interface HeaderProps {
   config: CompanyConfig;
-  onOpenImport: () => void;
-  onOpenBankExport: () => void;
-  onEditCompany: () => void;
+  onOpenImport?: () => void;
+  onOpenBankExport?: () => void;
+  onEditCompany?: () => void;
   onOpenZaloSettings?: () => void;
   onOpenBatchZalo?: () => void;
   onToggleSidebar?: () => void;
@@ -210,6 +210,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {onOpenImport && (
           <button
             id="btn-upload-payroll"
             onClick={onOpenImport}
@@ -219,6 +220,8 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden sm:inline">↑ Nạp bảng lương</span>
             <span className="sm:hidden">Nạp</span>
           </button>
+          )}
+          {onOpenBankExport && (
           <button
             id="btn-export-bank"
             onClick={onOpenBankExport}
@@ -228,6 +231,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden sm:inline">↓ Xuất CK (CSV)</span>
             <span className="sm:hidden">Xuất CK</span>
           </button>
+          )}
         </div>
       </div>
     </header>
