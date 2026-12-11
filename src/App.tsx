@@ -23,6 +23,7 @@ import { SupabaseSyncModal } from './components/SupabaseSyncModal';
 import { MobileAttendanceApp } from './components/MobileAttendanceApp';
 import { LoginScreen } from './components/LoginScreen';
 import { PhanQuyenTab, ChangePasswordModal } from './components/PhanQuyenTab';
+import { HrManagementTab, HrSubTab } from './components/HrManagementTab';
 import {
   AppUser,
   LoadUsersResult,
@@ -902,6 +903,7 @@ export default function App() {
   const [employeeSubTab, setEmployeeSubTab] = useState<'PERMANENT' | 'SEASONAL' | 'TEAM'>('SEASONAL');
   const [permanentSubTab, setPermanentSubTab] = useState<SubViewType>('LIST');
   const [seasonalSubTab, setSeasonalSubTab] = useState<SubViewType>('LIST');
+  const [hrSubTab, setHrSubTab] = useState<HrSubTab>('RECORDS');
 
   const handleSelectTab = (tab: TabType) => {
     if (tab === 'EMPLOYEE_LIST') {
@@ -989,6 +991,12 @@ export default function App() {
     setCurrentUser(null);
   };
 
+  const HR_SUB_PERM: Record<HrSubTab, PermissionKey> = {
+    RECORDS: 'HR_RECORDS',
+    EXPIRY: 'HR_EXPIRY',
+    PROJECT_CHECK: 'HR_PROJECT_CHECK',
+  };
+
   /** Sheet (tab + tab con) đang mở cần quyền nào */
   const permissionForView = (
     tab: TabType,
@@ -996,6 +1004,8 @@ export default function App() {
     seaSub: SubViewType
   ): PermissionKey | 'ADMIN_ONLY' => {
     switch (tab) {
+      case 'HR_MANAGEMENT':
+        return HR_SUB_PERM[hrSubTab];
       case 'PERMANENT_EMPLOYEES':
       case 'EMPLOYEE_LIST':
         return `PERM_${permSub}` as PermissionKey;
@@ -1047,10 +1057,18 @@ export default function App() {
       setEmployeeSubTab('SEASONAL');
       return true;
     };
+    const tryHr = () => {
+      const sub = (['RECORDS', 'EXPIRY', 'PROJECT_CHECK'] as HrSubTab[]).find((x) => canView(HR_SUB_PERM[x]));
+      if (!sub) return false;
+      setActiveTab('HR_MANAGEMENT');
+      setHrSubTab(sub);
+      return true;
+    };
     // Ưu tiên ở lại cùng nhóm sheet
+    if (activeTab === 'HR_MANAGEMENT' && tryHr()) return;
     if (activeTab === 'SEASONAL_WORKERS' && trySea()) return;
     if ((activeTab === 'PERMANENT_EMPLOYEES' || activeTab === 'EMPLOYEE_LIST') && tryPerm()) return;
-    if (trySea() || tryPerm()) return;
+    if (trySea() || tryPerm() || tryHr()) return;
     const other = (['PROJECTS', 'FINANCIAL_REPORT', 'DATA_AUDIT'] as PermissionKey[]).find((k) => canView(k));
     if (other) {
       setActiveTab(other as TabType);
@@ -1058,7 +1076,7 @@ export default function App() {
     }
     if (isAdminUser) setActiveTab('PHAN_QUYEN');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser, currentViewAllowed, activeTab, permanentSubTab, seasonalSubTab]);
+  }, [currentUser, currentViewAllowed, activeTab, permanentSubTab, seasonalSubTab, hrSubTab]);
   // ===================================================================
 
   const [isSidebarMobileOpen, setIsSidebarMobileOpen] = useState(false);
@@ -5653,6 +5671,8 @@ export default function App() {
           permanentSubTab={permanentSubTab}
           seasonalSubTab={seasonalSubTab}
           onSelectSubTab={handleSelectSubTab}
+          hrSubTab={hrSubTab}
+          onSelectHrSubTab={setHrSubTab}
           auditIssuesCount={auditCount}
           seasonalCount={syncedSeasonalWorkers.length}
           employeeCount={syncedEmployees.length}
@@ -5777,7 +5797,7 @@ export default function App() {
             </div>
 
             {/* Metric Summary Cards — Đồng bộ 100% với Bản Chấm Công và Bản Lương */}
-            <div className="no-print">
+            <div className={`no-print ${activeTab === 'HR_MANAGEMENT' ? 'hidden' : ''}`}>
               <MetricCards
                 employees={syncedEmployees}
                 seasonalWorkers={syncedSeasonalWorkers}
@@ -5794,6 +5814,19 @@ export default function App() {
                   users={authUsers?.users || []}
                   currentUser={currentUser}
                   onSaveUsers={persistUsers}
+                />
+              )}
+
+              {/* SHEET 0: QUẢN LÝ HỒ SƠ NHÂN SỰ */}
+              {activeTab === 'HR_MANAGEMENT' && currentViewAllowed && (
+                <HrManagementTab
+                  employees={syncedEmployees}
+                  seasonalWorkers={syncedSeasonalWorkers}
+                  projects={projects}
+                  subTab={hrSubTab}
+                  onSelectSubTab={setHrSubTab}
+                  canViewSub={(sub) => canView(HR_SUB_PERM[sub])}
+                  currentUsername={currentUser.username}
                 />
               )}
 

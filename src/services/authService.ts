@@ -13,6 +13,9 @@ export type UserRole = 'ADMIN' | 'KE_TOAN' | 'CHAM_CONG' | 'TUY_CHINH';
 
 /** Các "sheet" / màn hình có thể cấp quyền xem */
 export type PermissionKey =
+  | 'HR_RECORDS'
+  | 'HR_EXPIRY'
+  | 'HR_PROJECT_CHECK'
   | 'PERM_LIST'
   | 'PERM_ATTENDANCE'
   | 'PERM_PAYROLL'
@@ -27,6 +30,9 @@ export type PermissionKey =
   | 'SETTINGS';
 
 export const PERMISSION_DEFS: Array<{ key: PermissionKey; label: string; group: string }> = [
+  { key: 'HR_RECORDS', label: '0.1 Hồ sơ nhân sự (xem & sửa giấy tờ)', group: 'Quản lý hồ sơ nhân sự' },
+  { key: 'HR_EXPIRY', label: '0.2 Cảnh báo hết hạn', group: 'Quản lý hồ sơ nhân sự' },
+  { key: 'HR_PROJECT_CHECK', label: '0.3 Kiểm tra vào dự án', group: 'Quản lý hồ sơ nhân sự' },
   { key: 'PERM_LIST', label: '1.1 Danh sách NV chính thức', group: 'Nhân viên chính thức' },
   { key: 'PERM_ATTENDANCE', label: '1.2 Chấm công chính thức', group: 'Nhân viên chính thức' },
   { key: 'PERM_PAYROLL', label: '1.3 Bản lương chính thức', group: 'Nhân viên chính thức' },
@@ -57,7 +63,7 @@ export const ROLE_DEFS: Record<UserRole, { label: string; description: string; d
   CHAM_CONG: {
     label: 'Chấm công',
     description: 'Chỉ danh sách nhân sự, chấm công và dự án (không xem lương)',
-    defaults: ['PERM_LIST', 'PERM_ATTENDANCE', 'SEA_LIST', 'SEA_ATTENDANCE', 'PROJECTS'],
+    defaults: ['HR_EXPIRY', 'HR_PROJECT_CHECK', 'PERM_LIST', 'PERM_ATTENDANCE', 'SEA_LIST', 'SEA_ATTENDANCE', 'PROJECTS'],
   },
   TUY_CHINH: {
     label: 'Tùy chỉnh',

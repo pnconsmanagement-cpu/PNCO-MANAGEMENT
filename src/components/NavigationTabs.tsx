@@ -11,10 +11,12 @@ import {
   CreditCard,
   TrendingUp,
   ShieldCheck,
+  FolderOpen,
 } from 'lucide-react';
 import type { PermissionKey } from '../services/authService';
 
 export type TabType =
+  | 'HR_MANAGEMENT'
   | 'PERMANENT_EMPLOYEES'
   | 'SEASONAL_WORKERS'
   | 'PERMANENT_PAYROLL'
@@ -65,6 +67,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
   }
 
   const tabs: TabItem[] = ([
+    { id: 'HR_MANAGEMENT', label: '0. HỒ SƠ NHÂN SỰ', icon: FolderOpen },
     { id: 'PERMANENT_EMPLOYEES', label: '1. NHÂN VIÊN CHÍNH THỨC', icon: Users, badge: employeeCount, badgeColor: 'bg-sky-500 text-white font-black' },
     { id: 'SEASONAL_WORKERS', label: '2. NHÂN VIÊN THỜI VỤ', icon: HardHat, badge: seasonalCount, badgeColor: 'bg-amber-500 text-slate-950 font-black' },
     { id: 'PROJECTS', label: '3. DỰ ÁN CÔNG TRÌNH', icon: Building, badge: projectCount },
@@ -73,6 +76,8 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
     ...(isAdmin ? [{ id: 'PHAN_QUYEN' as TabType, label: '6. PHÂN QUYỀN', icon: ShieldCheck }] : []),
   ] as TabItem[]).filter((t) => {
     if (t.id === 'PHAN_QUYEN') return isAdmin;
+    if (t.id === 'HR_MANAGEMENT')
+      return (['HR_RECORDS', 'HR_EXPIRY', 'HR_PROJECT_CHECK'] as PermissionKey[]).some((k) => canView(k));
     if (t.id === 'PERMANENT_EMPLOYEES')
       return (['PERM_LIST', 'PERM_ATTENDANCE', 'PERM_PAYROLL', 'PERM_ADVANCES'] as PermissionKey[]).some((k) => canView(k));
     if (t.id === 'SEASONAL_WORKERS')
