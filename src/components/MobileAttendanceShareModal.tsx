@@ -588,7 +588,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
                             localStorage.removeItem('payroll_public_app_url');
                           }
                         }}
-                        placeholder="https://ais-pre-phjm5jxgxjrhlw6ojcsnfc-84463466708.asia-southeast1.run.app"
+                        placeholder="https://pnco-management-ncep.vercel.app"
                         className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       />
                       {customBaseUrl && (
