@@ -463,48 +463,47 @@ export function updateWorkerMonthlyAttendance(
   return updatedWorker;
 }
 
-// URL Web App Public chính thức của ứng dụng cho công nhân và chia sẻ ngoài (ais-pre không yêu cầu đăng nhập Google)
+// URL Web App chính thức để gửi link chấm công cho thợ (bản đang chạy trên Vercel).
+// KHÔNG dùng bản AI Studio (*.run.app): bản đó chạy code cũ nhưng vẫn ghi lên cùng Supabase,
+// thợ chấm công qua đó có thể ghi đè dữ liệu theo cách cũ.
+export const OFFICIAL_APP_URL = 'https://pnco-management-ncep.vercel.app';
 const envAppUrl = (import.meta as any).env?.VITE_APP_URL || '';
+const isRunAppUrl = (u: string) => /\.run\.app/i.test(u || '');
 export const SHARED_PUBLIC_APP_URL =
-  envAppUrl && envAppUrl.startsWith('http')
-    ? envAppUrl.replace(/\/$/, '').replace('ais-dev-', 'ais-pre-')
-    : 'https://ais-pre-phjm5jxgxjrhlw6ojcsnfc-84463466708.asia-southeast1.run.app';
+  envAppUrl && envAppUrl.startsWith('http') && !isRunAppUrl(envAppUrl)
+    ? envAppUrl.replace(/\/$/, '')
+    : OFFICIAL_APP_URL;
 export const PUBLIC_APP_URL = SHARED_PUBLIC_APP_URL;
 
 /**
- * Lấy URL gốc công khai của Web App để chia sẻ cho công nhân / thợ trên điện thoại
- * Đảm bảo liên kết luôn mở được trực tiếp, không bị lỗi 404 và không bắt đăng nhập Google
+ * Lấy URL gốc công khai của Web App để chia sẻ cho công nhân / thợ trên điện thoại.
+ * Ưu tiên chính địa chỉ app đang mở (vd: bản Vercel), để link thợ luôn chạy CÙNG bản code mới nhất.
  */
 export function getPublicBaseUrl(): string {
   if (typeof window !== 'undefined') {
-    // 1. Tự động dọn dẹp nếu localStorage từng lưu nhầm domain aistudio.google.com
+    const origin = window.location.origin || '';
+    const isRealSite =
+      /^https:\/\//i.test(origin) && !isRunAppUrl(origin) && !origin.includes('aistudio.google.com');
+
+    // 1. Địa chỉ tự đặt trong "Link thợ" (bỏ qua nếu là bản AI Studio cũ *.run.app hoặc aistudio)
     try {
       const custom = localStorage.getItem('payroll_public_app_url');
-      if (custom && custom.includes('aistudio.google.com')) {
+      if (custom && (custom.includes('aistudio.google.com') || isRunAppUrl(custom))) {
         localStorage.removeItem('payroll_public_app_url');
-      } else if (custom && custom.startsWith('http') && !custom.includes('aistudio.google.com')) {
-        return custom.replace(/\/$/, '').replace('ais-dev-', 'ais-pre-');
+      } else if (custom && custom.startsWith('http')) {
+        return custom.replace(/\/$/, '');
       }
     } catch {}
 
-    const origin = window.location.origin || '';
+    // 2. Đang mở trên Vercel / tên miền riêng -> dùng đúng địa chỉ đó
+    if (isRealSite) return origin;
 
-    // 2. Nếu đang mở trực tiếp trên app (*.run.app)
-    if (origin.includes('.run.app') && !origin.includes('aistudio.google.com')) {
-      // BẮT BUỘC thay ais-dev- bằng ais-pre- để điện thoại của thợ mở trực tiếp không bị Google chặn đăng nhập
-      return origin.replace('ais-dev-', 'ais-pre-');
-    }
-
-    // 3. Nếu đang mở trên localhost: dùng chính origin để test trực tiếp
+    // 3. Đang mở trên localhost: dùng chính origin để test trực tiếp
     if (origin.includes('localhost') || origin.includes('127.0.0.1')) {
       return origin;
     }
 
-    // 4. Nếu đang trong AI Studio (aistudio.google.com), iframe:
-    if (envAppUrl && envAppUrl.startsWith('http') && !envAppUrl.includes('aistudio.google.com')) {
-      return envAppUrl.replace(/\/$/, '').replace('ais-dev-', 'ais-pre-');
-    }
-
+    // 4. Các trường hợp khác (AI Studio, *.run.app...) -> luôn gửi link bản chính thức
     return SHARED_PUBLIC_APP_URL;
   }
   return SHARED_PUBLIC_APP_URL;
@@ -526,9 +525,10 @@ export function generateShareableAttendanceUrl(
   }
 ): string {
   let baseUrl = options?.forceOrigin || getPublicBaseUrl();
-  // Bảo đảm không bao giờ xuất hiện domain dev trong link chia sẻ công nhân
-  if (!options?.forceOrigin && baseUrl.includes('ais-dev-')) {
-    baseUrl = baseUrl.replace('ais-dev-', 'ais-pre-');
+  // Không bao giờ gửi cho thợ link bản AI Studio cũ (*.run.app)
+  if (/\.run\.app/i.test(baseUrl)) {
+    baseUrl = getPublicBaseUrl();
+    if (/\.run\.app/i.test(baseUrl)) baseUrl = OFFICIAL_APP_URL;
   }
 
   const workerObj =
