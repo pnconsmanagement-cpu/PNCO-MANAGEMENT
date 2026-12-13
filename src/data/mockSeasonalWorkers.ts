@@ -2123,7 +2123,7 @@ export function syncSeasonalWorkerForMonth(
                 : Number(d.workUnits || 0)
               : 0;
           const ot =
-            d && d.statusType !== 'ABSENT' && d.statusType !== 'LEAVE' ? Number(d.otHours || 0) : 0;
+            d && d.statusType !== 'LEAVE' ? Number(d.otHours || 0) : 0; // Vắng + có giờ TC (vd: CN tăng ca) vẫn tính giờ TC
           pDays += wUnits;
           pOt += ot;
           return {
@@ -2609,7 +2609,8 @@ export function getWorkerForPeriod(
               ? 1
               : Number(dRec.workUnits || 0);
         }
-        if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+        // Ngày chọn "Vắng" nhưng có nhập giờ tăng ca (vd: Chủ Nhật tăng ca 8h) vẫn tính giờ TC, giống Bản Chấm Công
+        if (dRec.statusType !== 'LEAVE') {
           monthlyOtHours += Number(dRec.otHours || 0);
         }
       }
@@ -2641,7 +2642,7 @@ export function getWorkerForPeriod(
             : Number(dayDetail.workUnits || 0)
           : 0;
       const otHours =
-        dayDetail && dayDetail.statusType !== 'ABSENT' && dayDetail.statusType !== 'LEAVE'
+        dayDetail && dayDetail.statusType !== 'LEAVE'
           ? Number(dayDetail.otHours || 0)
           : 0;
       const shiftType = dayDetail?.shiftType || 'DAY';
@@ -3132,7 +3133,7 @@ export function recordWorkerPeriod(
         if (st !== 'ABSENT' && st !== 'LEAVE' && st !== 'OT_ONLY') {
           totalMonthWork += st === 'LATE' && !(Number(d.workUnits || 0) > 0) ? 1 : Number(d.workUnits || 0);
         }
-        if (st !== 'ABSENT' && st !== 'LEAVE') {
+        if (st !== 'LEAVE') {
           totalMonthOt += Number(d.otHours || 0);
         }
       });

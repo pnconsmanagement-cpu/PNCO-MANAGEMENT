@@ -5546,7 +5546,7 @@ export const scanRecoverableSupabaseHistory = async (
               const u = Number(d.workUnits || 0);
               if (st === 'LATE') tWork += u > 0 ? u : 1;
               else if (st !== 'ABSENT' && st !== 'LEAVE' && u > 0) tWork += u;
-              if (st !== 'ABSENT' && st !== 'LEAVE') tOt += Number(d.otHours || 0);
+              if (st !== 'LEAVE') tOt += Number(d.otHours || 0);
             });
             entry.monthlyAttendance[monthKey] = {
               monthKey,
@@ -5771,7 +5771,7 @@ export const recoverMissingAttendanceFromLocalCacheAndCloud = async (
           const u = Number(d.workUnits || 0);
           if (st === 'LATE') tWork += u > 0 ? u : 1;
           else if (st !== 'ABSENT' && st !== 'LEAVE' && u > 0) tWork += u;
-          if (st !== 'ABSENT' && st !== 'LEAVE') tOt += Number(d.otHours || 0);
+          if (st !== 'LEAVE') tOt += Number(d.otHours || 0);
         });
         nextMonthly[monthKey] = {
           monthKey,
