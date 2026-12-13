@@ -932,6 +932,18 @@ export const isSupabaseConfigured = (): boolean => {
 let cachedClient: SupabaseClient | null = null;
 
 /**
+ * Mã phiên bản app gửi kèm MỌI lần đọc/ghi Supabase (header x-pncons-client).
+ * File supabase_old_app_guard.sql trên Supabase chặn mọi lần GHI không có mã này
+ * (vd: bản app cũ trên AI Studio *.run.app), để bản cũ không thể ghi đè dữ liệu nữa.
+ * Chỉ tăng số này khi muốn chặn thêm các bản app cũ hơn (và cập nhật số tối thiểu trong file SQL).
+ */
+export const PNCONS_CLIENT_VERSION = '20261213';
+const pnconsClientOptions = {
+  auth: { persistSession: false },
+  global: { headers: { 'x-pncons-client': PNCONS_CLIENT_VERSION } },
+};
+
+/**
  * Lấy Supabase Client singleton
  */
 export const getSupabaseClient = (overrideUrl?: string, overrideKey?: string): SupabaseClient | null => {
@@ -940,9 +952,7 @@ export const getSupabaseClient = (overrideUrl?: string, overrideKey?: string): S
     const cleanKey = overrideKey.trim();
     if (cleanUrl.startsWith('https://') && cleanKey) {
       try {
-        return createClient(cleanUrl, cleanKey, {
-          auth: { persistSession: false },
-        });
+        return createClient(cleanUrl, cleanKey, pnconsClientOptions);
       } catch (e) {
         console.error('Failed to create override Supabase client:', e);
         return null;
@@ -955,9 +965,7 @@ export const getSupabaseClient = (overrideUrl?: string, overrideKey?: string): S
   const { url, anonKey } = getSupabaseConfig();
   if (url && anonKey && url.startsWith('https://')) {
     try {
-      cachedClient = createClient(url, anonKey, {
-        auth: { persistSession: false },
-      });
+      cachedClient = createClient(url, anonKey, pnconsClientOptions);
       return cachedClient;
     } catch (e) {
       console.error('Failed to create Supabase client:', e);
