@@ -221,6 +221,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   );
   const [selectedDepartment, setSelectedDepartment] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  // Lọc nhanh theo Chu kỳ lương (chỉ áp dụng cho nhân viên Thời vụ)
+  const [cycleFilter, setCycleFilter] = useState<'ALL' | '1_WEEK' | '2_WEEKS' | '1_MONTH'>('ALL');
   const [shareModalTargetId, setShareModalTargetId] = useState<string | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -381,6 +383,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               (w) => (w.project || w.teamName || w.trade || 'Công trình thi công') === selectedDepartment
             )
       ).filter((w) => {
+        if (cycleFilter !== 'ALL' && (w.payrollCycleType || '1_MONTH') !== cycleFilter) return false;
         if (!keyword) return true;
         return (
           searchIncludes(w.fullName, keyword) ||
@@ -437,6 +440,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     attendanceGroup,
     selectedDepartment,
     searchTerm,
+    cycleFilter,
     activeEmployees,
     activeSeasonal,
     monthKey,
@@ -1351,6 +1355,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     setCustomOtInput(curOt > 0 && ![0, 1, 2, 3, 4, 8].includes(curOt) ? String(curOt) : '');
   }, [editingCell?.workerCode, editingCell?.day]);
 
+  // Số nhân viên Thời vụ theo từng chu kỳ lương (hiển thị trên nút lọc)
+  const cycleCounts = useMemo(() => {
+    const counts = { ALL: activeSeasonal.length, '1_WEEK': 0, '2_WEEKS': 0, '1_MONTH': 0 };
+    activeSeasonal.forEach((w) => {
+      const c = (w.payrollCycleType || '1_MONTH') as '1_WEEK' | '2_WEEKS' | '1_MONTH';
+      if (c in counts) counts[c]++;
+    });
+    return counts;
+  }, [activeSeasonal]);
+
   const participatingCount = useMemo(() => {
     let count = 0;
     groupedSections.forEach((sec) => {
@@ -1386,6 +1400,44 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             </button>
           )}
         </div>
+
+        {/* Thanh lọc nhanh theo Chu kỳ lương (Thời vụ) */}
+        {attendanceGroup !== 'PERMANENT' && (
+          <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg p-0.5 gap-0.5">
+            {(
+              [
+                { key: 'ALL', label: 'Tất cả' },
+                { key: '1_WEEK', label: 'Lương 1 Tuần' },
+                { key: '2_WEEKS', label: 'Lương 2 Tuần' },
+                { key: '1_MONTH', label: 'Lương Tháng' },
+              ] as const
+            ).map((opt) => {
+              const active = cycleFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setCycleFilter(opt.key)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
+                    active
+                      ? 'bg-[#0f3d64] text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                  }`}
+                  title={`Chỉ hiện nhân viên ${opt.label === 'Tất cả' ? 'mọi chu kỳ lương' : opt.label}`}
+                >
+                  {opt.label}
+                  <span
+                    className={`text-[10px] font-bold px-1.5 rounded-full ${
+                      active ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {cycleCounts[opt.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Bộ lọc Tháng / Năm */}
         <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 gap-1">
