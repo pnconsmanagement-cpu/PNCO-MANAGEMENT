@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React, { useState, useMemo } from 'react';
 import {
   CreditCard,
@@ -835,26 +836,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
             )
           )}
 
-          <button
-            type="button"
-            onClick={() => persistAdvancesListToSupabase(advances, config.periodCode)}
-            disabled={isSavingData || isPushingCloud}
-            className={`px-3.5 py-2 font-black text-xs rounded-xl flex items-center gap-1.5 transition cursor-pointer shadow-xs disabled:opacity-60 ${
-              hasUnsavedChanges
-                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-white/50'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
-            title="Nhấn nút Lưu Data để ghi toàn bộ phiếu tạm ứng lên bảng salary_advances trên Supabase"
-          >
-            <Save className={`w-4 h-4 ${isSavingData || isPushingCloud ? 'animate-bounce' : ''}`} />
-            <span>
-              {isSavingData || isPushingCloud
-                ? 'Đang ghi Supabase...'
-                : hasUnsavedChanges
-                ? 'Lưu Data (Chưa lưu)'
-                : 'Lưu Data Lên Supabase'}
-            </span>
-          </button>
+          <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData || isPushingCloud ? 'syncing' : undefined} />
 
           <button
             type="button"

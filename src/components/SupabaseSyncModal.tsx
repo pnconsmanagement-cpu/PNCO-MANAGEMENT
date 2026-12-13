@@ -1901,21 +1901,7 @@ NOTIFY pgrst, 'reload schema';`;
             </div>
 
             <div className="flex flex-wrap gap-2.5">
-              <button
-                onClick={handlePushCurrentData}
-                disabled={isSyncing || !healthResult?.connected || isDefaultMockSeasonalWorkerList(seasonalWorkers)}
-                title={
-                  isDefaultMockSeasonalWorkerList(seasonalWorkers)
-                    ? 'Đã khóa nút đẩy để tránh ghi đè 12 công nhân mẫu lên dữ liệu thật trên Cloud'
-                    : undefined
-                }
-                className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
-              >
-                <UploadCloud className="w-4 h-4" />
-                <span>
-                  Đẩy dữ liệu hiện tại lên Supabase (Toàn bộ 8 bảng: NV, Thời vụ, Tổ đội, Dự án, Lương, Tạm ứng, Chấm công)
-                </span>
-              </button>
+              {/* Đã bỏ nút "Đẩy dữ liệu hiện tại lên Supabase": app tự lưu từng thay đổi, gộp theo từng dòng / từng ngày với Cloud */}
 
               <button
                 onClick={handleLoadFromCloud}

@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import DebouncedSearchInput from './DebouncedSearchInput';
 import {
@@ -723,32 +724,7 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
       {/* Thanh tác vụ: Nút Lưu Data & Thêm Nhân Viên Thời Vụ */}
       <div className="flex flex-wrap items-center justify-end gap-2.5">
         {onSaveData && (
-          <button
-            type="button"
-            onClick={async () => {
-              const ok = await onSaveData();
-              if (ok !== false) {
-                setToastMessage('Đã lưu Data danh sách nhân viên thời vụ thành công!');
-                setTimeout(() => setToastMessage(null), 3500);
-              }
-            }}
-            disabled={isSavingData}
-            className={`px-4 py-2.5 font-black text-xs sm:text-sm rounded-xl shadow-sm flex items-center gap-2 transition cursor-pointer disabled:opacity-60 ${
-              hasUnsavedChanges
-                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            }`}
-            title="Nhấn nút Lưu Data để lưu lại toàn bộ dữ liệu nhân viên thời vụ vừa nhập"
-          >
-            <Save className={`w-4 h-4 stroke-[2.5] ${isSavingData ? 'animate-bounce' : ''}`} />
-            <span>
-              {isSavingData
-                ? 'Đang lưu Data...'
-                : hasUnsavedChanges
-                ? 'Lưu Data (Chưa lưu)'
-                : 'Lưu Data'}
-            </span>
-          </button>
+          <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData ? 'syncing' : undefined} />
         )}
 
         <button

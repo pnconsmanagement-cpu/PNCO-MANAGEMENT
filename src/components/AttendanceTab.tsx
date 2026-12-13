@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import DebouncedSearchInput from './DebouncedSearchInput';
 import { getYearOptions } from '../utils/payrollCalculator';
@@ -1442,36 +1443,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
         {/* Nút Lưu Data thủ công cho Bản Chấm Công */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              const saveFn = onSaveData || onManualSync;
-              if (saveFn) {
-                await saveFn();
-              }
-              setToastMessage(
-                `Đã lưu Data chấm công Tháng ${currentMonth}/${currentYear} thành công!`
-              );
-            }}
-            disabled={cloudSyncStatus === 'syncing'}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-black shadow-2xs transition cursor-pointer disabled:opacity-60 ${
-              cloudSyncStatus === 'syncing'
-                ? 'bg-amber-600 text-white'
-                : hasUnsavedChanges
-                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            }`}
-            title="Nhấn nút Lưu Data để lưu toàn bộ dữ liệu chấm công vừa nhập"
-          >
-            <Save className={`w-3.5 h-3.5 ${cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''}`} />
-            <span>
-              {cloudSyncStatus === 'syncing'
-                ? 'Đang lưu Data...'
-                : hasUnsavedChanges
-                ? 'Lưu Data (Chưa lưu)'
-                : 'Lưu Data'}
-            </span>
-          </button>
+          <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
 
           {!isSupabaseConfigured() && onOpenSupabaseModal && (
             <button

@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React, { useState, useEffect } from 'react';
 import {
   FileText,
@@ -629,32 +630,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-[10px] text-slate-300 leading-tight">
               {cloudSyncStatus === 'syncing'
                 ? 'Đang lưu Data...'
+                : cloudSyncStatus === 'error' && hasUnsavedChanges
+                ? 'Chưa lưu được lên Cloud • app tự thử lại'
                 : hasUnsavedChanges
-                ? 'Có dữ liệu mới chưa lưu • Nhấn Lưu Data!'
-                : cloudSyncStatus === 'error'
-                ? 'Có lỗi lưu Cloud • Bấm để kiểm tra'
-                : 'Chế độ thủ công • Nhấn nút Lưu Data để lưu'}
+                ? 'Đang tự lưu thay đổi mới...'
+                : 'Tự động lưu • nhập xong là lưu, không cần bấm nút'}
             </p>
             {onSaveData && (
-              <button
-                type="button"
-                onClick={onSaveData}
-                disabled={cloudSyncStatus === 'syncing'}
-                className={`w-full py-1.5 px-2 rounded text-xs font-black transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60 ${
-                  hasUnsavedChanges
-                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                }`}
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>
-                  {cloudSyncStatus === 'syncing'
-                    ? 'Đang lưu Data...'
-                    : hasUnsavedChanges
-                    ? 'Lưu Data (Chưa lưu)'
-                    : 'Lưu Data'}
-                </span>
-              </button>
+              <AutoSaveBadge dark className="w-full justify-center" hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
             )}
             {onOpenSupabaseModal && (
               <button

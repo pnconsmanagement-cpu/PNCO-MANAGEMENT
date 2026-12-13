@@ -1327,6 +1327,8 @@ export default function App() {
   const isSyncingRef = useRef(false);
   const manualSyncInFlightRef = useRef<Promise<boolean> | null>(null);
   const manualSyncQueuedRef = useRef<boolean>(false);
+  const autoSaveRunningRef = useRef<boolean>(false);
+  const autoSaveRetryAtRef = useRef<number>(0);
   const activeSyncCountRef = useRef<number>(0);
   const isReloadingFromCloudRef = useRef(false);
   const lastWriteCompletedAtRef = useRef<number>(0);
@@ -2715,13 +2717,15 @@ export default function App() {
                 `✓ Đã tự động khôi phục ${recovered.length} công nhân thật (từ ${scan.sourceCounts.payrollRecords} dòng bảng lương, ${scan.sourceCounts.attendanceRecords} bản chấm công & ${scan.sourceCounts.salaryAdvances} phiếu ứng trên Supabase) và đồng bộ lại an toàn lên Cloud!`
               );
             } else {
+              markUnsaved();
               setRecoveryBannerMsg(
-                `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. Hãy nhấn nút "Lưu Data" để lưu vĩnh viễn lên Supabase Cloud!`
+                `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. App sẽ tự lưu lên Supabase Cloud.`
               );
             }
           } else {
+            markUnsaved();
             setRecoveryBannerMsg(
-              `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. Hãy nhấn nút "Lưu Data" để lưu lên Cloud!`
+              `✓ Đã khôi phục ${recovered.length} công nhân thật lên màn hình. App sẽ tự lưu lên Cloud.`
             );
           }
         }
@@ -3946,14 +3950,16 @@ export default function App() {
       endSyncTask('synced');
       const nowTime = getLastSyncedTime() || getServerLastSyncedTime() || new Date().toLocaleTimeString('vi-VN');
       setLastSyncedText(nowTime);
-      setSaveToastMessage(
-        isSupabaseConfigured()
-          ? `✓ Đã lưu & đồng bộ ${finalSavedEmps.length} NV + ${finalSavedSeas.length} thợ lên Supabase Cloud lúc ${nowTime}!`
-          : `✓ Đã lưu Data thành công lúc ${nowTime}!`
-      );
-      setTimeout(() => {
-        setSaveToastMessage((prev) => (prev?.includes(nowTime) ? null : prev));
-      }, 4500);
+      if (!autoSaveRunningRef.current) {
+        setSaveToastMessage(
+          isSupabaseConfigured()
+            ? `✓ Đã lưu & đồng bộ ${finalSavedEmps.length} NV + ${finalSavedSeas.length} thợ lên Supabase Cloud lúc ${nowTime}!`
+            : `✓ Đã lưu Data thành công lúc ${nowTime}!`
+        );
+        setTimeout(() => {
+          setSaveToastMessage((prev) => (prev?.includes(nowTime) ? null : prev));
+        }, 4500);
+      }
       return true;
     } catch (err: any) {
       if (seaPending.ids.length > 0) pendingDeletedSeaRef.current.ids.push(...seaPending.ids);
@@ -3963,7 +3969,7 @@ export default function App() {
       setHasUnsavedChanges(true);
       endSyncTask('error');
       setSaveToastMessage(
-        `CHƯA LƯU ĐƯỢC lên Supabase Cloud: ${err?.message || String(err) || 'Kiểm tra mạng'}. Dữ liệu vẫn còn trên máy này — vui lòng bấm "Lưu Data" lại.`
+        `CHƯA LƯU ĐƯỢC lên Supabase Cloud: ${err?.message || String(err) || 'Kiểm tra mạng'}. Dữ liệu vẫn còn trên máy này — app sẽ tự thử lưu lại.`
       );
       setTimeout(() => setSaveToastMessage(null), 7000);
       return false;
@@ -3995,6 +4001,37 @@ export default function App() {
 
     return lastOk;
   };
+
+  const handleManualForceSyncRef = useRef(handleManualForceSync);
+  handleManualForceSyncRef.current = handleManualForceSync;
+
+  // TỰ ĐỘNG LƯU: không còn nút "Lưu Data". Mỗi khi có thay đổi, chờ người dùng ngừng gõ ~1,5 giây rồi tự lưu.
+  // Dùng đúng đường lưu cũ (chỉ ghi những dòng có sửa, gộp theo từng ngày với Cloud), nên không ghi đè dữ liệu máy khác.
+  // Lỗi mạng -> tự thử lại sau 15 giây; dữ liệu vẫn nằm trên máy này cho tới khi lưu được.
+  useEffect(() => {
+    const AUTO_SAVE_IDLE_MS = 1500;
+    const AUTO_SAVE_RETRY_MS = 15000;
+    const timer = setInterval(() => {
+      if (!hasUnsavedChangesRef.current) return;
+      if (manualSyncInFlightRef.current || autoSaveRunningRef.current) return;
+      if (Object.keys(singleWorkerSyncTimersRef.current).length > 0) return; // tự lưu 1 người đang chờ chạy
+      const now = Date.now();
+      if (now - lastLocalEditAtRef.current < AUTO_SAVE_IDLE_MS) return;
+      if (now < autoSaveRetryAtRef.current) return;
+      autoSaveRunningRef.current = true;
+      void handleManualForceSyncRef.current()
+        .then((ok) => {
+          autoSaveRetryAtRef.current = ok ? 0 : Date.now() + AUTO_SAVE_RETRY_MS;
+        })
+        .catch(() => {
+          autoSaveRetryAtRef.current = Date.now() + AUTO_SAVE_RETRY_MS;
+        })
+        .finally(() => {
+          autoSaveRunningRef.current = false;
+        });
+    }, 700);
+    return () => clearInterval(timer);
+  }, []);
 
   // Chuyển đổi Tháng/Năm đồng bộ toàn diện cho Bản Chấm Công và Bản Lương (CHỈ ĐỔI KỲ ĐANG XEM, KHÔNG GÂY AUTO-SAVE)
   const handleChangeMonthYear = (newMonth: number, newYear: number) => {
@@ -5417,27 +5454,6 @@ export default function App() {
             className="ml-1 text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Thanh nhắc nhở nổi khi có dữ liệu mới nhập chưa nhấn Lưu Data */}
-      {hasUnsavedChanges && (
-        <div className="bg-amber-100 border-b border-amber-300 px-3 sm:px-6 py-1.5 flex items-center justify-between gap-3 text-xs text-amber-950 no-print">
-          <div className="flex items-center gap-2 font-bold">
-            <span className="w-2 h-2 rounded-full bg-amber-600 animate-ping shrink-0" />
-            <span>
-              Bạn vừa nhập hoặc chỉnh sửa dữ liệu. Vui lòng nhấn nút <strong>"Lưu Data"</strong> để lưu chính thức!
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={handleManualForceSync}
-            disabled={cloudSyncStatus === 'syncing'}
-            className="px-3 py-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer transition shrink-0 disabled:opacity-60"
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>{cloudSyncStatus === 'syncing' ? 'Đang lưu Data...' : 'Lưu Data ngay'}</span>
           </button>
         </div>
       )}
