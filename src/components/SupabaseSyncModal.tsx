@@ -49,6 +49,9 @@ import {
   loadRecentDataHistory,
   restoreDataHistoryEntry,
   DataHistoryEntry,
+  scanLostAttendanceDays,
+  restoreLostAttendanceDays,
+  LostAttendanceWorker,
   ConnectionHealth,
   FullSyncResult,
 } from '../services/supabaseService';
@@ -248,6 +251,87 @@ export const SupabaseSyncModal: React.FC<SupabaseSyncModalProps> = ({
       await handleLoadHistory();
     } finally {
       setRestoringHistoryId(null);
+    }
+  };
+
+  // ===== Tìm & khôi phục ngày công bị mất =====
+  const [lostScanMonth, setLostScanMonth] = useState<number>(config.month || new Date().getMonth() + 1);
+  const [lostScanYear, setLostScanYear] = useState<number>(config.year || new Date().getFullYear());
+  const [lostWorkers, setLostWorkers] = useState<LostAttendanceWorker[] | null>(null);
+  const [lostSelected, setLostSelected] = useState<Record<string, boolean>>({});
+  const [lostMsg, setLostMsg] = useState<string | null>(null);
+  const [isLostBusy, setIsLostBusy] = useState(false);
+  const lostKey = (w: LostAttendanceWorker, day: number) => `${w.workerCode}_${w.year}_${w.month}_${day}`;
+  const fmtLostDate = (w: LostAttendanceWorker, day: number) =>
+    `${String(day).padStart(2, '0')}/${String(w.month).padStart(2, '0')}`;
+
+  const handleScanLostDays = async () => {
+    setIsLostBusy(true);
+    setLostMsg('Đang so sánh chấm công hiện tại với lịch sử đã lưu...');
+    setLostWorkers(null);
+    try {
+      // Quét cả tháng trước để bắt được ngày giáp hạt của tuần vắt tháng (vd: 30/11 trong Tuần 1 tháng 12)
+      const prevM = lostScanMonth === 1 ? 12 : lostScanMonth - 1;
+      const prevY = lostScanMonth === 1 ? lostScanYear - 1 : lostScanYear;
+      const res = await scanLostAttendanceDays([
+        { month: prevM, year: prevY },
+        { month: lostScanMonth, year: lostScanYear },
+      ]);
+      if (!res.success) {
+        setLostMsg(
+          res.missingTable
+            ? 'Chưa bật lịch sử thay đổi trên Supabase nên không tìm lại được ngày đã mất. Hãy chạy supabase_history.sql (xem mục Lịch sử bên trên) để từ nay về sau luôn khôi phục được.'
+            : `Lỗi khi quét: ${res.error}`
+        );
+        return;
+      }
+      const sel: Record<string, boolean> = {};
+      res.workers.forEach((w) => w.lostDays.forEach((d) => (sel[lostKey(w, d.day)] = true)));
+      setLostSelected(sel);
+      setLostWorkers(res.workers);
+      setLostMsg(
+        res.workers.length === 0
+          ? `✓ Không thấy ngày công nào bị mất trong tháng ${prevM}/${prevY} và ${lostScanMonth}/${lostScanYear}.`
+          : `Tìm thấy ${res.workers.length} người có ngày công từng được lưu nhưng nay không còn. Kiểm tra lại, bỏ chọn ngày nào bạn đã cố ý xóa, rồi bấm Khôi phục.`
+      );
+    } finally {
+      setIsLostBusy(false);
+    }
+  };
+
+  const handleRestoreLostDays = async () => {
+    if (!lostWorkers) return;
+    const items = lostWorkers
+      .map((w) => ({
+        workerCode: w.workerCode,
+        workerName: w.workerName,
+        workerType: w.workerType,
+        month: w.month,
+        year: w.year,
+        days: w.lostDays.filter((d) => lostSelected[lostKey(w, d.day)]),
+      }))
+      .filter((it) => it.days.length > 0);
+    const totalDays = items.reduce((s, it) => s + it.days.length, 0);
+    if (totalDays === 0) {
+      setLostMsg('Chưa chọn ngày nào để khôi phục.');
+      return;
+    }
+    if (!window.confirm(`Đưa lại ${totalDays} ngày công cho ${items.length} người lên Cloud?\n\nChỉ thêm lại những ngày đang trống, không sửa ngày nào đang có.`)) {
+      return;
+    }
+    setIsLostBusy(true);
+    try {
+      const res = await restoreLostAttendanceDays(items);
+      if (!res.success) {
+        setLostMsg(`Lỗi khôi phục: ${res.error}`);
+        return;
+      }
+      setLostMsg(`✓ Đã khôi phục ${res.restoredDays} ngày công. Đang tải lại dữ liệu từ Cloud...`);
+      setLostWorkers(null);
+      await handleLoadFromCloud();
+      setLostMsg(`✓ Đã khôi phục ${res.restoredDays} ngày công và tải lại dữ liệu. Mở Bản Lương để kiểm tra lại.`);
+    } finally {
+      setIsLostBusy(false);
     }
   };
 
@@ -1335,6 +1419,96 @@ NOTIFY pgrst, 'reload schema';`;
             </div>
           )}
 
+          {/* TÌM & KHÔI PHỤC NGÀY CÔNG BỊ MẤT */}
+          {isSupabaseConfigured() && (
+            <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-xl space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-amber-950 text-xs flex items-center gap-1.5">
+                    <RefreshCw className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Tìm ngày công bị mất & khôi phục</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    So sánh chấm công hiện tại với lịch sử đã lưu, liệt kê những ngày từng có công / tăng ca nhưng nay biến mất (quét cả tháng trước cho tuần vắt tháng).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={lostScanMonth}
+                    onChange={(e) => setLostScanMonth(Number(e.target.value))}
+                    className="px-2 py-1.5 border border-amber-300 rounded-lg text-xs bg-white"
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                      <option key={m} value={m}>
+                        Tháng {m}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    value={lostScanYear}
+                    onChange={(e) => setLostScanYear(Number(e.target.value) || lostScanYear)}
+                    className="w-20 px-2 py-1.5 border border-amber-300 rounded-lg text-xs bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={isLostBusy}
+                    onClick={handleScanLostDays}
+                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLostBusy ? 'animate-spin' : ''}`} />
+                    <span>Tìm ngày công bị mất</span>
+                  </button>
+                </div>
+              </div>
+              {lostMsg && (
+                <div className="p-2.5 bg-white border border-amber-300 text-amber-950 rounded-lg text-xs font-semibold">
+                  {lostMsg}
+                </div>
+              )}
+              {lostWorkers && lostWorkers.length > 0 && (
+                <div className="bg-white border border-amber-200 rounded-lg">
+                  <div className="max-h-72 overflow-y-auto divide-y divide-amber-50">
+                    {lostWorkers.map((w) => (
+                      <div key={`${w.workerCode}_${w.year}_${w.month}`} className="px-2.5 py-2 text-[11px]">
+                        <div className="font-bold text-slate-800">
+                          {w.workerName} ({w.workerCode}) • T{w.month}/{w.year} • hiện còn {w.currentWorkDays} công, {w.currentOtHours}h OT
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1">
+                          {w.lostDays.map((d) => (
+                            <label key={d.day} className="flex items-center gap-1 cursor-pointer text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(lostSelected[lostKey(w, d.day)])}
+                                onChange={(e) =>
+                                  setLostSelected((prev) => ({ ...prev, [lostKey(w, d.day)]: e.target.checked }))
+                                }
+                              />
+                              <span>
+                                {fmtLostDate(w, d.day)}: {d.workUnits > 0 ? `${d.workUnits} công` : '0 công'}
+                                {d.otHours > 0 ? ` +${d.otHours}h OT` : ''}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end px-2.5 py-2 border-t border-amber-100">
+                    <button
+                      type="button"
+                      disabled={isLostBusy}
+                      onClick={handleRestoreLostDays}
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Khôi phục các ngày đã chọn
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Form Nhập Thông Tin Kết Nối */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
             <div className="flex items-center justify-between">
@@ -1727,21 +1901,7 @@ NOTIFY pgrst, 'reload schema';`;
             </div>
 
             <div className="flex flex-wrap gap-2.5">
-              <button
-                onClick={handlePushCurrentData}
-                disabled={isSyncing || !healthResult?.connected || isDefaultMockSeasonalWorkerList(seasonalWorkers)}
-                title={
-                  isDefaultMockSeasonalWorkerList(seasonalWorkers)
-                    ? 'Đã khóa nút đẩy để tránh ghi đè 12 công nhân mẫu lên dữ liệu thật trên Cloud'
-                    : undefined
-                }
-                className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
-              >
-                <UploadCloud className="w-4 h-4" />
-                <span>
-                  Đẩy dữ liệu hiện tại lên Supabase (Toàn bộ 8 bảng: NV, Thời vụ, Tổ đội, Dự án, Lương, Tạm ứng, Chấm công)
-                </span>
-              </button>
+              {/* Đã bỏ nút "Đẩy dữ liệu hiện tại lên Supabase": app tự lưu từng thay đổi, gộp theo từng dòng / từng ngày với Cloud */}
 
               <button
                 onClick={handleLoadFromCloud}

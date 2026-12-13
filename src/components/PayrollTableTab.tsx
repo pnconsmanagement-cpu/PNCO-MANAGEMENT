@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React, { useState, useMemo, useEffect } from 'react';
 import { loadXLSX } from '../utils/lazyLibs';
 import {
@@ -2151,26 +2152,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleSavePayrollTable}
-                  disabled={isSavingPayroll || cloudSyncStatus === 'syncing'}
-                  className={`px-3.5 py-1.5 disabled:opacity-60 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
-                    hasUnsavedChanges
-                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  }`}
-                  title="Nhấn nút Lưu Data để lưu toàn bộ Bản Lương vừa nhập và đẩy lên Supabase Cloud"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>
-                    {isSavingPayroll || cloudSyncStatus === 'syncing'
-                      ? 'Đang lưu Data...'
-                      : hasUnsavedChanges
-                      ? 'Lưu Data (Chưa lưu)'
-                      : 'Lưu Data'}
-                  </span>
-                </button>
+                <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
 
                 {supabaseReady ? (
                   <>
@@ -2850,26 +2832,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
             )}
 
             {onSavePayrollToCloud && (
-              <button
-                type="button"
-                onClick={handleSavePayrollTable}
-                disabled={isSavingPayroll || cloudSyncStatus === 'syncing'}
-                className={`px-3 py-1 rounded text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 ${
-                  hasUnsavedChanges
-                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                }`}
-                title="Nhấn nút Lưu Data để lưu toàn bộ thông tin Bản Lương vừa nhập và đồng bộ Cloud"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>
-                  {isSavingPayroll || cloudSyncStatus === 'syncing'
-                    ? 'Đang lưu Data...'
-                    : hasUnsavedChanges
-                    ? 'Lưu Data (Chưa lưu)'
-                    : 'Lưu Data'}
-                </span>
-              </button>
+              <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
             )}
 
             {supabaseReady ? (

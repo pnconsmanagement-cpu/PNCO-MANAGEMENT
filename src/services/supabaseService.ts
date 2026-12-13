@@ -3694,19 +3694,27 @@ export const syncAttendanceRecordsToSupabase = async (
   if (records.length === 0) return { success: true, count: 0, message: 'Danh sách chấm công rỗng.' };
 
   try {
+    // Đọc bản đang có trên Cloud (kèm chi tiết từng ngày) để GỘP theo từng ngày thay vì ghi đè.
+    // Trước đây hàm này ghi thẳng bản của máy đang bấm lên Cloud -> máy nào có bản cũ (thiếu vài ngày)
+    // bấm "Đẩy dữ liệu hiện tại lên Supabase" là làm mất các ngày máy khác vừa chấm.
     const existingAttMap = new Map<string, string>();
-    try {
-      const { data: exAtt } = await client
-        .from('attendance_records')
-        .select('id, worker_code, month, year');
-      if (exAtt && Array.isArray(exAtt)) {
-        exAtt.forEach((r: any) => {
-          if (r.worker_code && r.year && r.month) {
-            existingAttMap.set(`${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`, String(r.id));
-          }
-        });
+    const existingAttRowByKey = new Map<string, any>();
+    const exAtt = await fetchAllRowsStrict(
+      client,
+      'attendance_records',
+      'id, worker_code, month, year, attendance_data, total_work_days, total_ot_hours, updated_at'
+    ).catch((err: any) => {
+      throw new Error(`Không đọc được chấm công hiện có trên Cloud nên chưa ghi (${err?.message || err}).`);
+    });
+    exAtt.forEach((r: any) => {
+      if (r.worker_code && r.year && r.month) {
+        const k = `${String(r.worker_code).trim()}_${Number(r.year)}_${Number(r.month)}`;
+        if (!existingAttMap.has(k)) {
+          existingAttMap.set(k, String(r.id));
+          existingAttRowByKey.set(k, r);
+        }
       }
-    } catch {}
+    });
 
     const payload = records.map((r) => {
       const workerCode = String(r.workerCode || '').trim();
@@ -3714,6 +3722,25 @@ export const syncAttendanceRecordsToSupabase = async (
       const yNum = Number(r.year);
       const mapKey = `${workerCode}_${yNum}_${mNum}`;
       const canonicalId = existingAttMap.get(mapKey) || String(r.id);
+      const cloudRow = existingAttRowByKey.get(mapKey);
+      let attendanceData: any = r.attendanceData || {};
+      let totalWorkDays = Number(r.totalWorkDays || 0);
+      let totalOtHours = Number(r.totalOtHours || 0);
+      if (cloudRow && isValidDailyAttendanceMap(cloudRow.attendance_data)) {
+        const merged = mergeDailyAttendanceRecordsSafe(
+          {
+            days: cloudRow.attendance_data,
+            totalWorkDays: Number(cloudRow.total_work_days || 0),
+            totalOtHours: Number(cloudRow.total_ot_hours || 0),
+            lastSubmittedAt: cloudRow.updated_at,
+          },
+          { days: attendanceData, totalWorkDays, totalOtHours },
+          { isTargetSaveMonth: false, preferLocalOnTie: false }
+        ).record;
+        attendanceData = merged?.days || attendanceData;
+        totalWorkDays = Number(merged?.totalWorkDays ?? totalWorkDays);
+        totalOtHours = Number(merged?.totalOtHours ?? totalOtHours);
+      }
       return {
         id: canonicalId,
         worker_type: String(r.workerType || 'PERMANENT'),
@@ -3723,9 +3750,9 @@ export const syncAttendanceRecordsToSupabase = async (
         month: mNum,
         year: yNum,
         period_key: String(r.periodKey || `${mNum < 10 ? '0' + mNum : mNum}/${yNum}`),
-        total_work_days: Number(r.totalWorkDays || 0),
-        total_ot_hours: Number(r.totalOtHours || 0),
-        attendance_data: r.attendanceData || {},
+        total_work_days: totalWorkDays,
+        total_ot_hours: totalOtHours,
+        attendance_data: attendanceData,
         updated_at: new Date().toISOString(),
       };
     });
@@ -5890,4 +5917,250 @@ export const restoreDataHistoryEntry = async (
   if (error) return { success: false, error: error.message };
   notifyCloudSyncInstant([entry.table_name], false);
   return { success: true };
+};
+
+// =====================================================================
+// TÌM & KHÔI PHỤC NGÀY CÔNG BỊ MẤT (so bản hiện tại với lịch sử data_history)
+// =====================================================================
+
+export interface LostAttendanceDay {
+  day: number;
+  detail: Record<string, any>;
+  workUnits: number;
+  otHours: number;
+  savedAt: string; // thời điểm bản lịch sử còn ngày này
+}
+
+export interface LostAttendanceWorker {
+  workerCode: string;
+  workerName: string;
+  workerType: string;
+  month: number;
+  year: number;
+  currentWorkDays: number;
+  currentOtHours: number;
+  lostDays: LostAttendanceDay[];
+}
+
+const hasRealAttendanceValue = (det: any): boolean =>
+  Boolean(
+    det &&
+      typeof det === 'object' &&
+      (Number(det.workUnits || 0) > 0 || Number(det.otHours || 0) > 0 || det.statusType)
+  );
+
+const attendanceDetailValue = (det: any): { workUnits: number; otHours: number } => {
+  const status = det?.statusType;
+  const noWork = status === 'ABSENT' || status === 'LEAVE' || status === 'OT_ONLY';
+  const workUnits = noWork
+    ? 0
+    : status === 'LATE' && !(Number(det?.workUnits || 0) > 0)
+    ? 1
+    : Number(det?.workUnits || 0);
+  const otHours = status === 'ABSENT' || status === 'LEAVE' ? 0 : Number(det?.otHours || 0);
+  return { workUnits, otHours };
+};
+
+/**
+ * So sánh chấm công HIỆN TẠI trên Cloud (attendance_records + worker_data của thợ thời vụ)
+ * với MỌI phiên bản cũ đã lưu trong data_history, để tìm những ngày từng có công / tăng ca
+ * nhưng nay đã biến mất. Chỉ ĐỌC, không ghi gì.
+ * Cần đã chạy supabase_history.sql (bảng data_history) trước khi xảy ra mất dữ liệu.
+ */
+export const scanLostAttendanceDays = async (
+  months: { month: number; year: number }[]
+): Promise<{ success: boolean; workers: LostAttendanceWorker[]; error?: string; missingTable?: boolean }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, workers: [], error: 'Chưa cấu hình Supabase.' };
+
+  const out: LostAttendanceWorker[] = [];
+  try {
+    // Bản hiện tại của thợ thời vụ (worker_data.monthlyAttendance) — chỉ đọc mã + chấm công
+    const { data: seaRows, error: seaErr } = await client
+      .from('seasonal_workers')
+      .select('code, worker_data');
+    if (seaErr) return { success: false, workers: [], error: seaErr.message };
+    const seaByCode = new Map<string, any>();
+    (seaRows || []).forEach((r: any) => {
+      if (r?.code) seaByCode.set(String(r.code).trim(), r.worker_data || {});
+    });
+
+    for (const { month, year } of months) {
+      const mKey = `${year}-${String(month).padStart(2, '0')}`;
+
+      const { data: curRows, error: curErr } = await client
+        .from('attendance_records')
+        .select('id, worker_code, worker_name, worker_type, attendance_data')
+        .eq('month', month)
+        .eq('year', year);
+      if (curErr) return { success: false, workers: [], error: curErr.message };
+
+      // Lịch sử của bảng chấm công trong đúng tháng này
+      const histRows: any[] = [];
+      for (let page = 0; page < 50; page++) {
+        const from = page * 1000;
+        const { data, error } = await client
+          .from('data_history')
+          .select('id, row_id, operation, old_data, changed_at')
+          .eq('table_name', 'attendance_records')
+          .eq('old_data->>month', String(month))
+          .eq('old_data->>year', String(year))
+          .order('changed_at', { ascending: true })
+          .range(from, from + 999);
+        if (error) {
+          const missing = /data_history|does not exist|schema cache/i.test(error.message || '');
+          return { success: false, workers: [], error: error.message, missingTable: missing };
+        }
+        if (!Array.isArray(data) || data.length === 0) break;
+        histRows.push(...data);
+        if (data.length < 1000) break;
+      }
+
+      // Ngày hiện có (gộp attendance_records + worker_data)
+      const currentByCode = new Map<string, { name: string; type: string; days: Record<number, any> }>();
+      (curRows || []).forEach((r: any) => {
+        const code = String(r.worker_code || '').trim();
+        if (!code) return;
+        const entry = currentByCode.get(code) || {
+          name: String(r.worker_name || ''),
+          type: String(r.worker_type || ''),
+          days: {},
+        };
+        Object.entries(r.attendance_data || {}).forEach(([k, det]) => {
+          const d = Number(k);
+          if (Number.isInteger(d) && d >= 1 && d <= 31 && hasRealAttendanceValue(det)) entry.days[d] = det;
+        });
+        currentByCode.set(code, entry);
+      });
+      seaByCode.forEach((wd, code) => {
+        const rec = wd?.monthlyAttendance?.[mKey];
+        if (!rec?.days) return;
+        const entry = currentByCode.get(code) || {
+          name: String(wd?.fullName || ''),
+          type: 'SEASONAL',
+          days: {},
+        };
+        Object.entries(rec.days).forEach(([k, det]) => {
+          const d = Number(k);
+          if (Number.isInteger(d) && d >= 1 && d <= 31 && hasRealAttendanceValue(det) && !entry.days[d]) {
+            entry.days[d] = det;
+          }
+        });
+        currentByCode.set(code, entry);
+      });
+
+      // Ngày từng có trong lịch sử (giữ bản MỚI NHẤT của từng ngày)
+      const historicByCode = new Map<
+        string,
+        { name: string; type: string; days: Map<number, { det: any; at: string }> }
+      >();
+      histRows.forEach((h: any) => {
+        const od = h.old_data || {};
+        const code = String(od.worker_code || '').trim();
+        if (!code) return;
+        const entry = historicByCode.get(code) || {
+          name: String(od.worker_name || ''),
+          type: String(od.worker_type || ''),
+          days: new Map(),
+        };
+        Object.entries(od.attendance_data || {}).forEach(([k, det]) => {
+          const d = Number(k);
+          if (!Number.isInteger(d) || d < 1 || d > 31) return;
+          const v = attendanceDetailValue(det);
+          if (v.workUnits > 0 || v.otHours > 0) entry.days.set(d, { det, at: String(h.changed_at) });
+        });
+        historicByCode.set(code, entry);
+      });
+
+      historicByCode.forEach((hist, code) => {
+        const cur = currentByCode.get(code);
+        const lostDays: LostAttendanceDay[] = [];
+        hist.days.forEach(({ det, at }, d) => {
+          if (cur && cur.days[d]) return; // ngày vẫn còn (có thể đã được sửa) -> không đụng tới
+          const v = attendanceDetailValue(det);
+          lostDays.push({ day: d, detail: det, workUnits: v.workUnits, otHours: v.otHours, savedAt: at });
+        });
+        if (lostDays.length === 0) return;
+        lostDays.sort((a, b) => a.day - b.day);
+        let curWork = 0;
+        let curOt = 0;
+        Object.values(cur?.days || {}).forEach((det) => {
+          const v = attendanceDetailValue(det);
+          curWork += v.workUnits;
+          curOt += v.otHours;
+        });
+        out.push({
+          workerCode: code,
+          workerName: cur?.name || hist.name,
+          workerType: cur?.type || hist.type || 'SEASONAL',
+          month,
+          year,
+          currentWorkDays: Math.round(curWork * 10) / 10,
+          currentOtHours: Math.round(curOt * 10) / 10,
+          lostDays,
+        });
+      });
+    }
+
+    out.sort((a, b) => a.year - b.year || a.month - b.month || a.workerCode.localeCompare(b.workerCode));
+    return { success: true, workers: out };
+  } catch (e: any) {
+    return { success: false, workers: [], error: e?.message || String(e) };
+  }
+};
+
+/**
+ * Đưa các ngày công bị mất trở lại bảng attendance_records.
+ * CHỈ THÊM những ngày đang trống, không sửa / xóa bất kỳ ngày nào đang có.
+ * Các máy khác khi tải về sẽ gộp theo từng ngày nên ngày khôi phục được giữ lại.
+ */
+export const restoreLostAttendanceDays = async (
+  items: { workerCode: string; workerName: string; workerType: string; month: number; year: number; days: LostAttendanceDay[] }[]
+): Promise<{ success: boolean; restoredDays: number; error?: string }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, restoredDays: 0, error: 'Chưa cấu hình Supabase.' };
+  let restoredDays = 0;
+  try {
+    for (const it of items) {
+      if (!it.days.length) continue;
+      const { data: rows, error } = await client
+        .from('attendance_records')
+        .select('*')
+        .eq('worker_code', it.workerCode)
+        .eq('month', it.month)
+        .eq('year', it.year);
+      if (error) return { success: false, restoredDays, error: error.message };
+      const existing = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+      const stamp = new Date().toISOString();
+      const days: Record<string, any> = { ...(existing?.attendance_data || {}) };
+      it.days.forEach((ld) => {
+        if (hasRealAttendanceValue(days[ld.day]) || hasRealAttendanceValue(days[String(ld.day)])) return;
+        days[String(ld.day)] = { ...ld.detail, day: ld.day, updatedAt: stamp };
+        restoredDays += 1;
+      });
+      const totals = recomputeMonthlyTotalsFromDaysMap(days);
+      const mStr = String(it.month).padStart(2, '0');
+      const row = {
+        ...(existing || {}),
+        id: existing?.id || `ATT-${it.workerCode}_${it.year}_${it.month}`,
+        worker_type: existing?.worker_type || it.workerType || 'SEASONAL',
+        worker_code: it.workerCode,
+        worker_name: existing?.worker_name || it.workerName,
+        project_code: existing?.project_code || '',
+        month: it.month,
+        year: it.year,
+        period_key: existing?.period_key || `${mStr}/${it.year}`,
+        attendance_data: totals.days,
+        total_work_days: totals.totalWorkDays,
+        total_ot_hours: totals.totalOtHours,
+        updated_at: stamp,
+      };
+      const ok = await upsertAttendanceRecordsSafe(client, [row]);
+      if (!ok) return { success: false, restoredDays, error: `Không ghi được chấm công của ${it.workerCode}.` };
+    }
+    notifyCloudSyncInstant(['attendance_records', 'seasonal_workers'], false);
+    return { success: true, restoredDays };
+  } catch (e: any) {
+    return { success: false, restoredDays, error: e?.message || String(e) };
+  }
 };

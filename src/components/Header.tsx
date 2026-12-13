@@ -1,3 +1,4 @@
+import { AutoSaveBadge } from './AutoSaveBadge';
 import React from 'react';
 import { Upload, Download, Building2, Calendar, Zap, Settings, Menu, Database, Save, RefreshCw } from 'lucide-react';
 import { CompanyConfig } from '../types';
@@ -88,41 +89,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Nút LƯU DATA thủ công chính thức */}
           {triggerSaveData && (
-            <button
-              id="btn-header-save-data"
-              type="button"
-              onClick={triggerSaveData}
-              disabled={cloudSyncStatus === 'syncing'}
-              className={`px-3 sm:px-3.5 py-1.5 rounded text-xs font-black flex items-center gap-1.5 transition shadow-sm cursor-pointer whitespace-nowrap border disabled:opacity-60 ${
-                cloudSyncStatus === 'syncing'
-                  ? 'bg-amber-600 text-white border-amber-300'
-                  : hasUnsavedChanges
-                  ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-200 ring-2 ring-amber-300/60 shadow-md'
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400'
-              }`}
-              title={
-                hasUnsavedChanges
-                  ? 'Có dữ liệu mới nhập chưa lưu — Nhấn để Lưu Data ngay!'
-                  : lastSyncedText
-                  ? `Nhấn để Lưu Data (Lần lưu cuối: ${lastSyncedText})`
-                  : 'Nhấn để Lưu Data'
-              }
-            >
-              <Save className={`w-3.5 h-3.5 ${cloudSyncStatus === 'syncing' ? 'animate-bounce' : ''}`} />
-              <span className="hidden sm:inline">
-                {cloudSyncStatus === 'syncing'
-                  ? 'Đang lưu Data...'
-                  : hasUnsavedChanges
-                  ? 'Lưu Data (Chưa lưu)'
-                  : 'Lưu Data'}
-              </span>
-              <span className="sm:hidden">
-                {cloudSyncStatus === 'syncing' ? 'Đang lưu...' : hasUnsavedChanges ? 'Lưu Data*' : 'Lưu Data'}
-              </span>
-              {hasUnsavedChanges && cloudSyncStatus !== 'syncing' && (
-                <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
-              )}
-            </button>
+            <AutoSaveBadge dark hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
           )}
 
           {/* Zalo OA Buttons */}
