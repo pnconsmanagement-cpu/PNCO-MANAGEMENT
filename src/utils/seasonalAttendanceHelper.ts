@@ -224,11 +224,9 @@ export function updateWorkerMonthlyAttendance(
     const rawOt = Number(d.otHours || 0);
     const mult = Number(d.otMultiplier || 1.5) > 0 ? Number(d.otMultiplier || 1.5) : 1.5;
 
-    // Nếu là Chủ Nhật có giờ tăng ca mà trước đó bị chọn nhầm ABSENT -> chuẩn hóa sang OT_ONLY (0 công chính, giữ giờ tăng ca)
-    const dateObj = new Date(year, month - 1, dayNum, 12, 0, 0);
-    const isSunday = dateObj.getDay() === 0;
+    // Ngày có giờ tăng ca mà bị chọn "Vắng" (hay gặp ở Chủ Nhật) -> chuẩn hóa sang OT_ONLY (0 công chính, giữ giờ tăng ca)
     const normalizedStatus =
-      st === 'ABSENT' && isSunday && rawOt > 0 ? 'OT_ONLY' : st;
+      st === 'ABSENT' && rawOt > 0 ? 'OT_ONLY' : st;
 
     const effectiveOt =
       normalizedStatus === 'ABSENT' || normalizedStatus === 'LEAVE' ? 0 : rawOt;
@@ -303,7 +301,7 @@ export function updateWorkerMonthlyAttendance(
             : Number(d.workUnits || 0)
           : 0;
       const otHours =
-        d && st !== 'ABSENT' && st !== 'LEAVE' ? Number(d.otHours || 0) : 0;
+        d && st !== 'LEAVE' ? Number(d.otHours || 0) : 0;
       const otMult = d && Number(d.otMultiplier || 1.5) > 0 ? Number(d.otMultiplier || 1.5) : 1.5;
       pWorkDays += workUnits;
       pOtHours += otHours;
@@ -443,7 +441,7 @@ export function updateWorkerMonthlyAttendance(
                     : 1
                   : Number(d.workUnits || 0)
                 : 0,
-            otHours: st !== 'ABSENT' && st !== 'LEAVE' ? Number(d.otHours || 0) : 0,
+            otHours: st !== 'LEAVE' ? Number(d.otHours || 0) : 0,
             note: d.note,
             shiftType: d.shiftType,
           };

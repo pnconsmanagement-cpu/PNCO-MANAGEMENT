@@ -1800,7 +1800,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                                   ? 1
                                   : Number(dRec.workUnits || 0);
                             }
-                            if (dRec.statusType !== 'ABSENT' && dRec.statusType !== 'LEAVE') {
+                            if (dRec.statusType !== 'LEAVE') {
                               periodOtFromMonthly += Number(dRec.otHours || 0);
                             }
                           }
