@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS public.pncons_zalo_bot_settings (
 ALTER TABLE public.pncons_zalo_bot_settings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.pncons_zalo_bot_settings FROM anon, authenticated;
 INSERT INTO public.pncons_zalo_bot_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+-- Địa chỉ máy chủ Zalo Bot API (Zalo đã chuyển từ bot-api.zapps.me sang bot-api.zaloplatforms.com).
+ALTER TABLE public.pncons_zalo_bot_settings
+  ADD COLUMN IF NOT EXISTS api_base TEXT NOT NULL DEFAULT 'https://bot-api.zaloplatforms.com';
+UPDATE public.pncons_zalo_bot_settings SET api_base = 'https://bot-api.zaloplatforms.com'
+  WHERE id = 1 AND api_base = 'https://bot-api.zapps.me';
 
 -- 2. Gửi 1 tin nhắn văn bản qua Zalo Bot API (bất đồng bộ, không chặn việc lưu).
 CREATE OR REPLACE FUNCTION public.pncons_zalo_send(p_text text, p_chat_id text DEFAULT NULL)
@@ -46,7 +51,7 @@ BEGIN
     RETURN NULL;
   END IF;
   RETURN net.http_post(
-    url := 'https://bot-api.zapps.me/bot' || btrim(s.bot_token) || '/sendMessage',
+    url := rtrim(s.api_base, '/') || '/bot' || btrim(s.bot_token) || '/sendMessage',
     body := jsonb_build_object('chat_id', btrim(v_chat), 'text', left(p_text, 1900)),
     headers := '{"Content-Type": "application/json"}'::jsonb,
     timeout_milliseconds := 10000
@@ -181,13 +186,14 @@ CREATE OR REPLACE FUNCTION public.pncons_zalo_check_updates() RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_token text;
+  v_base text;
 BEGIN
-  SELECT btrim(bot_token) INTO v_token FROM public.pncons_zalo_bot_settings WHERE id = 1;
+  SELECT btrim(bot_token), rtrim(api_base, '/') INTO v_token, v_base FROM public.pncons_zalo_bot_settings WHERE id = 1;
   IF v_token IS NULL OR v_token = '' THEN
     RAISE EXCEPTION 'Chưa điền Bot Token. Chạy: UPDATE public.pncons_zalo_bot_settings SET bot_token = ''...'' WHERE id = 1;';
   END IF;
   RETURN net.http_post(
-    url := 'https://bot-api.zapps.me/bot' || v_token || '/getUpdates',
+    url := v_base || '/bot' || v_token || '/getUpdates',
     body := '{"timeout": 3}'::jsonb,
     headers := '{"Content-Type": "application/json"}'::jsonb,
     timeout_milliseconds := 15000
