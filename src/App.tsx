@@ -5671,8 +5671,8 @@ export default function App() {
               </div>
             )}
 
-            {/* Top Navigation Bar: Tab 1 và Tab 2 nổi bật */}
-            <div className="no-print">
+            {/* Top Navigation Bar: chỉ hiện trên điện thoại (máy tính đã có menu ở thanh bên trái) */}
+            <div className="no-print md:hidden">
               <NavigationTabs
                 activeTab={activeTab}
                 onSelectTab={handleSelectTab}
