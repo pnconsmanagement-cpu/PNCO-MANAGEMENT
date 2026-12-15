@@ -1905,6 +1905,48 @@ export const loadEmployeesFromSupabase = async (
 /**
  * Đồng bộ danh sách Công nhân thời vụ lên Supabase
  */
+// ===== CÔNG NHÂN THỜI VỤ ĐÃ XÓA (bảng pncons_deleted_workers — xem supabase_protect_deleted_workers.sql) =====
+interface DeletedWorkerTomb {
+  worker_id: string;
+  worker_code: string | null;
+  full_name: string | null;
+  deleted_at: string;
+}
+const normTombName = (n?: string | null) => String(n || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+const loadDeletedWorkerTombs = async (client: any): Promise<DeletedWorkerTomb[]> => {
+  try {
+    const { data, error } = await client
+      .from('pncons_deleted_workers')
+      .select('worker_id, worker_code, full_name, deleted_at');
+    if (error || !Array.isArray(data)) return [];
+    return data as DeletedWorkerTomb[];
+  } catch {
+    return [];
+  }
+};
+
+/** Giống hệt luật trên Cloud: người đã xóa (bản cũ) thì không được thêm lại. */
+const isWorkerBlockedByTomb = (
+  w: SeasonalWorker,
+  tombs: DeletedWorkerTomb[],
+  existsOnCloud: boolean
+): boolean => {
+  if (existsOnCloud || tombs.length === 0) return false;
+  const wId = String(w.id || '').trim();
+  const wCode = String(w.code || '').trim();
+  if (wId && tombs.some((t) => t.worker_id === wId)) return true;
+  const edited = Number((w as any).updatedAt || 0);
+  const nm = normTombName(w.fullName);
+  return tombs.some(
+    (t) =>
+      !!wCode &&
+      t.worker_code === wCode &&
+      normTombName(t.full_name) === nm &&
+      (!edited || edited <= new Date(t.deleted_at).getTime())
+  );
+};
+
 export const syncSeasonalWorkersToSupabase = async (
   inputWorkers: SeasonalWorker[],
   periodCode?: string,
@@ -2042,6 +2084,26 @@ export const syncSeasonalWorkersToSupabase = async (
       });
       if (workers.length === 0) {
         return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.' };
+      }
+    }
+
+    // CHỐNG "HỒI SINH" THỢ ĐÃ XÓA (theo danh sách đã xóa lưu trên Cloud): bỏ khỏi lượt lưu và khỏi máy này
+    if (!seaLookupFailed) {
+      const tombs = await loadDeletedWorkerTombs(client);
+      if (tombs.length > 0) {
+        const before = workers.length;
+        workers = workers.filter((w) => {
+          const wId = String(w.id || '').trim();
+          const wCode = String(w.code || '').trim();
+          const onCloud = Boolean((wId && existingById.has(wId)) || (wCode && existingByCode.has(wCode)));
+          return !isWorkerBlockedByTomb(w, tombs, onCloud);
+        });
+        if (workers.length !== before) {
+          console.warn(`[Supabase Sync] Bỏ ${before - workers.length} công nhân đã xóa trên Cloud (không cho sống lại).`);
+        }
+        if (workers.length === 0) {
+          return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.', mergedWorkers: [] };
+        }
       }
     }
 
@@ -5925,6 +5987,12 @@ export const restoreDataHistoryEntry = async (
   }
   const row: Record<string, any> = { ...entry.old_data };
   if ('updated_at' in row) row.updated_at = new Date().toISOString();
+  if (entry.table_name === 'seasonal_workers') {
+    // Người dùng chủ động khôi phục công nhân đã xóa -> bỏ dấu "đã xóa" để Cloud cho thêm lại
+    try {
+      await client.from('pncons_deleted_workers').delete().eq('worker_id', String(row.id));
+    } catch {}
+  }
   const { error } = await client.from(entry.table_name).upsert(row, { onConflict: 'id' });
   if (error) return { success: false, error: error.message };
   notifyCloudSyncInstant([entry.table_name], false);
