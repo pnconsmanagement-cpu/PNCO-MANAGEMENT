@@ -297,6 +297,7 @@ export interface CompanyConfig {
   standardWorkDays: number; // 26
   formNumber: string; // Mẫu số 02-LĐTL
   zaloOA?: ZaloOAConfig;
+  seasonalTeamNames?: string[]; // Danh sách Tên Tổ Đội do người dùng tự đặt (Tổ đội 1, Tổ đội 2...) để chọn khi nhập Nhân Viên Thời Vụ
 }
 
 // 1. NHÂN VIÊN TỔ ĐỘI (Sheet: team_workers)
