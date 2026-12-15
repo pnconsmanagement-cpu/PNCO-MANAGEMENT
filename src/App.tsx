@@ -1,3 +1,4 @@
+import { publishAutoSaveState } from './components/AutoSaveBadge';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Users, HardHat, Building, CalendarCheck, Calendar, Table2, CreditCard, CheckCircle2, Save, X } from 'lucide-react';
 import { Header } from './components/Header';
@@ -937,6 +938,11 @@ export default function App() {
   const [lastSyncedText, setLastSyncedText] = useState<string | null>(getLastSyncedTime());
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveToastMessage, setSaveToastMessage] = useState<string | null>(null);
+  // Tự động lưu: lý do lỗi gần nhất (hiện trên huy hiệu) & thời điểm bắt đầu lượt lưu đang chạy
+  const [lastSaveError, setLastSaveError] = useState<string | null>(null);
+  const [savingSince, setSavingSince] = useState<number | null>(null);
+  // Các phần đang ghi lên Cloud (để biết phần nào chậm / treo)
+  const pendingSaveStepsRef = useRef<Set<string>>(new Set());
   const hasUnsavedChangesRef = useRef(false);
   const DIRTY_LOCAL_STORAGE_KEY = 'pncons_has_unsaved_local_v1';
   const dirtySeasonalCodesRef = useRef<Set<string>>(new Set());
@@ -1433,6 +1439,7 @@ export default function App() {
   const beginSyncTask = (showIndicator: boolean = true) => {
     activeSyncCountRef.current += 1;
     isSyncingRef.current = true;
+    if (activeSyncCountRef.current === 1) setSavingSince(Date.now());
     if (showIndicator) {
       setCloudSyncStatus('syncing');
     }
@@ -1444,6 +1451,7 @@ export default function App() {
     if (activeSyncCountRef.current === 0) {
       isSyncingRef.current = false;
       setCloudSyncStatus(finalStatus);
+      setSavingSince(null);
     }
   };
 
@@ -1451,9 +1459,12 @@ export default function App() {
   useEffect(() => {
     if (cloudSyncStatus !== 'syncing') return;
     const watchdog = setTimeout(() => {
+      // Lượt lưu chính vẫn đang chạy -> giữ trạng thái "đang lưu" (huy hiệu đếm giây), việc treo do bộ hẹn giờ 60 giây xử lý
+      if (manualSyncInFlightRef.current) return;
       activeSyncCountRef.current = 0;
       isSyncingRef.current = false;
       setCloudSyncStatus(isSupabaseConfigured() ? 'synced' : 'idle');
+      setSavingSince(null);
     }, 12000);
     return () => clearTimeout(watchdog);
   }, [cloudSyncStatus]);
@@ -3791,42 +3802,48 @@ export default function App() {
           mergedEmployees: undefined as Employee[] | undefined,
           mergedWorkers: undefined as SeasonalWorker[] | undefined,
         };
+        const track = <T,>(name: string, p: Promise<T>): Promise<T> => {
+          pendingSaveStepsRef.current.add(name);
+          return p.finally(() => {
+            pendingSaveStepsRef.current.delete(name);
+          });
+        };
         const [cfgRes, empRes, seaRes, teamRes, projRes, advRes] = await Promise.all([
           // Luôn cập nhật company_config (1 dòng ~600 bytes) song song để đóng dấu updated_at mới nhất cho mọi ứng dụng khác
-          syncCompanyConfigToSupabase(cfgToSync),
+          track('cấu hình công ty', syncCompanyConfigToSupabase(cfgToSync)),
           empChanged
-            ? syncEmployeesToSupabase(latestEmps, cfgToSync.periodCode, {
+            ? track('nhân viên chính thức', syncEmployeesToSupabase(latestEmps, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasEmpExplicitDelete,
                 knownCloudIds: lastCloudIdsRef.current.emp,
                 untouchedIds: collectUntouchedIds(empsBeforeSaveStamp, lastCloudEmpSnapRef.current),
-              })
+              }))
             : Promise.resolve(okRes),
           seaChanged
-            ? syncSeasonalWorkersToSupabase(latestSeas, cfgToSync.periodCode, {
+            ? track('thợ thời vụ + chấm công', syncSeasonalWorkersToSupabase(latestSeas, cfgToSync.periodCode, {
                 fastLocalAuthoritative: prevCloud.initialized,
                 allowDeleteMissing: hasSeaExplicitDelete,
                 knownCloudIds: lastCloudIdsRef.current.sea,
                 untouchedIds: collectUntouchedIds(latestSeas, lastCloudSeaSnapRef.current),
-              })
+              }))
             : Promise.resolve(okRes),
           teamChanged
-            ? syncTeamWorkersToSupabase(latestTeams, cfgToSync.periodCode, {
+            ? track('tổ đội', syncTeamWorkersToSupabase(latestTeams, cfgToSync.periodCode, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.team, latestTeams, cloudRowIdOf.team),
                 knownCloudIds: lastCloudIdsRef.current.team,
-              })
+              }))
             : Promise.resolve(okRes),
           projChanged
-            ? syncProjectsToSupabase(latestProjects, {
+            ? track('dự án', syncProjectsToSupabase(latestProjects, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.proj, latestProjects, cloudRowIdOf.proj),
                 knownCloudIds: lastCloudIdsRef.current.proj,
-              })
+              }))
             : Promise.resolve(okRes),
           advChanged
-            ? syncSalaryAdvancesToSupabase(latestAdvances, cfgToSync.periodCode, {
+            ? track('tạm ứng', syncSalaryAdvancesToSupabase(latestAdvances, cfgToSync.periodCode, {
                 deletedIds: collectDeletedIds(lastCloudIdsRef.current.adv, latestAdvances, cloudRowIdOf.adv),
                 knownCloudIds: lastCloudIdsRef.current.adv,
-              })
+              }))
             : Promise.resolve(okRes),
         ]);
 
@@ -3912,6 +3929,7 @@ export default function App() {
         setHasUnsavedChanges(true);
         notifyCrossTab();
         endSyncTask('error');
+        setLastSaveError(String(cloudSyncErrorMsg));
         setSaveToastMessage(`Đã lưu trên máy nhưng lỗi ghi Supabase Cloud: ${cloudSyncErrorMsg}`);
         setTimeout(() => setSaveToastMessage(null), 9000);
         return false;
@@ -3959,6 +3977,7 @@ export default function App() {
 
       notifyCrossTab();
       endSyncTask('synced');
+      setLastSaveError(null);
       const nowTime = getLastSyncedTime() || getServerLastSyncedTime() || new Date().toLocaleTimeString('vi-VN');
       setLastSyncedText(nowTime);
       if (!autoSaveRunningRef.current) {
@@ -3979,6 +3998,7 @@ export default function App() {
       hasUnsavedChangesRef.current = true;
       setHasUnsavedChanges(true);
       endSyncTask('error');
+      setLastSaveError(String(err?.message || err || 'Kiểm tra mạng'));
       setSaveToastMessage(
         `CHƯA LƯU ĐƯỢC lên Supabase Cloud: ${err?.message || String(err) || 'Kiểm tra mạng'}. Dữ liệu vẫn còn trên máy này — app sẽ tự thử lưu lại.`
       );
@@ -4022,6 +4042,7 @@ export default function App() {
   useEffect(() => {
     const AUTO_SAVE_IDLE_MS = 1500;
     const AUTO_SAVE_RETRY_MS = 15000;
+    const AUTO_SAVE_TIMEOUT_MS = 60000;
     const timer = setInterval(() => {
       if (!hasUnsavedChangesRef.current) return;
       if (manualSyncInFlightRef.current || autoSaveRunningRef.current) return;
@@ -4030,7 +4051,26 @@ export default function App() {
       if (now - lastLocalEditAtRef.current < AUTO_SAVE_IDLE_MS) return;
       if (now < autoSaveRetryAtRef.current) return;
       autoSaveRunningRef.current = true;
-      void handleManualForceSyncRef.current()
+      const runPromise = handleManualForceSyncRef.current();
+      let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+      // Không để 1 lượt lưu treo mãi (mạng chập chờn / Cloud không trả lời): quá 60 giây thì báo lỗi & thử lại
+      const timeoutPromise = new Promise<boolean>((resolve) => {
+        timeoutTimer = setTimeout(() => {
+          const pending = Array.from(pendingSaveStepsRef.current);
+          if (manualSyncInFlightRef.current === runPromise || manualSyncInFlightRef.current) {
+            manualSyncInFlightRef.current = null;
+          }
+          activeSyncCountRef.current = 0;
+          isSyncingRef.current = false;
+          setSavingSince(null);
+          setCloudSyncStatus('error');
+          setLastSaveError(
+            `Lưu quá 60 giây chưa xong${pending.length ? ` (đang chờ: ${pending.join(', ')})` : ''} — mạng chậm hoặc Cloud không trả lời`
+          );
+          resolve(false);
+        }, AUTO_SAVE_TIMEOUT_MS);
+      });
+      void Promise.race([runPromise, timeoutPromise])
         .then((ok) => {
           autoSaveRetryAtRef.current = ok ? 0 : Date.now() + AUTO_SAVE_RETRY_MS;
         })
@@ -4038,11 +4078,22 @@ export default function App() {
           autoSaveRetryAtRef.current = Date.now() + AUTO_SAVE_RETRY_MS;
         })
         .finally(() => {
+          if (timeoutTimer) clearTimeout(timeoutTimer);
           autoSaveRunningRef.current = false;
         });
     }, 700);
     return () => clearInterval(timer);
   }, []);
+
+  // Phát trạng thái tự lưu cho mọi huy hiệu "Đã tự lưu / Đang tự lưu / Chưa lưu được" trên các tab
+  useEffect(() => {
+    publishAutoSaveState({
+      unsaved: hasUnsavedChanges,
+      saving: savingSince !== null,
+      savingSince,
+      error: lastSaveError,
+    });
+  }, [hasUnsavedChanges, savingSince, lastSaveError]);
 
   // Chuyển đổi Tháng/Năm đồng bộ toàn diện cho Bản Chấm Công và Bản Lương (CHỈ ĐỔI KỲ ĐANG XEM, KHÔNG GÂY AUTO-SAVE)
   const handleChangeMonthYear = (newMonth: number, newYear: number) => {
