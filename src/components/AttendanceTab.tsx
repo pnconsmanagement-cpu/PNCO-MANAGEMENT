@@ -43,6 +43,7 @@ import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { updateWorkerMonthlyAttendance } from '../utils/seasonalAttendanceHelper';
 import { searchIncludes } from '../utils/searchText';
+import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
 
 interface AttendanceTabProps {
   employees: Employee[];
@@ -226,6 +227,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const [shareModalTargetId, setShareModalTargetId] = useState<string | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  usePeriodLocks();
 
   // Ô ngày đang được mở Popover chỉnh sửa nhanh
   const [editingCell, setEditingCell] = useState<{
@@ -790,6 +792,43 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     explicitReplacement: boolean = false,
     mergeMeta?: { singleDayUpdate?: boolean; deletedDays?: number[]; explicitClearMonth?: boolean }
   ) => {
+    // KỲ ĐÃ CHỐT LƯƠNG: ngày đã chốt của thợ này giữ nguyên, không cho sửa/xóa.
+    {
+      const liveMap = getCurrentDaysMapForWorker(workerCode);
+      const guardedMap: { [dayNumber: number]: DailyAttendanceDetail } = { ...nextDaysMap };
+      let blocked = 0;
+      daysInMonthMeta.forEach((dm) => {
+        if (!isDayLockedFor(workerCode, currentYear, currentMonth, dm.day)) return;
+        const before = liveMap[dm.day];
+        const after = guardedMap[dm.day];
+        if (JSON.stringify(before || null) !== JSON.stringify(after || null)) blocked += 1;
+        if (before) guardedMap[dm.day] = before;
+        else delete guardedMap[dm.day];
+      });
+      if (blocked > 0) {
+        const lockedSet = new Set(
+          daysInMonthMeta
+            .filter((dm) => isDayLockedFor(workerCode, currentYear, currentMonth, dm.day))
+            .map((dm) => dm.day)
+        );
+        const changedOther = daysInMonthMeta.some(
+          (dm) =>
+            !lockedSet.has(dm.day) &&
+            JSON.stringify(liveMap[dm.day] || null) !== JSON.stringify(guardedMap[dm.day] || null)
+        );
+        setToastMessage(
+          `🔒 Ngày đã CHỐT LƯƠNG — không sửa được. Muốn sửa, vào Bản Lương bấm "Mở chốt" kỳ đó trước.`
+        );
+        if (!changedOther) return;
+        nextDaysMap = guardedMap;
+        if (mergeMeta?.deletedDays) {
+          mergeMeta = {
+            ...mergeMeta,
+            deletedDays: mergeMeta.deletedDays.filter((d) => !lockedSet.has(d)),
+          };
+        }
+      }
+    }
     if (attendanceGroup === 'PERMANENT') {
       let updatedSingleEmp: Employee | null = null;
       const updatedList = modifiedEmployees.map((emp) => {

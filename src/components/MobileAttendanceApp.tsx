@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
 import {
   Calendar,
   Clock,
@@ -710,6 +711,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const [adminPinInput, setAdminPinInput] = useState('');
   const [pinError, setPinError] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  usePeriodLocks();
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -938,6 +940,11 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const handleSaveModal = () => {
     if (!editingCell || !editingCell.day) return;
     const dayNum = editingCell.day;
+    if (isDayLockedFor(currentWorker?.code || selectedWorkerCode, year, month, dayNum)) {
+      showToast(`🔒 Ngày ${dayNum}/${month}/${year} đã CHỐT LƯƠNG — không sửa được.`);
+      setEditingCell(null);
+      return;
+    }
     lastLocalEditAtRef.current = Date.now();
 
     const isNoWorkOrOt = modalStatus === 'ABSENT' || modalStatus === 'LEAVE';
@@ -1020,6 +1027,11 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const handleDeleteStatus = () => {
     if (!editingCell || !editingCell.day) return;
     const dayNum = editingCell.day;
+    if (isDayLockedFor(currentWorker?.code || selectedWorkerCode, year, month, dayNum)) {
+      showToast(`🔒 Ngày ${dayNum}/${month}/${year} đã CHỐT LƯƠNG — không sửa được.`);
+      setEditingCell(null);
+      return;
+    }
     lastLocalEditAtRef.current = Date.now();
 
     const updated = { ...attendanceDays };
@@ -1049,6 +1061,16 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
   // Xóa trắng toàn bộ ngày chấm công trong tháng của nhân sự này
   const handleClearAllMonthDays = () => {
+    {
+      const code = currentWorker?.code || selectedWorkerCode;
+      const dim = new Date(year, month, 0).getDate();
+      for (let d = 1; d <= dim; d += 1) {
+        if (isDayLockedFor(code, year, month, d)) {
+          showToast('🔒 Tháng này có ngày đã CHỐT LƯƠNG — không xóa trắng được.');
+          return;
+        }
+      }
+    }
     lastLocalEditAtRef.current = Date.now();
     const emptyDays: { [dayNumber: number]: DailyAttendanceDetail } = {};
     touchedDaysRef.current.clear();
