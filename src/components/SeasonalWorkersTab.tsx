@@ -955,24 +955,6 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
         </div>
       )}
 
-      {/* Hướng dẫn đồng bộ trực quan */}
-      <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5 px-4 flex flex-wrap items-center justify-between text-[11px] text-slate-700">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span>
-              <strong>Quy tắc đồng bộ:</strong> Chỉ nhân viên có trạng thái <strong className="text-emerald-700">&ldquo;Đang làm việc&rdquo;</strong> mới hiện sang <strong>2.2 Bản Chấm Công</strong>, <strong>2.3 Bản Lương</strong> và <strong>2.4 Bản Ứng Lương</strong>.
-            </span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-            <span>
-              Khi bật <strong className="text-emerald-700">&ldquo;🟢 Tham gia chấm công&rdquo;</strong> hoặc nhập Số ngày công &gt; 0, lương sẽ <strong>tự động nhảy ngay lập tức</strong>!
-            </span>
-          </span>
-        </div>
-      </div>
-
       {/* Printable Sheet Title (Only visible in Print view) */}
       <div className="hidden print:block mb-4 text-center">
         <h2 className="text-base font-black uppercase text-slate-900">
