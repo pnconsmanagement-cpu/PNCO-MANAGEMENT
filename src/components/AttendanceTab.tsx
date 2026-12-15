@@ -42,6 +42,7 @@ import {
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { updateWorkerMonthlyAttendance } from '../utils/seasonalAttendanceHelper';
+import { getSeasonalTeamNames } from '../utils/seasonalTeams';
 import { searchIncludes } from '../utils/searchText';
 import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
 
@@ -224,6 +225,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
   // Lọc nhanh theo Chu kỳ lương (chỉ áp dụng cho nhân viên Thời vụ)
   const [cycleFilter, setCycleFilter] = useState<'ALL' | '1_WEEK' | '2_WEEKS' | '1_MONTH'>('ALL');
+  const [teamFilter, setTeamFilter] = useState<string>('ALL');
   const [shareModalTargetId, setShareModalTargetId] = useState<string | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -386,6 +388,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             )
       ).filter((w) => {
         if (cycleFilter !== 'ALL' && (w.payrollCycleType || '1_MONTH') !== cycleFilter) return false;
+        if (teamFilter === '__NONE__' && w.teamName) return false;
+        if (teamFilter !== 'ALL' && teamFilter !== '__NONE__' && w.teamName !== teamFilter) return false;
         if (!keyword) return true;
         return (
           searchIncludes(w.fullName, keyword) ||
@@ -443,6 +447,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     selectedDepartment,
     searchTerm,
     cycleFilter,
+    teamFilter,
     activeEmployees,
     activeSeasonal,
     monthKey,
@@ -1404,6 +1409,15 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     return counts;
   }, [activeSeasonal]);
 
+  // Danh sách Tên Tổ Đội cho bộ lọc (danh sách tự đặt + tên còn gán trên thợ)
+  const teamFilterOptions = useMemo(() => {
+    const names = [...getSeasonalTeamNames(config)];
+    activeSeasonal.forEach((w) => {
+      if (w.teamName && !names.includes(w.teamName)) names.push(w.teamName);
+    });
+    return names;
+  }, [config, activeSeasonal]);
+
   const participatingCount = useMemo(() => {
     let count = 0;
     groupedSections.forEach((sec) => {
@@ -1495,6 +1509,37 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Lọc theo Kỳ lương & Tên Tổ Đội (chỉ cho Nhân Viên Thời Vụ) */}
+          {attendanceGroup !== 'PERMANENT' && (
+            <>
+              <select
+                value={cycleFilter}
+                onChange={(e) => setCycleFilter(e.target.value as any)}
+                className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 cursor-pointer focus:outline-none focus:border-[#0f3d64]"
+                title="Lọc theo kỳ lương"
+              >
+                <option value="ALL">Kỳ lương: Tất cả ({cycleCounts.ALL})</option>
+                <option value="1_WEEK">Lương 1 Tuần ({cycleCounts['1_WEEK']})</option>
+                <option value="2_WEEKS">Lương 2 Tuần ({cycleCounts['2_WEEKS']})</option>
+                <option value="1_MONTH">Lương Tháng ({cycleCounts['1_MONTH']})</option>
+              </select>
+              <select
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                className="px-2.5 py-1.5 bg-purple-50/60 border border-purple-200 rounded-lg text-xs font-semibold text-purple-900 cursor-pointer focus:outline-none focus:border-purple-500"
+                title="Lọc theo tên tổ đội"
+              >
+                <option value="ALL">Tổ đội: Tất cả</option>
+                {teamFilterOptions.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+                <option value="__NONE__">Chưa xếp tổ đội</option>
+              </select>
+            </>
+          )}
 
         </div>
 
