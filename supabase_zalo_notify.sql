@@ -180,8 +180,10 @@ CREATE TRIGGER trg_pncons_notify_seasonal_attendance
   FOR EACH ROW EXECUTE FUNCTION public.pncons_notify_seasonal_attendance();
 
 -- 4. Trợ giúp lấy chat_id: hỏi Zalo Bot những tin nhắn gần nhất mà bot nhận được.
---    Bước A: SELECT public.pncons_zalo_check_updates();   (gửi yêu cầu)
---    Bước B: đợi khoảng 5 giây rồi chạy SELECT * FROM public.pncons_zalo_recent_chats();
+--    Bước A: SELECT public.pncons_zalo_check_updates();   (bot chờ tin trong 45 giây)
+--    Bước B: NGAY SAU bước A, nhắn 1 tin cho bot trên Zalo (trong vòng 45 giây).
+--    Bước C: đợi vài giây rồi chạy SELECT * FROM public.pncons_zalo_recent_chats();
+--    Nếu ra lỗi 408 (Request timeout) là bot không nhận được tin nào trong 45 giây: làm lại A, B, C.
 CREATE OR REPLACE FUNCTION public.pncons_zalo_check_updates() RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
@@ -194,9 +196,9 @@ BEGIN
   END IF;
   RETURN net.http_post(
     url := v_base || '/bot' || v_token || '/getUpdates',
-    body := '{"timeout": 3}'::jsonb,
+    body := '{"timeout": 45}'::jsonb,
     headers := '{"Content-Type": "application/json"}'::jsonb,
-    timeout_milliseconds := 15000
+    timeout_milliseconds := 55000
   );
 END;
 $$;
@@ -214,7 +216,7 @@ DECLARE
 BEGIN
   SELECT * INTO r FROM net._http_response ORDER BY id DESC LIMIT 1;
   IF NOT FOUND THEN
-    ket_qua_goc := 'Chưa có phản hồi. Chạy SELECT public.pncons_zalo_check_updates(); rồi đợi 5 giây.';
+    ket_qua_goc := 'Chưa có phản hồi. Nếu vừa chạy check_updates thì đợi thêm (tối đa 45 giây) rồi chạy lại lệnh này.';
     RETURN NEXT; RETURN;
   END IF;
   BEGIN

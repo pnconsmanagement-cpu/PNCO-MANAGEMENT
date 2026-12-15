@@ -126,7 +126,7 @@ Chỉ báo các ngày công trong 7 ngày gần nhất, nên sửa dữ liệu t
    UPDATE public.pncons_zalo_bot_settings SET bot_token = 'DÁN_BOT_TOKEN_VÀO_ĐÂY' WHERE id = 1;
    ```
 4. Mở Zalo, nhắn 1 tin bất kỳ cho bot (muốn báo vào nhóm thì thêm bot vào nhóm rồi nhắn `@tên-bot xin chào`).
-5. Lấy mã cuộc trò chuyện: chạy `SELECT public.pncons_zalo_check_updates();`, đợi 5 giây, rồi chạy
+5. Lấy mã cuộc trò chuyện: chạy `SELECT public.pncons_zalo_check_updates();`, **ngay sau đó nhắn 1 tin cho bot** (trong vòng 45 giây), đợi vài giây rồi chạy
    ```sql
    SELECT * FROM public.pncons_zalo_recent_chats();
    ```
