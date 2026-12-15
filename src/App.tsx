@@ -3058,6 +3058,17 @@ export default function App() {
   };
 
   // Cập nhật công nhân thời vụ (cập nhật ngay + tự động gộp an toàn lên Cloud sau 650ms)
+  // Lưu danh sách Tên Tổ Đội (Nhân Viên Thời Vụ) vào cấu hình công ty -> đồng bộ company_config lên Supabase khi Lưu Data
+  const handleUpdateSeasonalTeamNames = (names: string[]) => {
+    const nextCfg: CompanyConfig = { ...configRef.current, seasonalTeamNames: names };
+    configRef.current = nextCfg;
+    setConfig(nextCfg);
+    try {
+      localStorage.setItem('payroll_company_config', JSON.stringify(nextCfg));
+    } catch {}
+    markUnsaved();
+  };
+
   const handleUpdateSeasonalWorker = (updated: SeasonalWorker) => {
     const workerKey = String(updated.code || updated.id || '').trim();
     const recalculated = recomputeSeasonal(updated);
@@ -6037,6 +6048,7 @@ export default function App() {
                       onSaveData={handleManualForceSync}
                       hasUnsavedChanges={hasUnsavedChanges}
                       isSavingData={cloudSyncStatus === 'syncing'}
+                      onUpdateTeamNames={handleUpdateSeasonalTeamNames}
                     />
                   )}
 

@@ -4211,9 +4211,13 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
         id: String(canonicalId),
         code: workerCode,
         fullName: existingWorkerData?.fullName || worker.fullName || 'Công nhân',
-        trade: existingWorkerData?.trade || worker.trade || '',
+        trade: isPlaceholderPayload
+          ? existingWorkerData?.trade || worker.trade || ''
+          : worker.trade || existingWorkerData?.trade || '',
         project: worker.project || existingWorkerData?.project || '',
-        teamName: existingWorkerData?.teamName || worker.teamName || '',
+        teamName: isPlaceholderPayload
+          ? existingWorkerData?.teamName || worker.teamName || ''
+          : worker.teamName || existingWorkerData?.teamName || '',
         phone: isPlaceholderPayload
           ? String(existingWorkerData?.phone || '')
           : String(worker.phone || existingWorkerData?.phone || ''),

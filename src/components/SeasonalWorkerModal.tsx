@@ -47,22 +47,12 @@ import {
 import { initialProjects } from '../data/mockProjectsAndTeams';
 import { formatNumberOnly } from '../utils/numberToVietnameseWords';
 import { printSeasonalWorkerReceipt } from '../utils/printPayrollReceipt';
+import {
+  SEASONAL_TRADE_CATEGORIES,
+  skillLevelForTradeCategory,
+  getSeasonalTeamNames,
+} from '../utils/seasonalTeams';
 
-const DEFAULT_TRADES = [
-  'Thợ chính Cơ điện',
-  'Phụ Cơ Điện',
-  'Thợ điện chính M&E',
-  'Thợ phụ cơ điện công trình',
-  'Thợ hàn áp lực & kết cấu 6G',
-  'Thợ hàn điện & kết cấu thép',
-  'Thợ cơ điện lạnh HVAC',
-  'Thợ thi công PCCC & Báo cháy',
-  'Thợ điện nước M&E âm tường',
-  'Thợ kéo cáp điện hạ thế & cáp ngầm',
-  'Thợ cơ khí lắp dựng & kết cấu thép',
-  'KTV bảo trì hệ thống Chiller & Bơm',
-  'Tổ trưởng / Đội trưởng thi công',
-];
 
 interface SeasonalWorkerModalProps {
   isOpen: boolean;
@@ -70,6 +60,8 @@ interface SeasonalWorkerModalProps {
   config?: CompanyConfig;
   projects?: Project[];
   existingTrades?: string[];
+  teamNames?: string[]; // Danh sách Tên Tổ Đội do người dùng tự đặt
+  onAddTeamName?: (name: string) => void; // Thêm tổ đội mới vào danh sách chung
   onClose: () => void;
   onSave: (worker: SeasonalWorker) => void;
   onDelete?: (id: string) => void;
@@ -129,6 +121,8 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
   config = DEFAULT_CONFIG,
   projects: propProjects,
   existingTrades = [],
+  teamNames: propTeamNames,
+  onAddTeamName,
   onClose,
   onSave,
   onDelete,
@@ -140,6 +134,8 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [isCustomTradeInput, setIsCustomTradeInput] = useState(false);
   const [isCustomProjectInput, setIsCustomProjectInput] = useState(false);
+  const [isAddingTeam, setIsAddingTeam] = useState(false);
+  const [newTeamName, setNewTeamName] = useState('');
 
   // Danh sách Dự án / Công trình tham chiếu trực tiếp từ Bản Dự Án (Tab 3)
   const availableProjects = useMemo<Project[]>(() => {
@@ -156,14 +152,14 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
     return initialProjects;
   }, [propProjects, isOpen]);
 
-  // Danh sách Nghề nghiệp / Vị trí tay nghề tham chiếu
-  const availableTrades = useMemo<string[]>(() => {
-    const set = new Set<string>(DEFAULT_TRADES);
-    existingTrades.forEach((t) => {
-      if (t && t.trim()) set.add(t.trim());
-    });
-    return Array.from(set);
-  }, [existingTrades]);
+  // Phân loại Nghề nghiệp chuẩn: Thợ Cơ Khí, Phụ Cơ Khí, Thợ Điện, Phụ Điện
+  const availableTrades = useMemo<string[]>(() => [...SEASONAL_TRADE_CATEGORIES], []);
+
+  // Danh sách Tên Tổ Đội (người dùng tự đặt tên, dùng chung mọi máy)
+  const availableTeamNames = useMemo<string[]>(
+    () => (propTeamNames ? propTeamNames : getSeasonalTeamNames(config)),
+    [propTeamNames, config]
+  );
 
   // Chế độ chấm công: 'WEEKLY_SHEET' (Lồng bảng chấm công) hoặc 'MANUAL' (Nhập số trực tiếp)
   const [attendanceMode, setAttendanceMode] = useState<'WEEKLY_SHEET' | 'MANUAL'>('WEEKLY_SHEET');
@@ -225,10 +221,10 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
       id: String(Date.now()),
       code: `PNC-TV${String(existingCodes.length + 1).padStart(2, '0')}`,
       fullName: '',
-      trade: 'Thợ chính Cơ điện',
+      trade: '',
       skillLevel: 'Thợ chính',
       project: defaultProj?.name || 'Dự án Vinhomes Grand Park',
-      teamName: 'Đội Thi công Cơ điện 1',
+      teamName: '',
       teamLeader: defaultProj?.managerName || 'KS. Trần Văn Minh',
       phone: '',
       idCard: '',
@@ -332,10 +328,10 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
             id: `SW_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
             code: getNextWorkerCode(existingCodes),
             fullName: '',
-            trade: 'Thợ chính Cơ điện',
+            trade: '',
             skillLevel: 'Thợ chính',
             project: defaultProj?.name || 'Dự án Vinhomes Grand Park',
-            teamName: 'Đội Thi công Cơ điện 1',
+            teamName: '',
             teamLeader: defaultProj?.managerName || 'KS. Trần Văn Minh',
             phone: '',
             idCard: '',
@@ -1035,7 +1031,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1 flex items-center justify-between">
-                  <span>Nghề nghiệp / Vị trí tay nghề</span>
+                  <span>Nghề nghiệp (Phân loại)</span>
                   <button
                     type="button"
                     onClick={() => setIsCustomTradeInput((prev) => !prev)}
@@ -1059,13 +1055,22 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                       if (e.target.value === '__CUSTOM_TRADE__') {
                         setIsCustomTradeInput(true);
                       } else {
-                        updateField('trade', e.target.value);
+                        const nextTrade = e.target.value;
+                        const nextLevel = skillLevelForTradeCategory(nextTrade);
+                        setForm((prev) =>
+                          recomputeSeasonalWorkerPayroll({
+                            ...prev,
+                            trade: nextTrade,
+                            ...(nextLevel ? { skillLevel: nextLevel } : {}),
+                          })
+                        );
                       }
                     }}
                     className="w-full px-3 py-2 border border-slate-300 rounded focus:ring-2 focus:ring-sky-500 bg-white font-semibold text-slate-800 cursor-pointer"
                   >
+                    {!form.trade && <option value="">— Chọn phân loại nghề —</option>}
                     {form.trade && !availableTrades.includes(form.trade) && (
-                      <option value={form.trade}>{form.trade}</option>
+                      <option value={form.trade}>{form.trade} (chưa phân loại)</option>
                     )}
                     {availableTrades.map((t) => (
                       <option key={t} value={t}>
@@ -1270,14 +1275,78 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Tổ / Đội thi công</label>
-                <input
-                  type="text"
-                  value={form.teamName}
-                  onChange={(e) => updateField('teamName', e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded focus:ring-2 focus:ring-sky-500"
-                  placeholder="Đội Cơ điện 1, Đội Hàn..."
-                />
+                <label className="block font-semibold text-slate-700 mb-1">Tên Tổ Đội</label>
+                {isAddingTeam ? (
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const name = newTeamName.trim();
+                          if (!name) return;
+                          onAddTeamName?.(name);
+                          updateField('teamName', name);
+                          setNewTeamName('');
+                          setIsAddingTeam(false);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setIsAddingTeam(false);
+                        }
+                      }}
+                      className="flex-1 min-w-0 px-3 py-2 border border-sky-400 rounded focus:ring-2 focus:ring-sky-500"
+                      placeholder="VD: Tổ đội 6, Tổ anh Hùng..."
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const name = newTeamName.trim();
+                        if (!name) return;
+                        onAddTeamName?.(name);
+                        updateField('teamName', name);
+                        setNewTeamName('');
+                        setIsAddingTeam(false);
+                      }}
+                      className="px-2.5 py-2 bg-sky-700 text-white rounded font-semibold text-xs cursor-pointer hover:bg-sky-800"
+                    >
+                      Thêm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingTeam(false)}
+                      className="px-2 py-2 border border-slate-300 rounded text-xs text-slate-600 cursor-pointer hover:bg-slate-50"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={form.teamName || ''}
+                    onChange={(e) => {
+                      if (e.target.value === '__ADD_TEAM__') {
+                        setIsAddingTeam(true);
+                      } else {
+                        updateField('teamName', e.target.value);
+                      }
+                    }}
+                    className="w-full px-3 py-2 border border-slate-300 rounded focus:ring-2 focus:ring-sky-500 bg-white font-semibold text-slate-800 cursor-pointer"
+                  >
+                    <option value="">— Chưa chọn tổ đội —</option>
+                    {form.teamName && !availableTeamNames.includes(form.teamName) && (
+                      <option value={form.teamName}>{form.teamName} (Hiện tại)</option>
+                    )}
+                    {availableTeamNames.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                    {onAddTeamName && <option value="__ADD_TEAM__">+ Thêm tổ đội mới...</option>}
+                  </select>
+                )}
               </div>
 
               <div>
