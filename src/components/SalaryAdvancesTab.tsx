@@ -1,4 +1,5 @@
 import { AutoSaveBadge } from './AutoSaveBadge';
+import { MonthYearPicker } from './MonthYearPicker';
 import React, { useState, useMemo } from 'react';
 import {
   CreditCard,
@@ -47,6 +48,7 @@ interface SalaryAdvancesTabProps {
   onOpenSupabaseModal?: () => void;
   hasUnsavedChanges?: boolean;
   isSavingData?: boolean;
+  onChangeMonthYear?: (month: number, year: number) => void; // Chọn tháng/năm xem phiếu ứng
 }
 
 export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
@@ -63,6 +65,7 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
   onOpenSupabaseModal,
   hasUnsavedChanges = false,
   isSavingData = false,
+  onChangeMonthYear,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [targetTypeFilter, setTargetTypeFilter] = useState<'ALL' | 'PERMANENT' | 'SEASONAL' | 'TEAM'>(
@@ -834,6 +837,16 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
                 <span>Kết nối Supabase Cloud</span>
               </button>
             )
+          )}
+
+          {onChangeMonthYear && (
+            <MonthYearPicker
+              month={config.month || new Date().getMonth() + 1}
+              year={config.year || new Date().getFullYear()}
+              onChange={onChangeMonthYear}
+              label="Tháng:"
+              compact
+            />
           )}
 
           <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData || isPushingCloud ? 'syncing' : undefined} />
