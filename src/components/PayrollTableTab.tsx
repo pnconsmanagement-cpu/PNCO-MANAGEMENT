@@ -2100,7 +2100,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       }).length
     : 0;
 
-  // Ô tìm kiếm: ở Bản Lương 1 Tuần / 2 Tuần / Tháng nằm ở hàng chọn tuần, ở Tổ Đội nằm trên thanh công cụ
+  // Ô tìm kiếm nhân viên trên thanh công cụ
   const searchBox = (
     <div className="relative">
       <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
@@ -2356,25 +2356,10 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                   year={config.year || 2026}
                   onChange={onChangeMonthYear}
                   label="Chọn kỳ xem lương:"
+                  compact
                 />
 
-                {seasonalCycleTab === 'TEAM' && searchBox}
-
-                {seasonalCycleTab !== 'TEAM' && (
-                  <button
-                    type="button"
-                    onClick={() => setSeasonalAttendanceOnly(!seasonalAttendanceOnly)}
-                    className={`px-2.5 py-1.5 text-xs rounded-lg border font-bold flex items-center gap-1 transition cursor-pointer ${
-                      seasonalAttendanceOnly
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                    title="Chuyển đổi giữa hiển thị toàn bộ thợ thuộc tab này hoặc chỉ hiện thợ đã có công > 0"
-                  >
-                    <Filter className="w-3.5 h-3.5" />
-                    <span>{seasonalAttendanceOnly ? '🟢 Chỉ hiện thợ đã có công' : 'Hiện tất cả thợ trong Tab'}</span>
-                  </button>
-                )}
+                {searchBox}
 
                 {seasonalCycleTab === 'TEAM' && (onBatchUpdateTeamWorkersList || onUpdateSeasonalWorker) && (
                   <button
@@ -2388,41 +2373,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                   </button>
                 )}
 
-                <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
-
-                {supabaseReady ? (
-                  <>
-                    {onReloadFromCloud && (
-                      <button
-                        type="button"
-                        onClick={handleReloadFromCloudClick}
-                        disabled={isReloadingPayroll || hasUnsavedChanges || cloudSyncStatus === 'syncing'}
-                        className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-[#0f3d64] border border-sky-300 disabled:opacity-50 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                        title={
-                          hasUnsavedChanges
-                            ? 'Đang có dữ liệu chưa lưu — vui lòng nhấn Lưu Data trước khi tải từ Cloud'
-                            : 'Kéo dữ liệu Bản Lương mới nhất vừa lưu từ máy khác trên Supabase Cloud về'
-                        }
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 text-sky-600 ${isReloadingPayroll ? 'animate-spin' : ''}`} />
-                        <span>{isReloadingPayroll ? 'Đang tải...' : 'Đồng bộ Cloud'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleCopySyncLink}
-                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                      title="Copy Link Đồng Bộ có gắn sẵn cấu hình Cloud để mở trên máy tính / trình duyệt khác tự động nhận ngay Bản Lương"
-                    >
-                      {copiedSyncLink ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5 text-indigo-600" />
-                      )}
-                      <span>{copiedSyncLink ? 'Đã copy Link!' : 'Link Đồng Bộ'}</span>
-                    </button>
-                  </>
-                ) : (
+                {!supabaseReady &&
                   onOpenSupabaseModal && (
                     <button
                       type="button"
@@ -2433,8 +2384,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                       <Cloud className="w-3.5 h-3.5" />
                       <span>Kết nối Cloud</span>
                     </button>
-                  )
-                )}
+                  )}
 
                 <button
                   id="btn-export-excel"
@@ -2644,8 +2594,6 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                         </button>
                       );
                     })}
-
-                  {searchBox}
                 </div>
               );
             })()}
