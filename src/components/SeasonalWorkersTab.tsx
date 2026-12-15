@@ -796,25 +796,6 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
         </div>
       )}
 
-      {/* Thanh tác vụ: Nút Lưu Data & Thêm Nhân Viên Thời Vụ */}
-      <div className="flex flex-wrap items-center justify-end gap-2.5">
-        {onSaveData && (
-          <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData ? 'syncing' : undefined} />
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            setEditingWorker(null);
-            setIsFormOpen(true);
-          }}
-          className="px-4 py-2.5 bg-[#0f3d64] hover:bg-[#154c79] text-white font-black text-xs sm:text-sm rounded-xl shadow-sm flex items-center gap-2 transition cursor-pointer"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>+ Thêm Nhân Viên Thời Vụ</span>
-        </button>
-      </div>
-
       {/* 5 Thẻ chỉ số tổng quan (Metric Cards) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
@@ -914,9 +895,26 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
           </select>
         </div>
 
-        <span className="text-xs text-slate-500 font-semibold ml-auto">
-          Hiển thị <strong>{filteredWorkers.length}</strong> / {workers.length} công nhân
-        </span>
+        <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+          <span className="text-xs text-slate-500 font-semibold">
+            Hiển thị <strong>{filteredWorkers.length}</strong> / {workers.length} công nhân
+          </span>
+          {/* Nút Lưu Data & Thêm Nhân Viên Thời Vụ */}
+          {onSaveData && (
+            <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData ? 'syncing' : undefined} />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setEditingWorker(null);
+              setIsFormOpen(true);
+            }}
+            className="px-4 py-2 bg-[#0f3d64] hover:bg-[#154c79] text-white font-black text-xs sm:text-sm rounded-xl shadow-sm flex items-center gap-2 transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>Thêm Nhân Viên Thời Vụ</span>
+          </button>
+        </div>
       </div>
 
       {/* THANH HÀNH ĐỘNG HÀNG LOẠT (BULK ACTION BAR KHI CHỌN >= 1 CÔNG NHÂN) */}
