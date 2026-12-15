@@ -99,3 +99,45 @@ Trong app: mở **Cấu hình Supabase Cloud** → mục **Sao lưu dữ liệu 
 Chạy file `supabase_cycle_guard.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao).
 Sau đó chu kỳ lương (Lương 1 Tuần / 2 Tuần / Tháng / Tổ Đội) chỉ đổi khi có người chủ động chọn chu kỳ mới trên app.
 Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay tạm ứng sẽ không còn ghi đè chu kỳ cũ lên Cloud.
+
+---
+
+## PHẦN BỔ SUNG: BẬT BÁO ZALO KHI THỢ THỜI VỤ CHẤM CÔNG (miễn phí)
+
+Mỗi khi một thợ thời vụ chấm công (qua link điện thoại hoặc trên máy tính), Supabase tự gửi 1 tin Zalo cho bạn hoặc nhóm Zalo quản lý, ví dụ:
+
+```
+🟢 THỢ THỜI VỤ CHẤM CÔNG
+Nguyễn Văn A (PNC-TV05) - Thợ nề
+Công trình: CT Bình Dương
+• 15/12: 1 công, tăng ca 2h - Xây tường tầng 2
+Tổng tháng 12/2026: 12 công, 6h tăng ca
+Lúc 15:29 15/12/2026
+```
+
+Chỉ báo các ngày công trong 7 ngày gần nhất, nên sửa dữ liệu tháng cũ sẽ không bị gửi tin hàng loạt. Lưu lại mà không đổi gì thì cũng không gửi.
+
+**Cài một lần:**
+
+1. Vào **https://bot.zaloplatforms.com**, đăng nhập Zalo, bấm tạo bot mới. Bot tạo xong sẽ có **Bot Token** dạng `1234567890:AbCdEf...` (thường được gửi trong tin chào của bot trên Zalo).
+2. Supabase → **SQL Editor** → New query → dán toàn bộ file `supabase_zalo_notify.sql` → **Run**.
+3. Trong SQL Editor, chạy (thay bằng token thật):
+   ```sql
+   UPDATE public.pncons_zalo_bot_settings SET bot_token = 'DÁN_BOT_TOKEN_VÀO_ĐÂY' WHERE id = 1;
+   ```
+4. Mở Zalo, nhắn 1 tin bất kỳ cho bot (muốn báo vào nhóm thì thêm bot vào nhóm rồi nhắn `@tên-bot xin chào`).
+5. Lấy mã cuộc trò chuyện: chạy `SELECT public.pncons_zalo_check_updates();`, đợi 5 giây, rồi chạy
+   ```sql
+   SELECT * FROM public.pncons_zalo_recent_chats();
+   ```
+   Chép giá trị cột `chat_id` của đúng cuộc trò chuyện.
+6. Lưu chat_id và gửi thử:
+   ```sql
+   UPDATE public.pncons_zalo_bot_settings SET chat_id = 'DÁN_CHAT_ID_VÀO_ĐÂY' WHERE id = 1;
+   SELECT public.pncons_zalo_send('Thử báo chấm công PNCONS');
+   ```
+   Nhận được tin trên Zalo là xong.
+
+**Tắt tạm:** `UPDATE public.pncons_zalo_bot_settings SET enabled = false WHERE id = 1;` (bật lại: `true`).
+
+Bot Token được cất trong bảng riêng, app và điện thoại không đọc được. Lỗi gửi Zalo không bao giờ làm hỏng việc lưu chấm công.
