@@ -2089,6 +2089,114 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     XLSX.writeFile(workbook, `${prefix}_${cycleSuffix}_${config.name.replace(/\s+/g, '_')}.xlsx`);
   };
 
+  // Số thợ có công trong khoảng ngày đang lọc (Lọc từ ngày ... đến ...)
+  const showCustomRangeFilter =
+    seasonalCycleTab === '1_WEEK' || seasonalCycleTab === '2_WEEKS' || seasonalCycleTab === '1_MONTH';
+  const workersInCustomRange = showCustomRangeFilter
+    ? activeSeasonalWorkers.filter((w) => {
+        if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
+        const wPeriod = getWorkerForPeriod(w, customDateRangePeriod, salaryAdvances);
+        return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
+      }).length
+    : 0;
+
+  // Ô tìm kiếm: ở Bản Lương 1 Tuần / 2 Tuần / Tháng nằm ở hàng chọn tuần, ở Tổ Đội nằm trên thanh công cụ
+  const searchBox = (
+    <div className="relative">
+      <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
+      <DebouncedSearchInput
+        type="text"
+        placeholder={
+          seasonalCycleTab === 'TEAM'
+            ? 'Tìm ngày kỳ lương, mã KL, dự án, tên CN...'
+            : 'Tìm tên thợ, mã, dự án...'
+        }
+        value={searchTerm}
+        onValueChange={setSearchTerm}
+        className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-56 focus:outline-sky-600"
+      />
+    </div>
+  );
+
+  // Bộ lọc khoảng ngày tùy ý trong tháng, hiển thị trên thanh công cụ
+  const customRangeFilter = (
+    <div
+      className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition ${
+        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+          ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
+          : 'bg-sky-50 text-slate-700 border-sky-300 hover:bg-sky-100/70'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setSelectedSeasonalSubPeriodId('CUSTOM_RANGE')}
+        className="inline-flex items-center gap-1 font-bold cursor-pointer"
+        title="Lọc bảng lương theo khoảng ngày tùy ý trong tháng"
+      >
+        <Calendar className="w-3.5 h-3.5" />
+        <span>Lọc từ ngày:</span>
+      </button>
+      <select
+        aria-label="Từ ngày"
+        value={customStartDay}
+        onChange={(e) => {
+          const nextStart = Number(e.target.value);
+          setCustomStartDay(nextStart);
+          if (nextStart > customEndDay) {
+            setCustomEndDay(nextStart);
+          }
+          setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
+        }}
+        className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
+          selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+            ? 'bg-white text-slate-900 border-amber-300'
+            : 'bg-white text-slate-800 border-slate-300'
+        }`}
+      >
+        {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
+          <option key={d} value={d}>
+            {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
+          </option>
+        ))}
+      </select>
+      <span className="font-bold">đến</span>
+      <select
+        aria-label="Đến ngày"
+        value={customEndDay}
+        onChange={(e) => {
+          const nextEnd = Number(e.target.value);
+          setCustomEndDay(nextEnd);
+          if (nextEnd < customStartDay) {
+            setCustomStartDay(nextEnd);
+          }
+          setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
+        }}
+        className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
+          selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+            ? 'bg-white text-slate-900 border-amber-300'
+            : 'bg-white text-slate-800 border-slate-300'
+        }`}
+      >
+        {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
+          <option key={d} value={d}>
+            {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
+          </option>
+        ))}
+      </select>
+      {workersInCustomRange > 0 && (
+        <span
+          className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+            selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
+              ? 'bg-white text-amber-900'
+              : 'bg-emerald-100 text-emerald-800'
+          }`}
+        >
+          {workersInCustomRange} có công
+        </span>
+      )}
+    </div>
+  );
+
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
       {/* Banner chuyên dụng nếu ở chế độ Bảng lương riêng biệt */}
@@ -2250,20 +2358,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                   label="Chọn kỳ xem lương:"
                 />
 
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
-                  <DebouncedSearchInput
-                    type="text"
-                    placeholder={
-                      seasonalCycleTab === 'TEAM'
-                        ? 'Tìm ngày kỳ lương, mã KL, dự án, tên CN...'
-                        : 'Tìm tên thợ, mã, dự án...'
-                    }
-                    value={searchTerm}
-                    onValueChange={setSearchTerm}
-                    className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-56 focus:outline-sky-600"
-                  />
-                </div>
+                {seasonalCycleTab === 'TEAM' && searchBox}
 
                 {seasonalCycleTab !== 'TEAM' && (
                   <button
@@ -2349,6 +2444,9 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                   <Download className="w-3.5 h-3.5" />
                   <span>Xuất Excel (.xlsx)</span>
                 </button>
+
+                {/* Lọc lương tùy ý từ ngày nào tới ngày nào trong tháng (đưa lên thanh công cụ cho dễ theo dõi) */}
+                {showCustomRangeFilter && customRangeFilter}
               </div>
             </div>
 
@@ -2480,12 +2578,6 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
 
             {/* Thanh chọn Tuần (W1..W6), Đợt (BI1..BI2) hoặc Lọc tùy chọn từ ngày đến ngày trong tháng */}
             {(seasonalCycleTab === '1_WEEK' || seasonalCycleTab === '2_WEEKS' || seasonalCycleTab === '1_MONTH') && (() => {
-              const workersInCustomRange = activeSeasonalWorkers.filter((w) => {
-                if ((w.payrollCycleType || '1_MONTH') !== seasonalCycleTab) return false;
-                const wPeriod = getWorkerForPeriod(w, customDateRangePeriod, salaryAdvances);
-                return (wPeriod.actualWorkDays || 0) > 0 || (wPeriod.overtimeHours || 0) > 0;
-              }).length;
-
               return (
                 <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 text-xs">
                   <span className="font-bold text-slate-600 mr-1">
@@ -2553,82 +2645,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                       );
                     })}
 
-                  {/* Phương án lọc lương tùy ý từ ngày nào tới ngày nào trong tháng */}
-                  <div
-                    className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg border transition ${
-                      selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
-                        ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
-                        : 'bg-sky-50 text-slate-700 border-sky-300 hover:bg-sky-100/70'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSeasonalSubPeriodId('CUSTOM_RANGE')}
-                      className="inline-flex items-center gap-1 font-bold cursor-pointer"
-                      title="Lọc bảng lương theo khoảng ngày tùy ý trong tháng"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>Lọc từ ngày:</span>
-                    </button>
-                    <select
-                      aria-label="Từ ngày"
-                      value={customStartDay}
-                      onChange={(e) => {
-                        const nextStart = Number(e.target.value);
-                        setCustomStartDay(nextStart);
-                        if (nextStart > customEndDay) {
-                          setCustomEndDay(nextStart);
-                        }
-                        setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
-                      }}
-                      className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
-                        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
-                          ? 'bg-white text-slate-900 border-amber-300'
-                          : 'bg-white text-slate-800 border-slate-300'
-                      }`}
-                    >
-                      {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={d}>
-                          {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="font-bold">đến</span>
-                    <select
-                      aria-label="Đến ngày"
-                      value={customEndDay}
-                      onChange={(e) => {
-                        const nextEnd = Number(e.target.value);
-                        setCustomEndDay(nextEnd);
-                        if (nextEnd < customStartDay) {
-                          setCustomStartDay(nextEnd);
-                        }
-                        setSelectedSeasonalSubPeriodId('CUSTOM_RANGE');
-                      }}
-                      className={`px-1.5 py-0.5 rounded font-bold text-xs border outline-none cursor-pointer ${
-                        selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
-                          ? 'bg-white text-slate-900 border-amber-300'
-                          : 'bg-white text-slate-800 border-slate-300'
-                      }`}
-                    >
-                      {Array.from({ length: daysInCurrentMonth }, (_, i) => i + 1).map((d) => (
-                        <option key={d} value={d}>
-                          {String(d).padStart(2, '0')}/{String(currentMonth).padStart(2, '0')}
-                        </option>
-                      ))}
-                    </select>
-                    {workersInCustomRange > 0 && (
-                      <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                          selectedSeasonalSubPeriodId === 'CUSTOM_RANGE'
-                            ? 'bg-white text-amber-900'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        {workersInCustomRange} có công
-                      </span>
-                    )}
-                  </div>
+                  {searchBox}
                 </div>
               );
             })()}
