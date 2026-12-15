@@ -6172,3 +6172,60 @@ export const restoreLostAttendanceDays = async (
     return { success: false, restoredDays, error: e?.message || String(e) };
   }
 };
+
+// =====================================================================
+// CHỐT KỲ LƯƠNG (bảng pncons_period_locks — xem supabase_period_lock.sql)
+// =====================================================================
+
+export interface PeriodLockSnapshotRow {
+  code: string;
+  name: string;
+  workDays: number;
+  otHours: number;
+  totalIncome: number;
+  advance: number;
+  netSalary: number;
+}
+
+export interface PeriodLock {
+  id: string;
+  label: string;
+  cycle_type: string;
+  dates: string[]; // YYYY-MM-DD
+  worker_codes: string[];
+  snapshot: { rows: PeriodLockSnapshotRow[] } | null;
+  locked_at: string;
+}
+
+const isMissingLockTable = (msg?: string) => /pncons_period_locks|does not exist|schema cache/i.test(msg || '');
+
+export const loadPeriodLocks = async (): Promise<{ success: boolean; locks: PeriodLock[]; missingTable?: boolean; error?: string }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, locks: [], error: 'Chưa cấu hình Supabase.' };
+  const { data, error } = await client
+    .from('pncons_period_locks')
+    .select('id, label, cycle_type, dates, worker_codes, snapshot, locked_at');
+  if (error) return { success: false, locks: [], error: error.message, missingTable: isMissingLockTable(error.message) };
+  return { success: true, locks: (data || []) as PeriodLock[] };
+};
+
+export const savePeriodLock = async (
+  lock: Omit<PeriodLock, 'locked_at'>
+): Promise<{ success: boolean; missingTable?: boolean; error?: string }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Chưa cấu hình Supabase.' };
+  const nowIso = new Date().toISOString();
+  const { error } = await client
+    .from('pncons_period_locks')
+    .upsert({ ...lock, locked_at: nowIso, updated_at: nowIso }, { onConflict: 'id' });
+  if (error) return { success: false, error: error.message, missingTable: isMissingLockTable(error.message) };
+  return { success: true };
+};
+
+export const deletePeriodLock = async (id: string): Promise<{ success: boolean; error?: string }> => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Chưa cấu hình Supabase.' };
+  const { error } = await client.from('pncons_period_locks').delete().eq('id', id);
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+};

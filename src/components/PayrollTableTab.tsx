@@ -46,7 +46,11 @@ import {
   getShareableConfigUrl,
   extractSupabaseCredentialsFromAnyText,
   setSupabaseConfig,
+  savePeriodLock,
+  deletePeriodLock,
+  PeriodLockSnapshotRow,
 } from '../services/supabaseService';
+import { usePeriodLocks, refreshPeriodLocks, isLockTableMissing } from '../utils/periodLocks';
 import { formatNumberOnly, formatVND } from '../utils/numberToVietnameseWords';
 import { recomputeEmployeePayroll, syncEmployeeForMonth, getRealCurrentDateInfo } from '../utils/payrollCalculator';
 import {
@@ -61,6 +65,7 @@ import {
   sumWorkerAdvancesForPeriod,
   sumWorkerAdvancesForTimeRange,
   getWeekOwnerMonth,
+  resolveDateInPeriod,
 } from '../data/mockSeasonalWorkers';
 import { MonthYearPicker } from './MonthYearPicker';
 import { SeasonalWorkerReceiptModal } from './SeasonalWorkerReceiptModal';
@@ -1327,6 +1332,142 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
   };
 
   // Dữ liệu thời vụ theo đúng Tab Chu kỳ đã khai báo (Bản Lương 1 Tuần / Bản Lương 2 Tuần / Bản Lương Tháng / Bản Lương Tổ Đội nhiều đợt)
+  // ===== CHỐT KỲ LƯƠNG =====
+  const periodLocks = usePeriodLocks();
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockNotice, setLockNotice] = useState<string | null>(null);
+
+  // Kỳ có thể chốt: 1 tuần / 1 đợt đang chọn, hoặc cả tháng ở tab Lương Tháng
+  const lockablePeriod = useMemo<PayrollPeriodOption | undefined>(() => {
+    if (workerCategory !== 'SEASONAL' || seasonalCycleTab === 'TEAM') return undefined;
+    if (activeSeasonalSubPeriod && selectedSeasonalSubPeriodId !== 'CUSTOM_RANGE') return activeSeasonalSubPeriod;
+    if (seasonalCycleTab === '1_MONTH' && selectedSeasonalSubPeriodId === 'ALL_PERIODS') {
+      return getPayrollPeriods(currentYear, currentMonth, '1_MONTH')[0];
+    }
+    return undefined;
+  }, [workerCategory, seasonalCycleTab, activeSeasonalSubPeriod, selectedSeasonalSubPeriodId, currentYear, currentMonth]);
+
+  const lockablePeriodIsoDates = useMemo(() => {
+    if (!lockablePeriod) return [] as string[];
+    const pY = lockablePeriod.year || currentYear;
+    const pM = lockablePeriod.month || currentMonth;
+    return (lockablePeriod.dates || [])
+      .map((ds) => resolveDateInPeriod(ds, pY, pM))
+      .filter(Boolean)
+      .map((r) => `${r!.year}-${String(r!.month).padStart(2, '0')}-${String(r!.day).padStart(2, '0')}`);
+  }, [lockablePeriod, currentYear, currentMonth]);
+
+  const computeLockRow = (w: SeasonalWorker, period: PayrollPeriodOption): PeriodLockSnapshotRow => {
+    const wp = getWorkerForPeriod(w, period, salaryAdvances);
+    const adv =
+      salaryAdvances !== undefined
+        ? sumWorkerAdvancesForPeriod(salaryAdvances, 'SEASONAL', w, period)
+        : wp.advancePayment || 0;
+    const income = Math.round(Number(wp.totalIncome || 0));
+    return {
+      code: String(w.code || '').trim(),
+      name: w.fullName,
+      workDays: Math.round(Number(wp.actualWorkDays || 0) * 10) / 10,
+      otHours: Math.round(Number(wp.overtimeHours || 0) * 10) / 10,
+      totalIncome: income,
+      advance: Math.round(adv),
+      netSalary: Math.max(0, income - Math.round(Number(wp.personalIncomeTax || 0)) - Math.round(adv)),
+    };
+  };
+
+  const lockCandidates = useMemo(() => {
+    if (!lockablePeriod) return [] as SeasonalWorker[];
+    return activeSeasonalWorkers.filter((w) => (w.payrollCycleType || '1_MONTH') === seasonalCycleTab && w.code);
+  }, [lockablePeriod, activeSeasonalWorkers, seasonalCycleTab]);
+
+  const currentPeriodLock = useMemo(
+    () => (lockablePeriod ? periodLocks.find((l) => l.id === lockablePeriod.periodKey) : undefined),
+    [periodLocks, lockablePeriod]
+  );
+
+  // So sánh số liệu hiện tại với lúc chốt: người nào lệch thì cảnh báo
+  const lockDiffByCode = useMemo(() => {
+    const map = new Map<string, { snap?: PeriodLockSnapshotRow; now: PeriodLockSnapshotRow }>();
+    if (!currentPeriodLock || !lockablePeriod) return map;
+    const snapRows = new Map<string, PeriodLockSnapshotRow>();
+    (currentPeriodLock.snapshot?.rows || []).forEach((r) => snapRows.set(r.code, r));
+    lockCandidates.forEach((w) => {
+      const now = computeLockRow(w, lockablePeriod);
+      const snap = snapRows.get(now.code);
+      const nowHasData = now.workDays > 0 || now.otHours > 0 || now.advance > 0;
+      if (!snap) {
+        if (nowHasData) map.set(now.code, { now });
+        return;
+      }
+      const differs =
+        Math.abs(snap.workDays - now.workDays) > 0.01 ||
+        Math.abs(snap.otHours - now.otHours) > 0.01 ||
+        Math.abs(snap.totalIncome - now.totalIncome) > 1 ||
+        Math.abs(snap.advance - now.advance) > 1 ||
+        Math.abs(snap.netSalary - now.netSalary) > 1;
+      if (differs) map.set(now.code, { snap, now });
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPeriodLock, lockablePeriod, lockCandidates, salaryAdvances]);
+
+  const handleLockPeriod = async () => {
+    if (!lockablePeriod) return;
+    const rows = lockCandidates
+      .map((w) => computeLockRow(w, lockablePeriod))
+      .filter((r) => r.workDays > 0 || r.otHours > 0 || r.advance > 0);
+    const total = rows.reduce((s, r) => s + r.netSalary, 0);
+    if (
+      !window.confirm(
+        `Chốt ${lockablePeriod.label}?\n\n${rows.length} người • Tổng thực lĩnh ${formatNumberOnly(total)} đ\n\nSau khi chốt, ngày công của kỳ này bị khóa trên mọi máy và link chấm công. Muốn sửa phải bấm "Mở chốt".`
+      )
+    ) {
+      return;
+    }
+    setLockBusy(true);
+    try {
+      const res = await savePeriodLock({
+        id: lockablePeriod.periodKey,
+        label: lockablePeriod.label,
+        cycle_type: seasonalCycleTab,
+        dates: lockablePeriodIsoDates,
+        worker_codes: lockCandidates.map((w) => String(w.code).trim()),
+        snapshot: { rows },
+      });
+      if (!res.success) {
+        setLockNotice(
+          res.missingTable
+            ? 'Chưa bật tính năng Chốt kỳ trên Supabase: chạy file supabase_period_lock.sql 1 lần trong SQL Editor.'
+            : `Chưa chốt được: ${res.error}`
+        );
+        return;
+      }
+      await refreshPeriodLocks(true);
+      setLockNotice(`✓ Đã chốt ${lockablePeriod.label}: ${rows.length} người, tổng thực lĩnh ${formatNumberOnly(total)} đ.`);
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
+  const handleUnlockPeriod = async () => {
+    if (!currentPeriodLock) return;
+    if (!window.confirm(`Mở chốt ${currentPeriodLock.label}?\n\nNgày công của kỳ này sẽ sửa được trở lại. Sửa xong nhớ bấm Chốt kỳ lại.`)) {
+      return;
+    }
+    setLockBusy(true);
+    try {
+      const res = await deletePeriodLock(currentPeriodLock.id);
+      if (!res.success) {
+        setLockNotice(`Chưa mở chốt được: ${res.error}`);
+        return;
+      }
+      await refreshPeriodLocks(true);
+      setLockNotice(`Đã mở chốt ${currentPeriodLock.label}. Sửa xong nhớ Chốt kỳ lại.`);
+    } finally {
+      setLockBusy(false);
+    }
+  };
+
   const scaledSeasonal = useMemo(() => {
     // Khi đang ở chế độ xem Bản Lương Thời Vụ (workerCategory === 'SEASONAL'), lọc đúng nhân viên thuộc Tab đang chọn
     const listByCycle =
@@ -2282,6 +2423,58 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                 >
                   ✕
                 </button>
+              </div>
+            )}
+
+            {/* CHỐT KỲ LƯƠNG */}
+            {lockablePeriod && supabaseReady && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                  currentPeriodLock
+                    ? lockDiffByCode.size > 0
+                      ? 'bg-rose-50 border-rose-300 text-rose-900'
+                      : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    : 'bg-slate-50 border-slate-300 text-slate-800'
+                }`}
+              >
+                <div className="font-bold">
+                  {currentPeriodLock ? (
+                    <>
+                      🔒 {currentPeriodLock.label} đã chốt lúc{' '}
+                      {new Date(currentPeriodLock.locked_at).toLocaleString('vi-VN')} •{' '}
+                      {lockDiffByCode.size === 0
+                        ? `Khớp 100% với lúc chốt (${currentPeriodLock.snapshot?.rows?.length || 0} người)`
+                        : `⚠ ${lockDiffByCode.size} người KHÁC với lúc chốt (tô đỏ bên dưới)`}
+                    </>
+                  ) : (
+                    <>Kỳ {lockablePeriod.label} chưa chốt — chốt để khóa ngày công, lương không thể tự thay đổi.</>
+                  )}
+                  {lockNotice && <div className="font-semibold mt-0.5 opacity-90">{lockNotice}</div>}
+                  {isLockTableMissing() && (
+                    <div className="font-semibold mt-0.5 text-rose-700">
+                      Chưa bật Chốt kỳ trên Supabase: chạy file supabase_period_lock.sql 1 lần.
+                    </div>
+                  )}
+                </div>
+                {currentPeriodLock ? (
+                  <button
+                    type="button"
+                    disabled={lockBusy}
+                    onClick={handleUnlockPeriod}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    🔓 Mở chốt
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={lockBusy}
+                    onClick={handleLockPeriod}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black cursor-pointer disabled:opacity-60"
+                  >
+                    🔒 Chốt kỳ này
+                  </button>
+                )}
               </div>
             )}
 
@@ -3606,6 +3799,21 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
                           <span className="group-hover:text-amber-700 group-hover:underline truncate">
                             {w.fullName}
                           </span>
+                          {(() => {
+                            const diff = lockDiffByCode.get(String(w.code || '').trim());
+                            if (!diff) return null;
+                            const tip = diff.snap
+                              ? `Lúc chốt: ${diff.snap.workDays} công, ${diff.snap.otHours}h, thực lĩnh ${formatNumberOnly(diff.snap.netSalary)} đ\nHiện tại: ${diff.now.workDays} công, ${diff.now.otHours}h, thực lĩnh ${formatNumberOnly(diff.now.netSalary)} đ`
+                              : `Người này không có trong kỳ lúc chốt. Hiện tại: ${diff.now.workDays} công, ${diff.now.otHours}h`;
+                            return (
+                              <span
+                                className="shrink-0 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black"
+                                title={tip}
+                              >
+                                ⚠ Khác lúc chốt{diff.snap ? `: ${diff.snap.workDays}c/${diff.snap.otHours}h` : ''}
+                              </span>
+                            );
+                          })()}
                         </div>
                         <Edit3 className="w-3 h-3 text-amber-600 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                       </div>
