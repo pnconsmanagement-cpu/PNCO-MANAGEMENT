@@ -93,6 +93,8 @@ DECLARE
   v_project text;
   v_line text;
   v_msg text;
+  v_status text;
+  v_n int;
 BEGIN
   IF COALESCE(NEW.worker_type, '') <> 'SEASONAL' OR jsonb_typeof(v_new) <> 'object' THEN
     RETURN NULL;
@@ -102,6 +104,11 @@ BEGIN
   IF NOT FOUND OR NOT s.enabled OR s.bot_token IS NULL OR s.chat_id IS NULL THEN
     RETURN NULL;
   END IF;
+
+  SELECT sw.name, sw.trade, sw.project INTO v_name, v_trade, v_project
+  FROM public.seasonal_workers sw WHERE sw.code = NEW.worker_code LIMIT 1;
+  v_name := COALESCE(NULLIF(btrim(v_name), ''), NULLIF(btrim(NEW.worker_name), ''), 'Công nhân');
+  v_project := COALESCE(NULLIF(btrim(v_project), ''), NULLIF(btrim(NEW.project_code), ''), '');
 
   IF TG_OP = 'UPDATE' AND jsonb_typeof(OLD.attendance_data) = 'object' THEN
     v_old := OLD.attendance_data;
@@ -129,15 +136,37 @@ BEGIN
 
     v_count := v_count + 1;
     IF v_count <= 8 THEN
-      v_line := '• ' || to_char(v_date, 'DD/MM') || ': ' || trim_scale(v_units)::text || ' công';
-      IF v_ot > 0 THEN
-        v_line := v_line || ', tăng ca ' || trim_scale(v_ot)::text || 'h';
+      v_status := CASE d->>'statusType'
+        WHEN 'FULL' THEN 'Đủ Công'
+        WHEN 'HALF' THEN 'Nửa Công'
+        WHEN 'LATE' THEN 'Đi Muộn'
+        WHEN 'OT_ONLY' THEN 'Chỉ Tăng Ca'
+        WHEN 'LEAVE' THEN 'Nghỉ Phép'
+        WHEN 'ABSENT' THEN 'Vắng Mặt'
+        ELSE CASE
+          WHEN v_units >= 1 THEN 'Đủ Công'
+          WHEN v_units > 0 THEN 'Nửa Công'
+          ELSE 'Chỉ Tăng Ca'
+        END
+      END;
+      IF v_units > 0 AND v_units <> 1 AND v_units <> 0.5 THEN
+        v_status := v_status || ' (' || trim_scale(v_units)::text || ' công)';
       END IF;
-      IF d->>'shiftType' = 'NIGHT' THEN v_line := v_line || ' (ca đêm)'; END IF;
-      IF COALESCE(btrim(d->>'note'), '') <> '' THEN
-        v_line := v_line || ' - ' || left(btrim(d->>'note'), 80);
-      ELSIF COALESCE(btrim(d->>'location'), '') <> '' THEN
-        v_line := v_line || ' - ' || left(btrim(d->>'location'), 80);
+      IF d->>'shiftType' = 'NIGHT' THEN v_status := v_status || ' - Ca Đêm'; END IF;
+
+      v_n := 1;
+      v_line := v_n || '. Tên Nhân Viên : ' || v_name || ' (' || NEW.worker_code || ')';
+      v_n := v_n + 1;
+      v_line := v_line || chr(10) || v_n || '. Ngày Làm Việc : ' || to_char(v_date, 'DD/MM/YYYY');
+      v_n := v_n + 1;
+      v_line := v_line || chr(10) || v_n || '. Tình Trạng : ' || v_status;
+      IF v_ot > 0 THEN
+        v_n := v_n + 1;
+        v_line := v_line || chr(10) || v_n || '. Số giờ tăng ca : ' || trim_scale(v_ot)::text || ' giờ';
+      END IF;
+      IF v_project <> '' THEN
+        v_n := v_n + 1;
+        v_line := v_line || chr(10) || v_n || '. Dự án : ' || v_project;
       END IF;
       v_lines := v_lines || v_line;
     END IF;
@@ -147,23 +176,10 @@ BEGIN
     RETURN NULL;
   END IF;
   IF v_count > 8 THEN
-    v_lines := v_lines || ('• ... và ' || (v_count - 8) || ' ngày khác');
+    v_lines := v_lines || ('... và ' || (v_count - 8) || ' ngày khác');
   END IF;
 
-  SELECT sw.name, sw.trade, sw.project INTO v_name, v_trade, v_project
-  FROM public.seasonal_workers sw WHERE sw.code = NEW.worker_code LIMIT 1;
-
-  v_msg := '🟢 THỢ THỜI VỤ CHẤM CÔNG' || chr(10)
-    || COALESCE(NULLIF(v_name, ''), NEW.worker_name, 'Công nhân') || ' (' || NEW.worker_code || ')'
-    || CASE WHEN COALESCE(v_trade, '') <> '' THEN ' - ' || v_trade ELSE '' END || chr(10)
-    || CASE WHEN COALESCE(NULLIF(v_project, ''), NEW.project_code, '') <> ''
-         THEN 'Công trình: ' || COALESCE(NULLIF(v_project, ''), NEW.project_code) || chr(10) ELSE '' END
-    || array_to_string(v_lines, chr(10)) || chr(10)
-    || 'Tổng tháng ' || lpad(NEW.month::text, 2, '0') || '/' || NEW.year || ': '
-    || trim_scale(COALESCE(NEW.total_work_days, 0))::text || ' công'
-    || CASE WHEN COALESCE(NEW.total_ot_hours, 0) > 0
-         THEN ', ' || trim_scale(NEW.total_ot_hours)::text || 'h tăng ca' ELSE '' END
-    || chr(10) || 'Lúc ' || to_char(now() AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI DD/MM/YYYY');
+  v_msg := array_to_string(v_lines, chr(10) || chr(10));
 
   PERFORM public.pncons_zalo_send(v_msg);
   RETURN NULL;

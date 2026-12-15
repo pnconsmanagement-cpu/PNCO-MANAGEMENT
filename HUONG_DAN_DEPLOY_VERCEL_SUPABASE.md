@@ -107,13 +107,13 @@ Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay t�
 Mỗi khi một thợ thời vụ chấm công (qua link điện thoại hoặc trên máy tính), Supabase tự gửi 1 tin Zalo cho bạn hoặc nhóm Zalo quản lý, ví dụ:
 
 ```
-🟢 THỢ THỜI VỤ CHẤM CÔNG
-Nguyễn Văn A (PNC-TV05) - Thợ nề
-Công trình: CT Bình Dương
-• 15/12: 1 công, tăng ca 2h - Xây tường tầng 2
-Tổng tháng 12/2026: 12 công, 6h tăng ca
-Lúc 15:29 15/12/2026
+1. Tên Nhân Viên : TRẦN PHẠM QUẢNG ĐÔNG (PNC-TV14)
+2. Ngày Làm Việc : 15/12/2026
+3. Tình Trạng : Đủ Công
+4. Số giờ tăng ca : 3 giờ
+5. Dự án : Coherent Vsip 3
 ```
+(Dòng tăng ca chỉ hiện khi có giờ tăng ca.)
 
 Chỉ báo các ngày công trong 7 ngày gần nhất, nên sửa dữ liệu tháng cũ sẽ không bị gửi tin hàng loạt. Lưu lại mà không đổi gì thì cũng không gửi.
 
