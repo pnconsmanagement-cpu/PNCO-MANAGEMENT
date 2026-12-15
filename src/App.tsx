@@ -5930,8 +5930,8 @@ export default function App() {
               {/* TAB 2: BẢN NHÂN VIÊN THỜI VỤ (CÓ 4 SUB-TABS BÊN TRONG) */}
               {activeTab === 'SEASONAL_WORKERS' && (
                 <div className="space-y-3">
-                  {/* Thanh chuyển đổi 4 Tab con bên trong Tab 2 (ẩn trên 2.1 Danh Sách Thời Vụ theo yêu cầu tinh gọn) */}
-                  {seasonalSubTab !== 'LIST' && (
+                  {/* Thanh chuyển đổi 4 Tab con bên trong Tab 2 (ẩn trên 2.1 và 2.2 theo yêu cầu tinh gọn: thanh bên đã có menu 2.1–2.4, 2.2 có ô chọn tháng riêng) */}
+                  {seasonalSubTab !== 'LIST' && seasonalSubTab !== 'ATTENDANCE' && (
                     <div className="bg-white border border-slate-200 rounded-xl p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <button

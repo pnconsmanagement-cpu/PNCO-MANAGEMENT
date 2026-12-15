@@ -1418,118 +1418,84 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
       {/* Thanh công cụ gọn nhẹ: Tìm kiếm nhân viên chấm công & Lọc theo Tháng / Năm */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Ô tìm kiếm nhanh nhân viên chấm công */}
-        <div className="relative flex-1 min-w-[240px] max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <DebouncedSearchInput
-            type="text"
-            value={searchTerm}
-            onValueChange={setSearchTerm}
-            placeholder="Tìm nhanh tên hoặc mã nhân viên chấm công..."
-            className="w-full pl-9 pr-8 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#0f3d64] rounded-lg text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none transition"
-          />
-          {searchTerm && (
+        {/* Ô tìm kiếm + chọn Tháng / Năm đứng cạnh nhau (bỏ nút lọc chu kỳ lương cho gọn) */}
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+          {/* Ô tìm kiếm nhanh nhân viên chấm công */}
+          <div className="relative flex-1 min-w-[240px] max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <DebouncedSearchInput
+              type="text"
+              value={searchTerm}
+              onValueChange={setSearchTerm}
+              placeholder="Tìm nhanh tên hoặc mã nhân viên chấm công..."
+              className="w-full pl-9 pr-8 py-1.5 bg-slate-50 focus:bg-white border border-slate-200 focus:border-[#0f3d64] rounded-lg text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none transition"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                title="Xóa tìm kiếm"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Bộ lọc Tháng / Năm */}
+          <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 gap-1">
             <button
               type="button"
-              onClick={() => setSearchTerm('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              title="Xóa tìm kiếm"
+              onClick={() => {
+                if (currentMonth === 1) onChangeMonthYear(12, currentYear - 1);
+                else onChangeMonthYear(currentMonth - 1, currentYear);
+              }}
+              className="w-6 h-6 rounded hover:bg-white hover:shadow-2xs flex items-center justify-center text-slate-600 cursor-pointer transition"
+              title="Tháng trước"
             >
-              <X className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4" />
             </button>
-          )}
-        </div>
 
-        {/* Thanh lọc nhanh theo Chu kỳ lương (Thời vụ) */}
-        {attendanceGroup !== 'PERMANENT' && (
-          <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg p-0.5 gap-0.5">
-            {(
-              [
-                { key: 'ALL', label: 'Tất cả' },
-                { key: '1_WEEK', label: 'Lương 1 Tuần' },
-                { key: '2_WEEKS', label: 'Lương 2 Tuần' },
-                { key: '1_MONTH', label: 'Lương Tháng' },
-              ] as const
-            ).map((opt) => {
-              const active = cycleFilter === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setCycleFilter(opt.key)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
-                    active
-                      ? 'bg-[#0f3d64] text-white shadow-2xs'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                  }`}
-                  title={`Chỉ hiện nhân viên ${opt.label === 'Tất cả' ? 'mọi chu kỳ lương' : opt.label}`}
-                >
-                  {opt.label}
-                  <span
-                    className={`text-[10px] font-bold px-1.5 rounded-full ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {cycleCounts[opt.key]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+            <div className="flex items-center gap-1 px-2 text-xs font-semibold text-slate-800">
+              <span>tháng</span>
+              <select
+                value={currentMonth}
+                onChange={(e) => onChangeMonthYear(Number(e.target.value), currentYear)}
+                className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
+              >
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={m}>
+                    {m < 10 ? `0${m}` : m}
+                  </option>
+                ))}
+              </select>
+              <span>năm</span>
+              <select
+                value={currentYear}
+                onChange={(e) => onChangeMonthYear(currentMonth, Number(e.target.value))}
+                className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
+              >
+                {getYearOptions(currentYear).map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        {/* Bộ lọc Tháng / Năm */}
-        <div className="inline-flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (currentMonth === 1) onChangeMonthYear(12, currentYear - 1);
-              else onChangeMonthYear(currentMonth - 1, currentYear);
-            }}
-            className="w-6 h-6 rounded hover:bg-white hover:shadow-2xs flex items-center justify-center text-slate-600 cursor-pointer transition"
-            title="Tháng trước"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          <div className="flex items-center gap-1 px-2 text-xs font-semibold text-slate-800">
-            <span>tháng</span>
-            <select
-              value={currentMonth}
-              onChange={(e) => onChangeMonthYear(Number(e.target.value), currentYear)}
-              className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
+            <button
+              type="button"
+              onClick={() => {
+                if (currentMonth === 12) onChangeMonthYear(1, currentYear + 1);
+                else onChangeMonthYear(currentMonth + 1, currentYear);
+              }}
+              className="w-6 h-6 rounded hover:bg-white hover:shadow-2xs flex items-center justify-center text-slate-600 cursor-pointer transition"
+              title="Tháng sau"
             >
-              {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                <option key={m} value={m}>
-                  {m < 10 ? `0${m}` : m}
-                </option>
-              ))}
-            </select>
-            <span>năm</span>
-            <select
-              value={currentYear}
-              onChange={(e) => onChangeMonthYear(currentMonth, Number(e.target.value))}
-              className="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
-            >
-              {getYearOptions(currentYear).map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (currentMonth === 12) onChangeMonthYear(1, currentYear + 1);
-              else onChangeMonthYear(currentMonth + 1, currentYear);
-            }}
-            className="w-6 h-6 rounded hover:bg-white hover:shadow-2xs flex items-center justify-center text-slate-600 cursor-pointer transition"
-            title="Tháng sau"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Nút Lưu Data thủ công cho Bản Chấm Công */}
