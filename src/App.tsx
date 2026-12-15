@@ -5634,15 +5634,18 @@ export default function App() {
               />
             </div>
 
-            {/* Metric Summary Cards — Đồng bộ 100% với Bản Chấm Công và Bản Lương */}
-            <div className="no-print">
-              <MetricCards
-                employees={syncedEmployees}
-                seasonalWorkers={syncedSeasonalWorkers}
-                activeCategory={activeTab === 'SEASONAL_WORKERS' ? 'SEASONAL' : 'PERMANENT'}
-                config={config}
-              />
-            </div>
+            {/* Metric Summary Cards — Đồng bộ 100% với Bản Chấm Công và Bản Lương
+                (Ẩn ở 2.1 Danh Sách Thời Vụ cho gọn: số liệu chấm công đã có ở 2.2 Bản Chấm Công) */}
+            {!(activeTab === 'SEASONAL_WORKERS' && seasonalSubTab === 'LIST') && (
+              <div className="no-print">
+                <MetricCards
+                  employees={syncedEmployees}
+                  seasonalWorkers={syncedSeasonalWorkers}
+                  activeCategory={activeTab === 'SEASONAL_WORKERS' ? 'SEASONAL' : 'PERMANENT'}
+                  config={config}
+                />
+              </div>
+            )}
 
             {/* Tab Views */}
             <div className="flex-1">
