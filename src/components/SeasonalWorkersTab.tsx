@@ -898,59 +898,6 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
             />
           </div>
 
-          {/* Lọc Trạng thái làm việc (Chỉ Đang làm việc mới hiện sang 2.2, 2.3, 2.4) */}
-          <select
-            value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value as any)}
-            className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-bold text-slate-800 text-xs"
-          >
-            <option value="ALL">Trạng thái làm việc (Tất cả: {workers.length})</option>
-            <option value="ACTIVE">🟢 Đang làm việc ({stats.activeWorkers})</option>
-            <option value="COMPLETED">⚪ Đã nghỉ / Xong việc ({workers.length - stats.activeWorkers})</option>
-          </select>
-
-          {/* Lọc Chu kỳ lương */}
-          <select
-            value={selectedWorkerCycleFilter}
-            onChange={(e) => setSelectedWorkerCycleFilter(e.target.value as any)}
-            className="px-2.5 py-1.5 border border-sky-300 rounded-lg bg-sky-50/50 font-bold text-[#0f3d64] text-xs"
-          >
-            <option value="ALL">Chu kỳ lương (Tất cả)</option>
-            <option value="1_WEEK">Lương 1 Tuần</option>
-            <option value="2_WEEKS">Lương 2 Tuần</option>
-            <option value="1_MONTH">Lương Tháng</option>
-            <option value="TEAM">Tổ Đội (Không chấm công)</option>
-          </select>
-
-          {/* Lọc Dự án */}
-          <select
-            value={selectedProject}
-            onChange={(e) => setSelectedProject(e.target.value)}
-            className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-medium text-slate-700 text-xs"
-          >
-            <option value="ALL">Tất cả công trình ({projects.length})</option>
-            {projects.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
-
-          {/* Lọc Nghề nghiệp */}
-          <select
-            value={selectedTrade}
-            onChange={(e) => setSelectedTrade(e.target.value)}
-            className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-medium text-slate-700 text-xs"
-          >
-            <option value="ALL">Tất cả nghề nghiệp</option>
-            {trades.map((t) => (
-              <option key={t} value={t}>
-                {t}
-                {isStandardTradeCategory(t) ? '' : ' (chưa phân loại)'}
-              </option>
-            ))}
-          </select>
-
           {/* Lọc Tổ đội */}
           <select
             value={selectedTeam}
@@ -965,80 +912,11 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
             ))}
             <option value="__NONE__">Chưa xếp tổ đội</option>
           </select>
-          {onUpdateTeamNames && (
-            <button
-              type="button"
-              onClick={() => setIsTeamManagerOpen(true)}
-              className="px-2.5 py-1.5 border border-purple-300 rounded-lg bg-white font-bold text-purple-800 text-xs flex items-center gap-1 cursor-pointer hover:bg-purple-50"
-              title="Thêm, đổi tên, xóa Tổ Đội"
-            >
-              <Users className="w-3.5 h-3.5" /> Quản lý Tổ Đội
-            </button>
-          )}
-
-          {/* Lọc Hình thức nhận lương */}
-          <select
-            value={selectedPaymentMethod}
-            onChange={(e) => setSelectedPaymentMethod(e.target.value as any)}
-            className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-medium text-slate-700 text-xs"
-          >
-            <option value="ALL">Hình thức nhận lương (Tất cả)</option>
-            <option value="BANK">Chuyển khoản ATM</option>
-            <option value="CASH">Tiền mặt tại công trường</option>
-          </select>
-
-          {/* Lọc Cam kết 08 */}
-          <select
-            value={selectedTaxFilter}
-            onChange={(e) => setSelectedTaxFilter(e.target.value as any)}
-            className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-medium text-slate-700 text-xs"
-          >
-            <option value="ALL">Thuế TNCN (Tất cả)</option>
-            <option value="HAS_COMMITMENT">Đã có Cam kết 08 (Miễn thuế)</option>
-            <option value="NO_COMMITMENT">Chưa có Cam kết (Khấu trừ 10%)</option>
-          </select>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Bộ sắp xếp thứ tự đồng bộ đa máy */}
-          <div className="flex items-center gap-1.5 bg-slate-100/90 border border-slate-300 rounded-lg px-2.5 py-1 text-xs">
-            <ArrowUpDown className="w-3.5 h-3.5 text-sky-700 shrink-0" />
-            <span className="font-semibold text-slate-600 hidden sm:inline">Sắp xếp:</span>
-            <select
-              value={sortField}
-              onChange={(e) => setSortField(e.target.value as any)}
-              className="bg-transparent font-medium text-slate-800 focus:outline-none cursor-pointer text-xs"
-            >
-              <option value="default">Thứ tự STT / Mã thợ (Chuẩn đồng bộ)</option>
-              <option value="code">Mã thợ (PNC-TV01, TV02...)</option>
-              <option value="name">Họ và tên thợ (A &rarr; Z)</option>
-              <option value="dailyRate">Đơn giá ngày</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-              className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-white text-sky-800 border border-slate-300 hover:bg-sky-50 cursor-pointer shadow-2xs transition"
-              title={sortDirection === 'asc' ? 'Đang sắp xếp Tăng dần (A-Z, 1-9). Bấm để đảo chiều.' : 'Đang sắp xếp Giảm dần (Z-A, 9-1). Bấm để đảo chiều.'}
-            >
-              {sortDirection === 'asc' ? '▲ Tăng' : '▼ Giảm'}
-            </button>
-          </div>
-
-          {/* Nút Chuẩn hóa & Khóa STT đồng bộ đa máy */}
-          <button
-            type="button"
-            onClick={() => handleNormalizeOrder('code')}
-            className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-[#0f3d64] border border-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
-            title="Đánh lại số thứ tự STT (1, 2, 3...) theo Mã thợ tăng dần và lưu cố định lên Cloud để tất cả máy tính hiển thị chuẩn xác 100%"
-          >
-            <ListOrdered className="w-3.5 h-3.5 text-sky-700" />
-            <span>Chuẩn hóa STT (1, 2, 3...)</span>
-          </button>
-
-          <span className="text-xs text-slate-500 font-semibold ml-auto">
-            Hiển thị <strong>{filteredWorkers.length}</strong> / {workers.length} công nhân
-          </span>
-        </div>
+        <span className="text-xs text-slate-500 font-semibold ml-auto">
+          Hiển thị <strong>{filteredWorkers.length}</strong> / {workers.length} công nhân
+        </span>
       </div>
 
       {/* THANH HÀNH ĐỘNG HÀNG LOẠT (BULK ACTION BAR KHI CHỌN >= 1 CÔNG NHÂN) */}
@@ -1171,7 +1049,24 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                 <div>Chu kỳ lương</div>
               </th>
               <th className="p-2.5 border-r border-sky-800 min-w-[140px]">Nghề nghiệp / Bậc thợ</th>
-              <th className="p-2.5 border-r border-sky-800 min-w-[130px]">Tên Tổ Đội</th>
+              <th className="p-2.5 border-r border-sky-800 min-w-[130px]">
+                <div className="flex items-center justify-between gap-1">
+                  <span>Tên Tổ Đội</span>
+                  {onUpdateTeamNames && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsTeamManagerOpen(true);
+                      }}
+                      className="p-0.5 rounded hover:bg-[#185e99] cursor-pointer"
+                      title="Thêm, đổi tên, xóa Tổ Đội"
+                    >
+                      <Sliders className="w-3 h-3 text-amber-300" />
+                    </button>
+                  )}
+                </div>
+              </th>
               <th className="p-2.5 border-r border-sky-800 min-w-[160px]">Công trình</th>
               <th className="p-2.5 border-r border-sky-800 text-center min-w-[110px]">SĐT / CCCD</th>
               <th
@@ -1582,7 +1477,8 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
                 —
               </td>
               <td colSpan={4} className="p-2.5 text-slate-600 text-[11px] font-semibold">
-                🟢 {stats.activeWorkers} đang làm việc &bull; {filteredWorkers.length - stats.activeWorkers} đã nghỉ
+                🟢 {filteredWorkers.filter((w) => (w.status || 'ACTIVE') === 'ACTIVE').length} đang làm việc &bull;{' '}
+                {filteredWorkers.filter((w) => (w.status || 'ACTIVE') !== 'ACTIVE').length} đã nghỉ
               </td>
             </tr>
           </tfoot>
