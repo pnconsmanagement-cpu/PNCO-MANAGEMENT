@@ -938,9 +938,32 @@ let cachedClient: SupabaseClient | null = null;
  * Chỉ tăng số này khi muốn chặn thêm các bản app cũ hơn (và cập nhật số tối thiểu trong file SQL).
  */
 export const PNCONS_CLIENT_VERSION = '20261213';
+// Mỗi yêu cầu GHI lên Supabase tối đa 40 giây (tải về tối đa 90 giây): mạng chập chờn / Cloud không trả lời thì báo lỗi để app tự thử lại,
+// thay vì treo mãi khiến nút "Đang tự lưu..." đếm giây không dừng.
+export const SUPABASE_REQUEST_TIMEOUT_MS = 40000;
+const fetchWithTimeout: typeof fetch = (input: any, init?: any) => {
+  const controller = new AbortController();
+  const outerSignal: AbortSignal | undefined = init?.signal;
+  if (outerSignal) {
+    if (outerSignal.aborted) controller.abort();
+    else outerSignal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+  // Tải dữ liệu (GET) có thể nặng khi mở app trên mạng chậm -> cho lâu hơn (90 giây)
+  const method = String(init?.method || 'GET').toUpperCase();
+  const limitMs = method === 'GET' || method === 'HEAD' ? 90000 : SUPABASE_REQUEST_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), limitMs);
+  return fetch(input, { ...(init || {}), signal: controller.signal })
+    .catch((err: any) => {
+      if (controller.signal.aborted && !outerSignal?.aborted) {
+        throw new Error(`Supabase Cloud không trả lời sau ${limitMs / 1000} giây (mạng chậm?)`);
+      }
+      throw err;
+    })
+    .finally(() => clearTimeout(timer));
+};
 const pnconsClientOptions = {
   auth: { persistSession: false },
-  global: { headers: { 'x-pncons-client': PNCONS_CLIENT_VERSION } },
+  global: { headers: { 'x-pncons-client': PNCONS_CLIENT_VERSION }, fetch: fetchWithTimeout },
 };
 
 /**
@@ -2117,8 +2140,9 @@ export const syncSeasonalWorkersToSupabase = async (
     }
 
     // CHỐNG "HỒI SINH" THỢ ĐÃ XÓA (theo danh sách đã xóa lưu trên Cloud): bỏ khỏi lượt lưu và khỏi máy này
+    let tombs: DeletedWorkerTomb[] = [];
     if (!seaLookupFailed) {
-      const tombs = await loadDeletedWorkerTombs(client);
+      tombs = await loadDeletedWorkerTombs(client);
       if (tombs.length > 0) {
         const before = workers.length;
         workers = workers.filter((w) => {
@@ -2378,6 +2402,20 @@ export const syncSeasonalWorkersToSupabase = async (
       };
     });
 
+    // NGƯỜI ĐÃ XÓA MÀ BỊ ĐỔI SANG MÃ / ID MỚI (vd. bản trùng được đổi mã PNC-TV45): Cloud sẽ âm thầm bỏ qua dòng này
+    // (supabase_protect_deleted_workers.sql), trả về 0 dòng. Trước đây app tưởng là lỗi RLS và thử lại hàng chục lần
+    // (từng người một) -> "Đang tự lưu..." rất lâu. Nay bỏ họ ra khỏi lượt lưu và khỏi máy này luôn.
+    const blockedByTombIds = new Set<string>();
+    if (tombs.length > 0) {
+      payload.forEach((p, i) => {
+        if (existingById.has(String(p.id)) || (p.code && existingByCode.has(p.code))) return;
+        if (isWorkerBlockedByTomb(materializedWorkers[i], tombs, false)) blockedByTombIds.add(String(p.id));
+      });
+      if (blockedByTombIds.size > 0) {
+        console.warn('[Supabase Sync] Bỏ qua công nhân đã xóa (bị đổi mã/ID):', Array.from(blockedByTombIds));
+      }
+    }
+
     // CHỈ GHI NHỮNG THỢ CÓ THAY ĐỔI TRÊN MÁY NÀY (xem giải thích ở syncEmployeesToSupabase):
     // thợ không bị sửa trên máy này thì giữ nguyên bản mới nhất trên Cloud, không ghi đè.
     const skipSeaWriteIds = new Set<string>();
@@ -2407,6 +2445,7 @@ export const syncSeasonalWorkersToSupabase = async (
     materializedWorkers.forEach((w, idx) => {
       if (w.payrollCycleType === 'TEAM') return;
       if (skipSeaWriteIds.has(String(w.id))) return;
+      if (blockedByTombIds.has(String(w.id))) return;
       const workerCode = String(w.code || w.id || `PNC-TV${String(idx + 1).padStart(2, '0')}`).trim();
       workerCodeSet.add(workerCode);
       if (w.monthlyAttendance) {
@@ -2484,7 +2523,21 @@ export const syncSeasonalWorkersToSupabase = async (
       ]).catch(() => {});
     }
 
-    payload = payload.filter((p) => !skipSeaWriteIds.has(p.id));
+    payload = payload.filter((p) => !skipSeaWriteIds.has(p.id) && !blockedByTombIds.has(String(p.id)));
+    const keptWorkers =
+      blockedByTombIds.size > 0
+        ? materializedWorkers.filter((w) => !blockedByTombIds.has(String(w.id)))
+        : materializedWorkers;
+
+    if (payload.length === 0) {
+      if (attPayloads.length > 0) await upsertAttendanceRecordsSafe(client, attPayloads);
+      return {
+        success: true,
+        count: 0,
+        message: 'Không có thợ thời vụ nào thay đổi cần ghi.',
+        mergedWorkers: keptWorkers,
+      };
+    }
 
     const syncSeaAttPromise = upsertAttendanceRecordsSafe(client, attPayloads);
 
@@ -2501,6 +2554,30 @@ export const syncSeasonalWorkersToSupabase = async (
       syncSeaAttPromise,
     ]);
     let error = checkSeaUpsertVerified(seaUpsertRes);
+
+    // 0 dòng mà không lỗi: kiểm tra xem có phải Cloud vừa chặn người đã xóa không (danh sách đã xóa vừa cập nhật).
+    // Nếu đúng thì đó không phải lỗi -> không thử lại hàng chục lần.
+    if (error && !seaUpsertRes.error) {
+      const freshTombs = await loadDeletedWorkerTombs(client);
+      const allBlocked =
+        freshTombs.length > 0 &&
+        payload.every((p) => {
+          const name = normTombName((p.worker_data as any)?.fullName || p.name);
+          return freshTombs.some(
+            (t) => t.worker_id === String(p.id) || (!!p.code && t.worker_code === p.code && normTombName(t.full_name) === name)
+          );
+        });
+      if (allBlocked) {
+        const blockedNow = new Set(payload.map((p) => String(p.id)));
+        console.warn('[Supabase Sync] Cloud đã chặn công nhân đã xóa, bỏ khỏi máy này:', Array.from(blockedNow));
+        return {
+          success: true,
+          count: 0,
+          message: 'Công nhân đã xóa trên Cloud, không ghi lại.',
+          mergedWorkers: keptWorkers.filter((w) => !blockedNow.has(String(w.id))),
+        };
+      }
+    }
 
     if (error) {
       console.warn('Sync seasonal_workers by id failed, retrying onConflict code:', error.message);
@@ -2645,7 +2722,7 @@ export const syncSeasonalWorkersToSupabase = async (
       success: true,
       count: payload.length,
       message: `Đã đồng bộ ${payload.length} công nhân thời vụ và toàn bộ chấm công lên Supabase.`,
-      mergedWorkers: materializedWorkers,
+      mergedWorkers: keptWorkers,
     };
   } catch (e: any) {
     console.error('Sync seasonal_workers exception:', e);
