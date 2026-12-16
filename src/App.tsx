@@ -1469,6 +1469,19 @@ export default function App() {
     return () => clearTimeout(watchdog);
   }, [cloudSyncStatus]);
 
+  // Watchdog cho các lượt lưu ngầm (lưu 1 thợ, không bật trạng thái 'syncing'): nếu quá 90 giây vẫn chưa xong
+  // thì thôi hiện "Đang tự lưu..." (mỗi yêu cầu mạng đã tự hủy sau 40 giây nên lượt lưu đó sẽ báo lỗi và tự thử lại).
+  useEffect(() => {
+    if (savingSince === null) return;
+    const watchdog = setTimeout(() => {
+      if (manualSyncInFlightRef.current) return;
+      activeSyncCountRef.current = 0;
+      isSyncingRef.current = false;
+      setSavingSince(null);
+    }, 90000);
+    return () => clearTimeout(watchdog);
+  }, [savingSince]);
+
   const configRef = useRef(config);
   const employeesRef = useRef(employees);
   const seasonalWorkersRef = useRef(seasonalWorkers);
@@ -3804,8 +3817,11 @@ export default function App() {
         };
         const track = <T,>(name: string, p: Promise<T>): Promise<T> => {
           pendingSaveStepsRef.current.add(name);
+          const t0 = Date.now();
           return p.finally(() => {
             pendingSaveStepsRef.current.delete(name);
+            const ms = Date.now() - t0;
+            if (ms > 5000) console.warn(`[Tự lưu] Bước "${name}" chậm: ${(ms / 1000).toFixed(1)} giây`);
           });
         };
         const [cfgRes, empRes, seaRes, teamRes, projRes, advRes] = await Promise.all([
