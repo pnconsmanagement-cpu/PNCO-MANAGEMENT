@@ -1994,6 +1994,35 @@ export const syncSeasonalWorkersToSupabase = async (
     return { success: true, count: 0, message: 'Không có thợ thời vụ nào để đồng bộ.' };
   }
 
+  // CHỐNG ĐẺ THỢ TRÙNG: cùng Mã thợ + cùng Họ tên = cùng một người bị lặp trong danh sách gửi lên
+  // (bản cũ trên máy / tab khác). Gộp làm một, KHÔNG đổi bản lặp thành người mới mang mã PNC-TVxx khác
+  // (trước đây bước đổi mã bên dưới tạo ra thợ trùng như PNC-TV44, PNC-TV45; xóa xong lần lưu sau lại tạo lại).
+  {
+    const firstByCode = new Map<string, number>();
+    const deduped: SeasonalWorker[] = [];
+    let dropped = 0;
+    workers.forEach((w) => {
+      const wCode = String(w?.code || '').trim();
+      const name = normalizeEmpName(w?.fullName);
+      const prevIdx = wCode ? firstByCode.get(wCode) : undefined;
+      if (w && prevIdx !== undefined && name && normalizeEmpName(deduped[prevIdx].fullName) === name) {
+        const kept = deduped[prevIdx];
+        deduped[prevIdx] = {
+          ...kept,
+          monthlyAttendance: { ...(w.monthlyAttendance || {}), ...(kept.monthlyAttendance || {}) },
+        };
+        dropped++;
+        return;
+      }
+      if (wCode && prevIdx === undefined) firstByCode.set(wCode, deduped.length);
+      deduped.push(w);
+    });
+    if (dropped > 0) {
+      console.warn(`[Supabase Sync] Gộp ${dropped} dòng thợ bị lặp (cùng mã + cùng tên), không tạo thợ mới.`);
+      workers = deduped;
+    }
+  }
+
   try {
     // 1. LUÔN tải đầy đủ worker_data + toàn bộ attendance_records (bao gồm attendance_data & updated_at)
     // để hợp nhất AN TOÀN THEO TỪNG NGÀY, TUYỆT ĐỐI KHÔNG BAO GIỜ ghi đè mất chấm công từ máy tính / tab / di động khác!

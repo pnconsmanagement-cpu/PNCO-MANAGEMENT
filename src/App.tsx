@@ -781,8 +781,28 @@ export default function App() {
     const deletedSeaSet = getDeletedKeys(DELETED_SEA_STORAGE_KEY);
     const seenCodes = new Set<string>();
     const seenIds = new Set<string>();
+    // Mã thợ -> vị trí trong danh sách gốc của người đầu tiên dùng mã đó (để nhận ra bản trùng của CÙNG một người)
+    const firstIdxByCode = new Map<string, number>();
+    const keptRaw: SeasonalWorker[] = [];
+    rawList.forEach((w) => {
+      if (!w) return;
+      const codeStr = String(w.code || '').trim();
+      const name = normalizeEmpName(w.fullName);
+      const prevIdx = codeStr ? firstIdxByCode.get(codeStr) : undefined;
+      if (prevIdx !== undefined && name && normalizeEmpName(keptRaw[prevIdx].fullName) === name) {
+        // CÙNG mã + CÙNG họ tên = cùng một người bị lặp (bản cũ trên máy / tab khác).
+        // Gộp chấm công các tháng còn thiếu vào bản đầu, KHÔNG tạo thành người mới mang mã PNC-TVxx khác
+        // (trước đây chỗ này đẻ ra thợ trùng như PNC-TV44, PNC-TV45 và xóa xong lại hiện lại).
+        const kept = keptRaw[prevIdx];
+        const mergedMonthly = { ...(w.monthlyAttendance || {}), ...(kept.monthlyAttendance || {}) };
+        keptRaw[prevIdx] = { ...kept, monthlyAttendance: mergedMonthly };
+        return;
+      }
+      if (codeStr && prevIdx === undefined) firstIdxByCode.set(codeStr, keptRaw.length);
+      keptRaw.push(w);
+    });
     const result: SeasonalWorker[] = [];
-    rawList.forEach((w, idx) => {
+    keptRaw.forEach((w, idx) => {
       if (!w) return;
       const codeStr = String(w.code || '');
       if (codeStr.startsWith('PNC00') || w.trade === 'Nhân viên chính thức') return;
