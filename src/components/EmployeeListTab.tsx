@@ -765,162 +765,6 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* 1. TOP BANNER GIỐNG NHÂN LỰC THỜI VỤ: Thiết kế màu xanh `#0f3d64` đẳng cấp */}
-      {/* ========================================================================= */}
-      <div className="bg-gradient-to-r from-[#0f3d64] via-[#154c79] to-[#0f3d64] text-white p-4 sm:p-5 rounded-2xl shadow-md flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3 bg-sky-400/20 border border-sky-400/40 rounded-xl shrink-0">
-            <Users className="w-7 h-7 text-sky-300" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-black tracking-wide uppercase">
-                1. DANH SÁCH NHÂN VIÊN THƯỜNG TRỰC CHÍNH THỨC
-              </h2>
-              <span className="px-2.5 py-0.5 bg-sky-400 text-slate-950 font-black rounded text-[10px] uppercase tracking-wider shadow-xs">
-                Hồ sơ nhân sự &bull; Hợp đồng lao động &bull; Khai báo định mức
-              </span>
-            </div>
-            <p className="text-xs text-sky-100 mt-1 max-w-3xl leading-relaxed">
-              Quản lý thông tin khai báo hồ sơ nhân viên chính thức, chức danh, mức lương cơ bản, phụ cấp cố định, hợp đồng lao động và tài khoản ngân hàng. (Chấm công tại mục 1.2 Bản Chấm Công, tính lương tại mục 1.3 Bản Lương).
-            </p>
-          </div>
-        </div>
-
-        {/* Thanh tác vụ chính */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Nút LƯU DATA thủ công */}
-          {onSaveData && (
-            <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData ? 'syncing' : undefined} />
-          )}
-
-          {/* Nút Thêm nhân viên */}
-          <button
-            id="btn-add-permanent-employee"
-            type="button"
-            onClick={() => {
-              setEditingEmployee(null);
-              setIsModalOpen(true);
-            }}
-            className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4 text-slate-950 stroke-[2.5]" />
-            <span>+ Thêm nhân viên mới</span>
-          </button>
-
-          {/* Xuất file Excel */}
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer"
-            title="Xuất file Excel danh sách hồ sơ nhân sự"
-          >
-            <Download className="w-4 h-4" />
-            <span>Xuất Excel</span>
-          </button>
-
-          {/* Nút Quy trình Tăng lương hàng năm */}
-          <button
-            id="btn-annual-salary-review"
-            type="button"
-            onClick={() => {
-              const firstTarget = filteredEmployees.find((e) => e.status !== 'RESIGNED') || employees[0];
-              if (firstTarget) {
-                setSalaryReviewEmployee(firstTarget);
-                setIsSalaryReviewOpen(true);
-              }
-            }}
-            className="px-3 py-2 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white rounded-lg font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs whitespace-nowrap"
-            title="Thực hiện quy trình tăng lương hàng năm, ban hành Phụ lục HĐLĐ và gửi Email cho nhân viên"
-          >
-            <TrendingUp className="w-4 h-4 text-amber-200" />
-            <span>Tăng lương & Phụ lục HĐ</span>
-          </button>
-
-          {/* Nút Chuyển nhanh sang Nhân lực thời vụ */}
-          {onGoToSeasonalWorkers && (
-            <button
-              id="btn-goto-seasonal-workers"
-              type="button"
-              onClick={onGoToSeasonalWorkers}
-              className="px-3.5 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 rounded-lg font-bold flex items-center gap-1.5 transition cursor-pointer shadow-xs whitespace-nowrap"
-              title="Chuyển sang Tab 2. Quản lý Công nhân kỹ thuật & Nhân lực thời vụ công trình"
-            >
-              <HardHat className="w-4 h-4 text-amber-300" />
-              <span>Chuyển sang 2. Nhân Lực Thời Vụ →</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 2. THẺ CHỈ SỐ THỐNG KÊ TỔNG QUAN HỒ SƠ NHÂN SỰ (4 METRIC CARDS) */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between shadow-xs">
-          <div>
-            <div className="text-slate-500 font-medium">Tổng số nhân sự chính thức</div>
-            <div className="text-xl font-black text-slate-900 mt-0.5">{totalCount} người</div>
-            <div className="text-[10px] text-slate-500 mt-0.5">
-              {departments.length} phòng ban chuyên môn
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-[#0f3d64] shrink-0">
-            <Users className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between shadow-xs">
-          <div>
-            <div className="text-slate-500 font-medium">Trạng thái làm việc</div>
-            <div className="text-xl font-black text-emerald-700 mt-0.5">
-              {activeCount} / {totalCount} người
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">
-              🟢 {activeCount} đang làm &bull; 🔴 {resignedCount} đã nghỉ
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
-            <CalendarCheck className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between shadow-xs">
-          <div>
-            <div className="text-slate-500 font-medium">Hợp đồng lao động</div>
-            <div className="text-xl font-black text-sky-950 mt-0.5">
-              {contractStats.unlimited} vô thời hạn
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">
-              {contractStats.fixed} có thời hạn &bull; {contractStats.probationOrOther} thử việc
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
-            <FileText className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between shadow-xs">
-          <div>
-            <div className="text-slate-500 font-medium">Tổng mức lương cơ bản khai báo</div>
-            <div className="text-xl font-black text-[#0f3d64] mt-0.5">
-              {formatVND(
-                employees
-                  .filter((e) => (e.status || 'ACTIVE') === 'ACTIVE')
-                  .reduce((s, e) => s + (e.baseSalary || 0), 0)
-              )}
-            </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">
-              Định mức lương hợp đồng đang làm việc
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-800 shrink-0">
-            <DollarSign className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* ========================================================================= */}
       {/* 3. THANH TÌM KIẾM, BỘ LỌC HỒ SƠ & SAO LƯU DỮ LIỆU */}
       {/* ========================================================================= */}
       <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
@@ -981,6 +825,23 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
 
           {/* Nút Xuất CSV & Sao lưu */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Nút Lưu Data & Thêm nhân viên mới */}
+            {onSaveData && (
+              <AutoSaveBadge hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={isSavingData ? 'syncing' : undefined} />
+            )}
+            <button
+              id="btn-add-permanent-employee"
+              type="button"
+              onClick={() => {
+                setEditingEmployee(null);
+                setIsModalOpen(true);
+              }}
+              className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-lg shadow-sm flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4 text-slate-950 stroke-[2.5]" />
+              <span>+ Thêm nhân viên mới</span>
+            </button>
+
             <button
               type="button"
               onClick={handleExportCSV}
