@@ -169,7 +169,7 @@ export function getUnrecordedDayProject(
 
 /** Dự án của một ngày công thợ thời vụ: dự án đã ghi ở ngày đó, chưa ghi thì theo getUnrecordedDayProject. */
 export function getDayProject(
-  detail: DailyAttendanceDetail | undefined,
+  detail: Pick<DailyAttendanceDetail, 'location'> | undefined,
   dateStr: string | undefined,
   homeProject: string | undefined,
   projects: Project[]

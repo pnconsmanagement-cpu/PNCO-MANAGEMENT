@@ -255,7 +255,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     dayOfWeek: string;
   } | null>(null);
   const [customOtInput, setCustomOtInput] = useState<string>('');
-  // Dự án chọn trước cho ô ngày CHƯA chấm công (null = chưa chọn, '' = theo hồ sơ thợ)
+  // Dự án chọn trước cho ô ngày CHƯA chấm công (null = chưa chọn)
   const [pendingProject, setPendingProject] = useState<string | null>(null);
   useEffect(() => {
     setPendingProject(null);
@@ -1097,10 +1097,13 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       Object.entries(days)
         .filter(([k, d]) => d && Number(k) < beforeDay && ((d.workUnits || 0) > 0 || (d.otHours || 0) > 0))
         .sort(([a], [b]) => Number(b) - Number(a))[0]?.[1];
-    const prevMonthDays =
-      modifiedSeasonal.find((w) => w.code === workerCode)?.monthlyAttendance?.[prevMonthKey]?.days || {};
+    const worker = modifiedSeasonal.find((w) => w.code === workerCode);
+    const prevMonthDays = worker?.monthlyAttendance?.[prevMonthKey]?.days || {};
     const last = lastMarked(getCurrentDaysMapForWorker(workerCode), day) || lastMarked(prevMonthDays, 32);
-    return findProjectByName(last?.location, projects)?.name;
+    return (
+      findProjectByName(last?.location, projects) ||
+      getUnrecordedDayProject(`${day}/${currentMonth}/${currentYear}`, worker?.project, projects)
+    )?.name;
   };
 
   const getLocationForDay = (
@@ -1115,7 +1118,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     return getDefaultLocationForNewDay(workerCode, day);
   };
 
-  // Đổi dự án của 1 ngày công thời vụ ('' = theo dự án trong hồ sơ thợ)
+  // Đổi dự án của 1 ngày công thời vụ
   const handleSelectDayProject = (workerCode: string, day: number, projectName: string) => {
     const prev = getCurrentDaysMapForWorker(workerCode)[day];
     if (!prev) {
@@ -2109,10 +2112,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 <select
                   id="attendance-day-project"
                   value={
-                    findProjectByName(
-                      activeEditingDayDetail
-                        ? activeEditingDayDetail.location
-                        : getLocationForDay(editingCell.workerCode, editingCell.day, undefined),
+                    getDayProject(
+                      activeEditingDayDetail || {
+                        location: getLocationForDay(editingCell.workerCode, editingCell.day, undefined),
+                      },
+                      editingCell.dateStr,
+                      editingSeasonalWorker.project,
                       projects
                     )?.name || ''
                   }
@@ -2121,13 +2126,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   }
                   className="w-full py-2 px-2.5 rounded-lg text-xs font-bold border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
                 >
-                  <option value="">
-                    {`Chưa chọn (tính là ${getProjectOptionLabel(
-                      getUnrecordedDayProject(editingCell.dateStr, editingSeasonalWorker.project, projects)?.name ||
-                        editingSeasonalWorker.project ||
-                        'dự án trong hồ sơ thợ',
-                      projects
-                    )})`}
+                  {/* Chỉ hiện khi không xác định được dự án của ngày này */}
+                  <option value="" hidden>
+                    -Chọn dự án-
                   </option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.name}>
