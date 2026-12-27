@@ -99,6 +99,7 @@ import {
 import { ensureEmployeeContract } from './utils/contractHelper';
 import { updateWorkerMonthlyAttendance } from './utils/seasonalAttendanceHelper';
 import { STORAGE_FULL_EVENT } from './utils/safeLocalStorage';
+import { getCurrentProjectName, renameProjectsInWorker } from './utils/projectCost';
 import {
   fetchServerData,
   saveAllToServer,
@@ -5068,7 +5069,7 @@ export default function App() {
     const m = config.month || realDateInfo.realMonth;
     const y = config.year || realDateInfo.realYear;
     return seasonalWorkers.map((w) => {
-      const synced = syncSeasonalWorkerForMonth(w, m, y);
+      const synced = syncSeasonalWorkerForMonth(renameProjectsInWorker(w, projects), m, y);
       const matchingAdvances = salaryAdvances.filter(
         (a) =>
           (a.targetType === 'SEASONAL' || a.targetType === 'TEAM') &&
@@ -5092,7 +5093,13 @@ export default function App() {
         netSalary,
       };
     });
-  }, [seasonalWorkers, salaryAdvances, config.month, config.year, realDateInfo.realMonth, realDateInfo.realYear]);
+  }, [seasonalWorkers, projects, salaryAdvances, config.month, config.year, realDateInfo.realMonth, realDateInfo.realYear]);
+
+  // Tổ đội ghi tên dự án cũ (dự án đã đổi tên) thì hiện theo tên hiện tại
+  const currentTeamWorkers = useMemo(
+    () => teamWorkers.map((t) => ({ ...t, project: getCurrentProjectName(t.project, projects) })),
+    [teamWorkers, projects]
+  );
 
   // Count issues
   const auditCount = syncedEmployees.filter(
@@ -5767,7 +5774,7 @@ export default function App() {
                       employees={syncedEmployees}
                       projects={projects}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
                       onBatchUpdate={handleBatchUpdate}
@@ -5798,7 +5805,7 @@ export default function App() {
                     <PayrollTableTab
                       employees={syncedEmployees}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       salaryAdvances={salaryAdvances}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
@@ -5820,7 +5827,7 @@ export default function App() {
                       advances={salaryAdvances}
                       employees={syncedEmployees}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       config={config}
                       onAddAdvance={handleAddSalaryAdvance}
                       onUpdateAdvance={handleUpdateSalaryAdvance}
@@ -5881,7 +5888,7 @@ export default function App() {
                       employees={syncedEmployees}
                       projects={projects}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       config={config}
                       onChangeMonthYear={handleChangeMonthYear}
                       onBatchUpdate={handleBatchUpdate}
@@ -5912,7 +5919,7 @@ export default function App() {
                     <PayrollTableTab
                       employees={syncedEmployees}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       projects={projects}
                       salaryAdvances={salaryAdvances}
                       config={config}
@@ -5938,7 +5945,7 @@ export default function App() {
                       advances={salaryAdvances}
                       employees={syncedEmployees}
                       seasonalWorkers={syncedSeasonalWorkers}
-                      teamWorkers={teamWorkers}
+                      teamWorkers={currentTeamWorkers}
                       config={config}
                       onAddAdvance={handleAddSalaryAdvance}
                       onUpdateAdvance={handleUpdateSalaryAdvance}
@@ -5960,7 +5967,7 @@ export default function App() {
                   projects={projects}
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   onAddProject={handleAddProject}
                   onUpdateProject={handleUpdateProject}
                   onDeleteProject={handleDeleteProject}
@@ -5975,7 +5982,7 @@ export default function App() {
                 <FinancialReportTab
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   projects={projects}
                   advances={salaryAdvances}
                   config={config}
@@ -6001,7 +6008,7 @@ export default function App() {
                 <PayrollTableTab
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   salaryAdvances={salaryAdvances}
                   config={config}
                   onChangeMonthYear={handleChangeMonthYear}
@@ -6021,7 +6028,7 @@ export default function App() {
                 <PayrollTableTab
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   projects={projects}
                   salaryAdvances={salaryAdvances}
                   config={config}
@@ -6046,7 +6053,7 @@ export default function App() {
                   employees={syncedEmployees}
                   projects={projects}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   config={config}
                   onChangeMonthYear={handleChangeMonthYear}
                   onBatchUpdate={handleBatchUpdate}
@@ -6065,7 +6072,7 @@ export default function App() {
                   advances={salaryAdvances}
                   employees={syncedEmployees}
                   seasonalWorkers={syncedSeasonalWorkers}
-                  teamWorkers={teamWorkers}
+                  teamWorkers={currentTeamWorkers}
                   config={config}
                   onAddAdvance={handleAddSalaryAdvance}
                   onUpdateAdvance={handleUpdateSalaryAdvance}

@@ -381,7 +381,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
 
   // Danh sách tất cả dự án hiện có để chọn nhanh tại Bản Lương
   const availableProjectNames = useMemo(() => {
-    const set = new Set<string>(['Coherent Vsip 3', 'Tòa nhà văn phòng & Dịch vụ thương mại']);
+    const set = new Set<string>();
     projects.forEach((p) => {
       if (p.name && p.name.trim()) set.add(p.name.trim());
     });
@@ -391,6 +391,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
     teamWorkers.forEach((t) => {
       if (t.project && t.project.trim()) set.add(t.project.trim());
     });
+    if (set.size === 0) set.add('Coherent Vsip 3');
     return Array.from(set);
   }, [projects, seasonalWorkers, teamWorkers]);
 
@@ -962,7 +963,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       vouchers.forEach((v) => {
         const bCode = (v.batchCode || '').trim();
         const payDate = normalizeToIsoDate(v.paymentDate || w.paymentDate, currentMonth, currentYear) || defaultIso;
-        const proj = (v.project || w.project || 'Coherent Vsip 3').trim();
+        const proj = (v.project || w.project || availableProjectNames[0] || 'Coherent Vsip 3').trim();
         const gKey = bCode ? `BATCH::${bCode}` : `DATE::${payDate}::${proj}`;
         const payDateDmy = formatIsoToDmy(payDate);
         const displayCode = bCode || `Kỳ ${payDateDmy}`;
@@ -1043,7 +1044,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       }
       return a.displayCode.localeCompare(b.displayCode, 'vi', { numeric: true });
     });
-  }, [allWorkersWithTeamDataInMonth, seasonalWorkers, currentMonth, currentYear]);
+  }, [allWorkersWithTeamDataInMonth, seasonalWorkers, availableProjectNames, currentMonth, currentYear]);
 
   // Thợ có thuộc tổ đội đang lọc không ('ALL' = mọi tổ, '__NONE__' = chưa xếp tổ)
   const matchesSeasonalTeamFilter = (w: { teamName?: string }) => {

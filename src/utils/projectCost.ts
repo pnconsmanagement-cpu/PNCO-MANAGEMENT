@@ -1,9 +1,120 @@
-import { DailyAttendanceDetail, PayrollPeriodOption, Project, SeasonalWorker } from '../types';
+import {
+  DailyAttendanceDetail,
+  PayrollPeriodOption,
+  Project,
+  SeasonalWorker,
+  TeamPaymentVoucher,
+} from '../types';
 import { getMonthlyDayDetailForDate, resolveDateInPeriod } from '../data/mockSeasonalWorkers';
 
 /**
+ * Tới hết ngày 27/12/2026 thợ thời vụ chỉ làm ở dự án DA-PN01, lúc đó app chưa ghi dự án cho từng ngày.
+ * Ngày công cũ chưa ghi dự án vì vậy luôn là DA-PN01, kể cả khi sau này hồ sơ thợ đổi sang dự án khác.
+ */
+const LEGACY_PROJECT_CODE = 'DA-PN01';
+const LEGACY_PROJECT_LAST_DATE = 20261227;
+/** Tên cũ của DA-PN01, đã đổi trước khi app biết ghi lại tên cũ (xem PREVIOUS_NAMES_LABEL). */
+const LEGACY_PROJECT_NAME = 'coherent vsip 3';
+
+const normalizeName = (name?: string) => (name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+function findLegacyProject(projects: Project[]): Project | undefined {
+  const byCode = projects.find((p) => (p.code || '').trim().toUpperCase() === LEGACY_PROJECT_CODE);
+  if (byCode) return byCode;
+  // Mã dự án có thể đã được gõ lại (vd: DA-01): lấy dự án duy nhất mang số 1
+  const numberOne = projects.filter((p) => Number((p.code || '').trim().match(/\d+$/)?.[0]) === 1);
+  return numberOne.length === 1 ? numberOne[0] : undefined;
+}
+
+/** Tên cũ của dự án được ghi ở một dòng trong phần mô tả, vd: "Tên cũ: Coherent Vsip 3; Nhà xưởng A". */
+const PREVIOUS_NAMES_LABEL = 'Tên cũ:';
+
+function getPreviousNames(project: Project): string[] {
+  const line = (project.description || '').split('\n').find((l) => l.trim().startsWith(PREVIOUS_NAMES_LABEL));
+  if (!line) return [];
+  return line.trim().slice(PREVIOUS_NAMES_LABEL.length).split(';').map((n) => n.trim()).filter(Boolean);
+}
+
+/** Ghi tên cũ vào mô tả khi đổi tên dự án, để ngày công / đợt chi đã ghi tên cũ vẫn thuộc dự án này. */
+export function withPreviousName(project: Project, oldName: string): Project {
+  const kept = [...getPreviousNames(project), oldName.trim()].filter(
+    (n, i, all) =>
+      n &&
+      normalizeName(n) !== normalizeName(project.name) &&
+      all.findIndex((x) => normalizeName(x) === normalizeName(n)) === i
+  );
+  const otherLines = (project.description || '')
+    .split('\n')
+    .filter((l) => l.trim() && !l.trim().startsWith(PREVIOUS_NAMES_LABEL));
+  const lines = kept.length > 0 ? [...otherLines, `${PREVIOUS_NAMES_LABEL} ${kept.join('; ')}`] : otherLines;
+  return { ...project, description: lines.join('\n') };
+}
+
+/** Dự án đã đổi tên mà trước đây mang tên này (không tính dự án đang mang đúng tên đó). */
+function findRenamedProject(rawName: string | undefined, projects: Project[]): Project | undefined {
+  const name = normalizeName(rawName);
+  if (!name || projects.some((p) => normalizeName(p.name) === name)) return undefined;
+  return (
+    projects.find((p) => getPreviousNames(p).some((n) => normalizeName(n) === name)) ||
+    (name === LEGACY_PROJECT_NAME ? findLegacyProject(projects) : undefined)
+  );
+}
+
+/** Tên hiện tại của dự án: tên cũ thì trả về tên mới, còn lại giữ nguyên. */
+export function getCurrentProjectName<T extends string | undefined>(name: T, projects: Project[]): T | string {
+  return findRenamedProject(name, projects)?.name || name;
+}
+
+/**
+ * Thay tên dự án cũ bằng tên hiện tại ở hồ sơ thợ, từng ngày công, từng kỳ lương và từng đợt chi tổ đội.
+ * Chỉ đổi tên dự án, không đụng tới số công, giờ tăng ca hay tiền. Không có gì đổi thì trả về đúng đối tượng cũ.
+ */
+export function renameProjectsInWorker(worker: SeasonalWorker, projects: Project[]): SeasonalWorker {
+  const rename = <T extends { project?: string }>(item: T): T => {
+    const project = getCurrentProjectName(item.project, projects);
+    return project === item.project ? item : { ...item, project };
+  };
+  const renameVouchers = (vouchers?: TeamPaymentVoucher[]) => {
+    if (!Array.isArray(vouchers)) return vouchers;
+    const next = vouchers.map(rename);
+    return next.some((v, i) => v !== vouchers[i]) ? next : vouchers;
+  };
+  const mapRecord = <T>(record: { [key: string]: T } | undefined, change: (item: T) => T) => {
+    if (!record) return record;
+    const entries = Object.entries(record).map(([key, item]) => [key, item ? change(item) : item] as const);
+    return entries.some(([key, item]) => item !== record[key]) ? Object.fromEntries(entries) : record;
+  };
+
+  const renamed = rename(worker);
+  const teamVouchers = renameVouchers(worker.teamVouchers);
+  const periodRecords = mapRecord(worker.periodRecords, (rec) => {
+    const next = rename(rec);
+    const vouchers = renameVouchers(next.teamVouchers);
+    return vouchers === next.teamVouchers ? next : { ...next, teamVouchers: vouchers };
+  });
+  const monthlyAttendance = mapRecord(worker.monthlyAttendance, (rec) => {
+    const days = mapRecord(rec.days, (day) => {
+      const location = getCurrentProjectName(day.location, projects);
+      if (location === day.location) return day;
+      // Ghi chú tự sinh từ app điện thoại ("Thi công tại <dự án>") đi theo tên mới
+      const note = day.note?.replace(/^(Thi công|Tăng ca) tại (.+)$/, (text, action, place) =>
+        normalizeName(place) === normalizeName(day.location) ? `${action} tại ${location}` : text
+      );
+      return { ...day, location, note };
+    });
+    return days === rec.days ? rec : { ...rec, days: days || {} };
+  });
+  return renamed === worker &&
+    teamVouchers === worker.teamVouchers &&
+    periodRecords === worker.periodRecords &&
+    monthlyAttendance === worker.monthlyAttendance
+    ? worker
+    : { ...renamed, teamVouchers, periodRecords, monthlyAttendance };
+}
+
+/**
  * Tìm ĐÚNG MỘT dự án trong Bản Dự Án theo tên đã ghi.
- * Ưu tiên trùng khớp hoàn toàn, sau đó mới tới khớp gần đúng (mã dự án / 15 ký tự đầu) để một khoản chi
+ * Ưu tiên trùng khớp hoàn toàn, rồi tới tên cũ của dự án đã đổi tên, sau đó mới tới khớp gần đúng (mã dự án / 15 ký tự đầu) để một khoản chi
  * không bị cộng vào hai dự án có tên bắt đầu giống nhau.
  */
 export function findProjectByName(
@@ -15,6 +126,7 @@ export function findProjectByName(
   const norm = (s?: string) => (s || '').trim().toLowerCase();
   return (
     projects.find((p) => norm(p.name) === name) ||
+    findRenamedProject(name, projects) ||
     projects.find((p) => norm(p.code) !== '' && name.includes(norm(p.code))) ||
     projects.find((p) => {
       const pn = norm(p.name);
@@ -43,13 +155,6 @@ export function getProjectOptionLabel(name: string, projects: Project[]): string
   return shortCode ? `${shortCode} - ${name}` : name;
 }
 
-/**
- * Tới hết ngày 27/12/2026 thợ thời vụ chỉ làm ở dự án DA-PN01, lúc đó app chưa ghi dự án cho từng ngày.
- * Ngày công cũ chưa ghi dự án vì vậy luôn là DA-PN01, kể cả khi sau này hồ sơ thợ đổi sang dự án khác.
- */
-const LEGACY_PROJECT_CODE = 'DA-PN01';
-const LEGACY_PROJECT_LAST_DATE = 20261227;
-
 /** Dự án của một ngày công (dateStr dạng dd/mm/yyyy) khi ngày đó chưa ghi dự án. */
 export function getUnrecordedDayProject(
   dateStr: string | undefined,
@@ -58,9 +163,7 @@ export function getUnrecordedDayProject(
 ): Project | undefined {
   const [, d, m, y] = (dateStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/) || [];
   const isLegacyDay = Boolean(y) && Number(y) * 10000 + Number(m) * 100 + Number(d) <= LEGACY_PROJECT_LAST_DATE;
-  const legacyProject = isLegacyDay
-    ? projects.find((p) => (p.code || '').trim().toUpperCase() === LEGACY_PROJECT_CODE)
-    : undefined;
+  const legacyProject = isLegacyDay ? findLegacyProject(projects) : undefined;
   return legacyProject || findProjectByName(homeProject, projects);
 }
 
