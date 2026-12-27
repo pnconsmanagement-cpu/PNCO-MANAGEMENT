@@ -1523,9 +1523,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
               <div className="pt-3 border-t border-slate-100 space-y-2 mt-3">
                 <label
                   htmlFor="mobile-active-project"
-                  className="flex items-center gap-1.5 text-xs font-bold text-orange-600"
+                  className="flex items-center gap-1.5 text-base font-bold text-orange-600"
                 >
-                  <MapPin className="w-4 h-4 fill-orange-500 text-white" />
+                  <MapPin className="w-5 h-5 fill-orange-500 text-white" />
                   <span>Dự án đang làm</span>
                 </label>
                 <select
