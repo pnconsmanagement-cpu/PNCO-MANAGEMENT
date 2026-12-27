@@ -34,7 +34,12 @@ import {
 import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
-import { findProjectByName, getProjectOptionLabel, getProjectShortCode } from '../utils/projectCost';
+import {
+  findProjectByName,
+  getDayProject,
+  getProjectOptionLabel,
+  getProjectShortCode,
+} from '../utils/projectCost';
 import {
   syncSingleSeasonalWorkerToSupabase,
   SEASONAL_WORKER_NOT_ON_CLOUD,
@@ -919,6 +924,12 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     showToast(`Các ngày chấm mới sẽ ghi vào dự án ${name}`);
   };
 
+  // Dự án của ngày đã chấm; nhân viên chính thức tính theo phòng ban nên chỉ lấy dự án đã ghi ở ngày đó
+  const getMarkedDayProject = (detail: DailyAttendanceDetail | undefined, day: number): Project | undefined =>
+    (currentWorker as any)?.__isPermanentEmployee || /^PNC0\d+/i.test(currentWorker?.code || '')
+      ? findProjectByName(detail?.location, availableProjects)
+      : getDayProject(detail, `${day}/${month}/${year}`, currentWorker?.project, availableProjects);
+
   // Mở Popup Chấm Công khi nhấn vào bất kỳ ngày nào trong lịch
   const handleDayClick = (cell: CalendarDayCell) => {
     if (!cell.isCurrentMonth || !cell.day) return;
@@ -944,7 +955,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     setModalStatus(initialStatus);
     setModalLocation(
       existing
-        ? resolveProjectLocation(existing.location) || resolveProjectLocation(currentWorker?.project)
+        ? getMarkedDayProject(existing, cell.day)?.name ||
+            resolveProjectLocation(existing.location) ||
+            resolveProjectLocation(currentWorker?.project)
         : activeProject
     );
     setModalOtHours(
@@ -1637,13 +1650,10 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       const isAbsent = st === 'ABSENT';
                       const isLate = st === 'LATE';
                       const isLeave = st === 'LEAVE';
-                      // Số dự án (01, 02...) của ngày có đi làm; ngày chưa chọn dự án thì để trống
+                      // Số dự án (01, 02...) của ngày có đi làm
                       const projectCode =
                         currentWorker?.payrollCycleType !== 'TEAM' && (isFull || isHalf || isOtOnly || isLate)
-                          ? getProjectShortCode(
-                              findProjectByName(detail?.location, availableProjects),
-                              availableProjects
-                            )
+                          ? getProjectShortCode(getMarkedDayProject(detail, cell.day), availableProjects)
                           : '';
 
                       let cellStyle = 'bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold';

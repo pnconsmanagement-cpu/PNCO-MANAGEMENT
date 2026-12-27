@@ -1,5 +1,5 @@
 import { DailyAttendanceDetail, PayrollPeriodOption, Project, SeasonalWorker } from '../types';
-import { getMonthlyDayDetailForDate } from '../data/mockSeasonalWorkers';
+import { getMonthlyDayDetailForDate, resolveDateInPeriod } from '../data/mockSeasonalWorkers';
 
 /**
  * Tìm ĐÚNG MỘT dự án trong Bản Dự Án theo tên đã ghi.
@@ -43,6 +43,39 @@ export function getProjectOptionLabel(name: string, projects: Project[]): string
   return shortCode ? `${shortCode} - ${name}` : name;
 }
 
+/**
+ * Tới hết ngày 27/12/2026 thợ thời vụ chỉ làm ở dự án DA-PN01, lúc đó app chưa ghi dự án cho từng ngày.
+ * Ngày công cũ chưa ghi dự án vì vậy luôn là DA-PN01, kể cả khi sau này hồ sơ thợ đổi sang dự án khác.
+ */
+const LEGACY_PROJECT_CODE = 'DA-PN01';
+const LEGACY_PROJECT_LAST_DATE = 20261227;
+
+/** Dự án của một ngày công (dateStr dạng dd/mm/yyyy) khi ngày đó chưa ghi dự án. */
+export function getUnrecordedDayProject(
+  dateStr: string | undefined,
+  homeProject: string | undefined,
+  projects: Project[]
+): Project | undefined {
+  const [, d, m, y] = (dateStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/) || [];
+  const isLegacyDay = Boolean(y) && Number(y) * 10000 + Number(m) * 100 + Number(d) <= LEGACY_PROJECT_LAST_DATE;
+  const legacyProject = isLegacyDay
+    ? projects.find((p) => (p.code || '').trim().toUpperCase() === LEGACY_PROJECT_CODE)
+    : undefined;
+  return legacyProject || findProjectByName(homeProject, projects);
+}
+
+/** Dự án của một ngày công thợ thời vụ: dự án đã ghi ở ngày đó, chưa ghi thì theo getUnrecordedDayProject. */
+export function getDayProject(
+  detail: DailyAttendanceDetail | undefined,
+  dateStr: string | undefined,
+  homeProject: string | undefined,
+  projects: Project[]
+): Project | undefined {
+  return (
+    findProjectByName(detail?.location, projects) || getUnrecordedDayProject(dateStr, homeProject, projects)
+  );
+}
+
 /** Công & giờ tăng ca của một thợ tại một dự án (project = tên dự án). */
 export interface ProjectShare {
   project: string;
@@ -52,17 +85,17 @@ export interface ProjectShare {
 
 /**
  * Gom công & giờ tăng ca theo dự án đã ghi ở từng ngày (location).
- * Ngày chưa ghi dự án, hoặc ghi tên không có trong Bản Dự Án, tính cho dự án trong hồ sơ thợ.
+ * Ngày chưa ghi dự án, hoặc ghi tên không có trong Bản Dự Án, tính theo getUnrecordedDayProject.
  * Cách đếm công / giờ tăng ca giống hệt Bản Lương (getWorkerForPeriod).
  */
 export function getProjectShares(
-  days: Array<DailyAttendanceDetail | undefined>,
+  days: Array<{ detail: DailyAttendanceDetail | undefined; dateStr: string | undefined }>,
   homeProject: string,
   projects: Project[]
 ): ProjectShare[] {
   const home = findProjectByName(homeProject, projects)?.name || homeProject || '';
   const byProject = new Map<string, ProjectShare>();
-  days.forEach((d) => {
+  days.forEach(({ detail: d, dateStr }) => {
     if (!d) return;
     const st = d.statusType;
     const units = Number(d.workUnits || 0);
@@ -70,7 +103,7 @@ export function getProjectShares(
       st === 'ABSENT' || st === 'LEAVE' || st === 'OT_ONLY' ? 0 : st === 'LATE' && units <= 0 ? 1 : units;
     const otHours = st === 'LEAVE' ? 0 : Number(d.otHours || 0);
     if (workDays <= 0 && otHours <= 0) return;
-    const project = findProjectByName(d.location, projects)?.name || home;
+    const project = getDayProject(d, dateStr, homeProject, projects)?.name || home;
     const share = byProject.get(project) || { project, workDays: 0, otHours: 0 };
     share.workDays += workDays;
     share.otHours += otHours;
@@ -86,9 +119,13 @@ export function getProjectSharesForPeriod(
 ): ProjectShare[] {
   const [y, m] = period.periodKey.split('_')[0].split('-').map(Number);
   return getProjectShares(
-    period.dates.map((date) =>
-      getMonthlyDayDetailForDate(worker.monthlyAttendance, date, period.year || y, period.month || m)
-    ),
+    period.dates.map((date) => {
+      const resolved = resolveDateInPeriod(date, period.year || y, period.month || m);
+      return {
+        detail: getMonthlyDayDetailForDate(worker.monthlyAttendance, date, period.year || y, period.month || m),
+        dateStr: resolved ? `${resolved.day}/${resolved.month}/${resolved.year}` : undefined,
+      };
+    }),
     worker.project,
     projects
   );
@@ -101,7 +138,11 @@ export function getProjectSharesForMonth(
   projects: Project[]
 ): ProjectShare[] {
   const days = worker.monthlyAttendance?.[`${year}-${String(month).padStart(2, '0')}`]?.days || {};
-  return getProjectShares(Object.values(days), worker.project, projects);
+  return getProjectShares(
+    Object.entries(days).map(([day, detail]) => ({ detail, dateStr: `${Number(day)}/${month}/${year}` })),
+    worker.project,
+    projects
+  );
 }
 
 /** Chia số tiền theo tỷ trọng; phần lẻ dồn vào mục cuối có tỷ trọng để tổng luôn đúng từng đồng. */
