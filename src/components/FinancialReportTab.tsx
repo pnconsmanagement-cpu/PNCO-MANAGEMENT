@@ -1,5 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
+  findProjectByName,
+  getProjectSharesForMonth,
+  getProjectSharesForPeriod,
+  splitLaborByProject,
+} from '../utils/projectCost';
+import {
   BarChart3,
   Calendar,
   Building,
@@ -150,6 +156,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   // NGUỒN SỐ LIỆU DUY NHẤT: tách lương từng tháng thành các "dòng chi" (theo hệ lương, kỳ, dự án)
   // Mọi thẻ tổng, bảng cơ cấu, Quý/Năm, theo dự án và biểu đồ đều cộng từ đúng các dòng này,
   // nên luôn khớp với Bảng thống kê 5 hệ lương. Chỉ đọc dữ liệu, không ghi/sửa gì.
+  // Lương thời vụ được chia theo dự án đã ghi ở từng ngày chấm công (thợ luân chuyển công trình).
   // ============================================================================
   const computeMonthItems = (m: number, y: number): LaborItem[] => {
     const stdDays = config.standardWorkDays || 26;
@@ -188,7 +195,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           const days = Number(wp.actualWorkDays || 0);
           const ot = Number(wp.overtimeHours || 0);
           if (days <= 0 && ot <= 0) return;
-          items.push({
+          items.push(...splitLaborByProject<LaborItem>({
             system: cycle,
             periodKey: period.periodKey,
             workerKey: `S:${w.id}`,
@@ -203,7 +210,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
             deductions: Number(wp.totalDeductions || 0),
             netSalary: Number(wp.netSalary || 0),
             companyInsurance: 0,
-          });
+          }, getProjectSharesForPeriod(w, period, projects)));
         });
       });
     });
@@ -216,7 +223,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           (Number(w.actualWorkDays || 0) > 0 || Number(w.overtimeHours || 0) > 0)
       )
       .forEach((w) => {
-        items.push({
+        items.push(...splitLaborByProject<LaborItem>({
           system: '1_MONTH',
           periodKey: `${y}-${String(m).padStart(2, '0')}_MONTH`,
           workerKey: `S:${w.id}`,
@@ -231,7 +238,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           deductions: Number(w.totalDeductions || 0),
           netSalary: Number(w.netSalary || 0),
           companyInsurance: 0,
-        });
+        }, getProjectSharesForMonth(w, m, y, projects)));
       });
 
     // 4. Hệ lương tổ đội: từng lệnh chi của đúng tháng (kể cả lịch sử tổ đội của thợ đã chuyển hệ)
@@ -338,14 +345,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   const itemsByMonth = useMemo(
     () => Array.from({ length: 12 }, (_, idx) => computeMonthItems(idx + 1, selectedYear)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [seasonalWorkers, employees, advances, selectedYear, config.standardWorkDays]
+    [seasonalWorkers, employees, advances, projects, selectedYear, config.standardWorkDays]
   );
 
   // Hàm kiểm tra khớp bộ lọc dự án
   const matchesProject = (projName?: string) => {
     if (selectedProjectFilter === 'ALL') return true;
-    if (!projName) return false;
-    return projName.toLowerCase().includes(selectedProjectFilter.toLowerCase());
+    return findProjectByName(projName, projects)?.name === selectedProjectFilter;
   };
 
   const selectedMonthItems = useMemo(
@@ -623,19 +629,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   const projectExpenses = useMemo(() => {
     const periodItems = allTimeItems;
     return projects.map((p) => {
-      const matchProj = (projStr?: string) => {
-        if (!projStr) return false;
-        const wp = projStr.trim().toLowerCase();
-        const pn = p.name.trim().toLowerCase();
-        const pc = (p.code || '').trim().toLowerCase();
-        return (
-          wp === pn ||
-          wp.includes(pn.substring(0, Math.min(15, pn.length))) ||
-          pn.includes(wp.substring(0, Math.min(15, wp.length))) ||
-          (pc.length > 0 && wp.includes(pc))
-        );
-      };
-      const pItems = periodItems.filter((it) => matchProj(it.project));
+      const pItems = periodItems.filter((it) => findProjectByName(it.project, projects)?.id === p.id);
       const seasonalCost = pItems
         .filter((it) => it.system === '1_WEEK' || it.system === '2_WEEKS' || it.system === '1_MONTH')
         .reduce((s, it) => s + it.totalIncome, 0);
