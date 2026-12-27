@@ -11,7 +11,6 @@ import {
   Trash2,
   X,
   TrendingUp,
-  RotateCcw,
   Lock,
   Save,
   Cloud,
@@ -376,7 +375,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const hasUnsavedMobileRef = useRef(false);
   const touchedDaysRef = useRef<Set<number>>(new Set());
   const deletedDaysRef = useRef<Set<number>>(new Set());
-  const explicitClearMonthRef = useRef<boolean>(false);
   const prevMonthYearWorkerRef = useRef<string>('');
 
   // Thời điểm sao lưu Cloud thành công gần nhất của nhân sự này trên điện thoại
@@ -619,7 +617,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         const record = getWorkerMonthlyAttendance(safeLoadedWorker, year, month);
         if (!hasUnsavedMobileRef.current && Date.now() - lastLocalEditAtRef.current >= 8000) {
           setAttendanceDays(record.days);
-        } else if (!explicitClearMonthRef.current) {
+        } else {
           // Nếu thợ vừa chấm nhanh 1 ngày (vd: ngày 28) trước khi Cloud tải xong -> HỢP NHẤT các ngày cũ từ Cloud vào bên dưới, TUYỆT ĐỐI KHÔNG mất các ngày đã chấm!
           setAttendanceDays((prevDays) => {
             const merged: { [dayNumber: number]: DailyAttendanceDetail } = {
@@ -742,7 +740,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       prevMonthYearWorkerRef.current = scopeKey;
       touchedDaysRef.current.clear();
       deletedDaysRef.current.clear();
-      explicitClearMonthRef.current = false;
       hasUnsavedMobileRef.current = false;
       setHasUnsavedMobileChanges(false);
     }
@@ -1059,41 +1056,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     setEditingCell(null);
   };
 
-  // Xóa trắng toàn bộ ngày chấm công trong tháng của nhân sự này
-  const handleClearAllMonthDays = () => {
-    {
-      const code = currentWorker?.code || selectedWorkerCode;
-      const dim = new Date(year, month, 0).getDate();
-      for (let d = 1; d <= dim; d += 1) {
-        if (isDayLockedFor(code, year, month, d)) {
-          showToast('🔒 Tháng này có ngày đã CHỐT LƯƠNG — không xóa trắng được.');
-          return;
-        }
-      }
-    }
-    lastLocalEditAtRef.current = Date.now();
-    const emptyDays: { [dayNumber: number]: DailyAttendanceDetail } = {};
-    touchedDaysRef.current.clear();
-    deletedDaysRef.current.clear();
-    explicitClearMonthRef.current = true;
-    setAttendanceDays(emptyDays);
-    hasUnsavedMobileRef.current = true;
-    setHasUnsavedMobileChanges(true);
-
-    if (currentWorker && !(currentWorker as any).__isUrlFallback) {
-      const updatedWorker = updateWorkerMonthlyAttendance(
-        currentWorker,
-        year,
-        month,
-        emptyDays,
-        isAdminPreview ? 'MANUAL_USER' : 'WORKER'
-      );
-      onUpdateWorker(updatedWorker);
-      showToast(`Đã đặt trắng tháng ${month}/${year} — Nhấn "Lưu Data" để sao lưu!`);
-    }
-    setEditingCell(null);
-  };
-
   const [isSyncing, setIsSyncing] = useState(false);
 
   // Nút LƯU DATA & SAO LƯU CLOUD chính thức cho Chấm Công Di Động (CHỈ LƯU ĐÚNG 1 NHÂN SỰ ĐANG CHẤM, TUYỆT ĐỐI KHÔNG GHI ĐÈ TOÀN CÔNG TY!)
@@ -1147,7 +1109,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 [saveMKey]: {
                   ...cleanMonthRec,
                   __deletedDays: Array.from(deletedDaysRef.current),
-                  __explicitClearMonth: explicitClearMonthRef.current,
                 } as any,
               }
             : {}),
@@ -1267,7 +1228,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         setLastBackupError(null);
         touchedDaysRef.current.clear();
         deletedDaysRef.current.clear();
-        explicitClearMonthRef.current = false;
         hasUnsavedMobileRef.current = false;
         setHasUnsavedMobileChanges(false);
         showToast(
@@ -1561,17 +1521,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   <div className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center text-[11px] text-slate-600 font-medium">
                     Chạm vào ngày trên lịch để chấm công, sau đó nhấn <strong>Lưu Data</strong> để sao lưu
                   </div>
-                )}
-
-                {Object.keys(attendanceDays).length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearAllMonthDays}
-                    className="w-full px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Xóa trắng chấm công tháng {month}/{year} (về 0 công)</span>
-                  </button>
                 )}
               </div>
             </div>
