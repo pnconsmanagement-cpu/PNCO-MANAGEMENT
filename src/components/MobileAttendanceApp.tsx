@@ -426,7 +426,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
   // Danh sách Dự án / Vị trí làm việc tham chiếu trực tiếp từ Bản Dự Án (Tab 3)
   const availableProjects = useMemo<Project[]>(() => {
-    if (propProjects && propProjects.length > 0) return propProjects;
+    // propProjects có thể còn là danh sách mẫu khi App chưa kịp tải Bản Dự Án từ Cloud -> không dùng bản mẫu
+    if (propProjects && propProjects.length > 0 && propProjects !== initialProjects) return propProjects;
     if (cloudProjects && cloudProjects.length > 0) return cloudProjects;
     if (typeof window !== 'undefined') {
       try {
@@ -437,7 +438,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         }
       } catch {}
     }
-    return initialProjects;
+    return isSupabaseConfigured() ? [] : initialProjects;
   }, [propProjects, cloudProjects]);
 
   const projectLocationOptions = useMemo<string[]>(() => {
@@ -869,6 +870,54 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     }
   };
 
+  // Tìm đúng tên dự án trong Bản Dự Án (chịu được khác hoa/thường, dấu cách, tên viết tắt)
+  const resolveProjectLocation = (rawName?: string): string => {
+    if (!rawName || !rawName.trim()) return '';
+    const trimmed = rawName.trim();
+    const exact = projectLocationOptions.find((p) => p === trimmed);
+    if (exact) return exact;
+    const lower = trimmed.toLowerCase();
+    const caseMatch = projectLocationOptions.find((p) => p.toLowerCase() === lower);
+    if (caseMatch) return caseMatch;
+    const normalize = (s: string) =>
+      s.toLowerCase().replace(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/g, '');
+    const normTarget = normalize(trimmed);
+    if (normTarget.length >= 3) {
+      const fuzzy = projectLocationOptions.find((p) => {
+        const normP = normalize(p);
+        return normP === normTarget || normP.includes(normTarget) || normTarget.includes(normP);
+      });
+      if (fuzzy) return fuzzy;
+    }
+    return trimmed;
+  };
+
+  // Dự án đang làm (chọn ở thẻ thông tin): chỉ áp cho các ngày chấm MỚI.
+  // KHÔNG đổi worker.project vì trường đó kéo toàn bộ chi phí cũ sang dự án mới; ngày đã chấm giữ dự án đã ghi.
+  const projectWorkerCode = currentWorker?.code || selectedWorkerCode;
+  const [pickedProjects, setPickedProjects] = useState<{ [workerCode: string]: string }>({});
+  const activeProject = useMemo<string>(() => {
+    let picked = pickedProjects[projectWorkerCode] || '';
+    if (!picked && projectWorkerCode) {
+      try {
+        picked = localStorage.getItem(`pncons_mobile_project_${projectWorkerCode}`) || '';
+      } catch {}
+    }
+    // Dự án đã chọn trước đây mà nay không còn trong Bản Dự Án -> quay về dự án trong hồ sơ
+    // (danh sách chưa tải xong thì tin dự án đã chọn, tránh ghi nhầm ngày công vào dự án cũ)
+    if (picked && (projectLocationOptions.length === 0 || projectLocationOptions.includes(picked))) return picked;
+    return resolveProjectLocation(currentWorker?.project);
+  }, [pickedProjects, projectWorkerCode, projectLocationOptions, currentWorker?.project]);
+
+  const handleSelectActiveProject = (name: string) => {
+    if (!name || !projectWorkerCode) return;
+    setPickedProjects((prev) => ({ ...prev, [projectWorkerCode]: name }));
+    try {
+      localStorage.setItem(`pncons_mobile_project_${projectWorkerCode}`, name);
+    } catch {}
+    showToast(`Các ngày chấm mới sẽ ghi vào dự án ${name}`);
+  };
+
   // Mở Popup Chấm Công khi nhấn vào bất kỳ ngày nào trong lịch
   const handleDayClick = (cell: CalendarDayCell) => {
     if (!cell.isCurrentMonth || !cell.day) return;
@@ -891,32 +940,11 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       }
     }
 
-    const resolveProjectLocation = (rawName?: string): string => {
-      if (!rawName || !rawName.trim()) return '';
-      const trimmed = rawName.trim();
-      const exact = projectLocationOptions.find((p) => p === trimmed);
-      if (exact) return exact;
-      const lower = trimmed.toLowerCase();
-      const caseMatch = projectLocationOptions.find((p) => p.toLowerCase() === lower);
-      if (caseMatch) return caseMatch;
-      const normalize = (s: string) =>
-        s.toLowerCase().replace(/[^a-z0-9àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/g, '');
-      const normTarget = normalize(trimmed);
-      if (normTarget.length >= 3) {
-        const fuzzy = projectLocationOptions.find((p) => {
-          const normP = normalize(p);
-          return normP === normTarget || normP.includes(normTarget) || normTarget.includes(normP);
-        });
-        if (fuzzy) return fuzzy;
-      }
-      return trimmed;
-    };
-
     setModalStatus(initialStatus);
     setModalLocation(
-      resolveProjectLocation(existing?.location) ||
-      resolveProjectLocation(currentWorker?.project) ||
-      ''
+      existing
+        ? resolveProjectLocation(existing.location) || resolveProjectLocation(currentWorker?.project)
+        : activeProject
     );
     setModalOtHours(
       initialStatus === 'ABSENT' || initialStatus === 'LEAVE'
@@ -1448,7 +1476,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   </h2>
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">
                     {currentWorker?.trade || currentWorker?.teamName || 'Nhân viên thi công'}
-                    {currentWorker?.project ? ` • ${currentWorker.project}` : ''}
+                    {activeProject ? ` • ${activeProject}` : ''}
                   </div>
                 </div>
               </div>
@@ -1477,27 +1505,34 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 </div>
               </div>
 
-              {/* Nút Lưu Data & trạng thái sao lưu Cloud */}
+              {/* Chọn dự án (tham chiếu Bản Dự Án) & trạng thái sao lưu Cloud */}
               <div className="pt-3 border-t border-slate-100 space-y-2 mt-3">
-                <button
-                  type="button"
-                  onClick={handleSaveMobileData}
-                  disabled={isSyncing}
-                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs disabled:opacity-60 ${
-                    hasUnsavedMobileChanges
-                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  }`}
+                <label
+                  htmlFor="mobile-active-project"
+                  className="flex items-center gap-1.5 text-xs font-bold text-orange-600"
                 >
-                  <Save className="w-4 h-4" />
-                  <span>
-                    {isSyncing
-                      ? 'Đang sao lưu lên Cloud...'
-                      : hasUnsavedMobileChanges
-                      ? 'Lưu Data & Sao lưu Cloud (Chưa lưu)'
-                      : 'Lưu Data'}
-                  </span>
-                </button>
+                  <MapPin className="w-4 h-4 fill-orange-500 text-white" />
+                  <span>Dự án đang làm</span>
+                </label>
+                <select
+                  id="mobile-active-project"
+                  value={activeProject}
+                  onChange={(e) => handleSelectActiveProject(e.target.value)}
+                  className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-base sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-500 cursor-pointer"
+                >
+                  {!activeProject && <option value="">-Chọn dự án-</option>}
+                  {projectLocationOptions.map((projName) => (
+                    <option key={projName} value={projName}>
+                      {projName}
+                    </option>
+                  ))}
+                  {activeProject && !projectLocationOptions.includes(activeProject) && (
+                    <option value={activeProject}>{activeProject}</option>
+                  )}
+                </select>
+                <p className="text-[11px] text-slate-500">
+                  Áp dụng cho các ngày chấm mới. Ngày đã chấm giữ nguyên dự án cũ.
+                </p>
 
                 {lastBackupError || (lastBackupTime && !lastBackupCloudOk) ? (
                   <div className="bg-rose-50 border border-rose-300 rounded-xl px-3 py-2 text-center text-[11px] text-rose-800 font-bold flex items-center justify-center gap-1.5">
