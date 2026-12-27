@@ -23,6 +23,26 @@ export function findProjectByName(
   );
 }
 
+/**
+ * Số ngắn của dự án để hiện trong ô chấm công: phần số ở cuối mã dự án (DA-PN01 -> 01).
+ * Mã không có số ở cuối, hoặc hai dự án trùng số, thì dùng cả phần cuối của mã (DA-PN01 -> PN01) để không nhầm.
+ */
+export function getProjectShortCode(project: Project | undefined, projects: Project[]): string {
+  const code = (project?.code || '').trim();
+  if (!project || !code) return '';
+  const digitsOf = (c?: string) => (c || '').trim().match(/\d+$/)?.[0] || '';
+  const digits = digitsOf(code);
+  const isUnique = !projects.some((p) => p.id !== project.id && digitsOf(p.code) === digits);
+  return digits && isUnique ? digits : code.split('-').pop() || code;
+}
+
+/** Tên dự án kèm số ngắn ở đầu, dùng trong các ô chọn dự án (vd: "01 - Coherent Vsip 3"). */
+export function getProjectOptionLabel(name: string, projects: Project[]): string {
+  const project = projects.find((p) => (p.name || '').trim() === name.trim());
+  const shortCode = getProjectShortCode(project, projects);
+  return shortCode ? `${shortCode} - ${name}` : name;
+}
+
 /** Công & giờ tăng ca của một thợ tại một dự án (project = tên dự án). */
 export interface ProjectShare {
   project: string;

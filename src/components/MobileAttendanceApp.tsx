@@ -34,6 +34,7 @@ import {
 import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
+import { findProjectByName, getProjectOptionLabel, getProjectShortCode } from '../utils/projectCost';
 import {
   syncSingleSeasonalWorkerToSupabase,
   SEASONAL_WORKER_NOT_ON_CLOUD,
@@ -1523,7 +1524,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   {!activeProject && <option value="">-Chọn dự án-</option>}
                   {projectLocationOptions.map((projName) => (
                     <option key={projName} value={projName}>
-                      {projName}
+                      {getProjectOptionLabel(projName, availableProjects)}
                     </option>
                   ))}
                   {activeProject && !projectLocationOptions.includes(activeProject) && (
@@ -1636,6 +1637,14 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       const isAbsent = st === 'ABSENT';
                       const isLate = st === 'LATE';
                       const isLeave = st === 'LEAVE';
+                      // Số dự án (01, 02...) của ngày có đi làm; ngày chưa chọn dự án thì để trống
+                      const projectCode =
+                        currentWorker?.payrollCycleType !== 'TEAM' && (isFull || isHalf || isOtOnly || isLate)
+                          ? getProjectShortCode(
+                              findProjectByName(detail?.location, availableProjects),
+                              availableProjects
+                            )
+                          : '';
 
                       let cellStyle = 'bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold';
                       let checkIcon = null;
@@ -1657,7 +1666,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       } else if (isOtOnly) {
                         cellStyle = 'bg-orange-500 text-white font-extrabold shadow-xs';
                         checkIcon = (
-                          <div className="absolute top-1.5 right-1.5 px-1 rounded bg-orange-600/80 text-[8px] font-black text-white leading-tight">
+                          <div className="absolute top-1.5 right-1 px-0.5 rounded bg-orange-600/80 text-[8px] font-black text-white leading-tight">
                             TC
                           </div>
                         );
@@ -1682,13 +1691,21 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                           <span className="text-sm sm:text-base">{cell.day}</span>
                           {otHours > 0 && (
                             <span
-                              className={`absolute bottom-1.5 left-1.5 text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.2 rounded-md shadow-2xs ${
+                              className={`absolute -top-1.5 -left-1 text-[9px] sm:text-[10px] font-extrabold px-1 rounded-md leading-tight shadow-2xs border ${
                                 isOtOnly
-                                  ? 'bg-white text-orange-700'
-                                  : 'bg-orange-500 text-white'
+                                  ? 'bg-white text-orange-700 border-orange-300'
+                                  : 'bg-orange-500 text-white border-white/60'
                               }`}
                             >
                               {otHours}h
+                            </span>
+                          )}
+                          {projectCode && (
+                            <span
+                              data-project-code={projectCode}
+                              className="absolute bottom-1 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[9px] sm:text-[10px] font-extrabold px-1.5 rounded-md leading-tight whitespace-nowrap"
+                            >
+                              {projectCode}
                             </span>
                           )}
                         </div>
@@ -1805,7 +1822,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 <option value="">-Chọn vị trí-</option>
                 {projectLocationOptions.map((projName) => (
                   <option key={projName} value={projName}>
-                    {projName}
+                    {getProjectOptionLabel(projName, availableProjects)}
                   </option>
                 ))}
                 {modalLocation && !projectLocationOptions.includes(modalLocation) && (
