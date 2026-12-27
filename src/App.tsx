@@ -5765,6 +5765,7 @@ export default function App() {
                   {permanentSubTab === 'ATTENDANCE' && (
                     <AttendanceTab
                       employees={syncedEmployees}
+                      projects={projects}
                       seasonalWorkers={syncedSeasonalWorkers}
                       teamWorkers={teamWorkers}
                       config={config}
@@ -5878,6 +5879,7 @@ export default function App() {
                   {seasonalSubTab === 'ATTENDANCE' && (
                     <AttendanceTab
                       employees={syncedEmployees}
+                      projects={projects}
                       seasonalWorkers={syncedSeasonalWorkers}
                       teamWorkers={teamWorkers}
                       config={config}
@@ -6042,6 +6044,7 @@ export default function App() {
               {activeTab === 'ATTENDANCE' && (
                 <AttendanceTab
                   employees={syncedEmployees}
+                  projects={projects}
                   seasonalWorkers={syncedSeasonalWorkers}
                   teamWorkers={teamWorkers}
                   config={config}

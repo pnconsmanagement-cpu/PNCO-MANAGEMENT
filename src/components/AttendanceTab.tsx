@@ -8,6 +8,7 @@ import {
   Employee,
   SeasonalWorker,
   TeamWorker,
+  Project,
   MonthlyAttendanceRecord,
   DailyAttendanceDetail,
 } from '../types';
@@ -42,6 +43,7 @@ import {
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { updateWorkerMonthlyAttendance } from '../utils/seasonalAttendanceHelper';
+import { findProjectByName } from '../utils/projectCost';
 import { getSeasonalTeamNames } from '../utils/seasonalTeams';
 import { searchIncludes } from '../utils/searchText';
 import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
@@ -50,6 +52,7 @@ interface AttendanceTabProps {
   employees: Employee[];
   seasonalWorkers?: SeasonalWorker[];
   teamWorkers?: TeamWorker[];
+  projects?: Project[]; // Danh sách Dự Án để chọn dự án cho từng ngày công thời vụ
   config: CompanyConfig;
   onChangeMonthYear: (month: number, year: number) => void;
   onBatchUpdate: (updated: Employee[]) => void;
@@ -183,6 +186,7 @@ function calculateRowTotalsFromDays(daysMap: { [dayNumber: number]: DailyAttenda
 export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   employees,
   seasonalWorkers = [],
+  projects = [],
   config,
   onChangeMonthYear,
   onBatchUpdate,
@@ -240,6 +244,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     dayOfWeek: string;
   } | null>(null);
   const [customOtInput, setCustomOtInput] = useState<string>('');
+  // Dự án chọn trước cho ô ngày CHƯA chấm công (null = chưa chọn, '' = theo hồ sơ thợ)
+  const [pendingProject, setPendingProject] = useState<string | null>(null);
+  useEffect(() => {
+    setPendingProject(null);
+  }, [editingCell?.workerCode, editingCell?.day]);
 
   useEffect(() => {
     setModifiedEmployees(
@@ -600,7 +609,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                                   : status === 'LATE'
                                   ? 'Đi muộn (ĐM)'
                                   : 'Chưa chấm'
-                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}`}
+                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}${dRec?.location ? ` • ${dRec.location}` : ''}`}
                               className={`w-7 h-7 mx-auto rounded-md flex items-center justify-center relative cursor-pointer transition-all ${
                                 isSelectedCell
                                   ? 'ring-2 ring-[#e85d2a] scale-110 z-20'
@@ -1046,6 +1055,53 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     return {};
   };
 
+  // Dự án mặc định cho ngày MỚI chấm: tiếp tục dự án của ngày chấm gần nhất trước đó (tháng này, rồi tháng trước)
+  // để thợ đã chuyển công trình không phải chọn lại mỗi ngày. Chưa từng ghi dự án -> theo hồ sơ thợ.
+  const getDefaultLocationForNewDay = (workerCode: string, day: number): string | undefined => {
+    if (attendanceGroup === 'PERMANENT') return undefined;
+    const prevMonthKey =
+      currentMonth === 1
+        ? `${currentYear - 1}-12`
+        : `${currentYear}-${String(currentMonth - 1).padStart(2, '0')}`;
+    const lastMarked = (days: { [dayNumber: number]: DailyAttendanceDetail }, beforeDay: number) =>
+      Object.entries(days)
+        .filter(([k, d]) => d && Number(k) < beforeDay && ((d.workUnits || 0) > 0 || (d.otHours || 0) > 0))
+        .sort(([a], [b]) => Number(b) - Number(a))[0]?.[1];
+    const prevMonthDays =
+      modifiedSeasonal.find((w) => w.code === workerCode)?.monthlyAttendance?.[prevMonthKey]?.days || {};
+    const last = lastMarked(getCurrentDaysMapForWorker(workerCode), day) || lastMarked(prevMonthDays, 32);
+    return findProjectByName(last?.location, projects)?.name;
+  };
+
+  const getLocationForDay = (
+    workerCode: string,
+    day: number,
+    prev: DailyAttendanceDetail | undefined
+  ): string | undefined => {
+    if (prev) return prev.location;
+    if (pendingProject !== null && editingCell?.workerCode === workerCode && editingCell.day === day) {
+      return pendingProject || undefined;
+    }
+    return getDefaultLocationForNewDay(workerCode, day);
+  };
+
+  // Đổi dự án của 1 ngày công thời vụ ('' = theo dự án trong hồ sơ thợ)
+  const handleSelectDayProject = (workerCode: string, day: number, projectName: string) => {
+    const prev = getCurrentDaysMapForWorker(workerCode)[day];
+    if (!prev) {
+      setPendingProject(projectName);
+      return;
+    }
+    // Ghi chú tự sinh từ app điện thoại ("Thi công tại ...") phải đi theo dự án mới
+    const autoNote = prev.note?.match(/^(Thi công|Tăng ca) tại /);
+    applySingleDayCellUpdate(workerCode, day, {
+      ...prev,
+      location: projectName || undefined,
+      note: autoNote ? (projectName ? `${autoNote[1]} tại ${projectName}` : '') : prev.note,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   // Thay đổi trạng thái ngày (Đủ công, Nửa công, Vắng mặt, Nghỉ phép, Đi muộn, Chỉ tăng ca, Xóa trống)
   const handleSelectDayStatus = (workerCode: string, day: number, dateStr: string, status: DayStatusType) => {
     const baseMap = getCurrentDaysMapForWorker(workerCode);
@@ -1074,7 +1130,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       statusType: status,
       otHours,
       otMultiplier: prev?.otMultiplier || (status === 'OT_ONLY' ? 2.0 : 1.5),
-      location: prev?.location,
+      location: getLocationForDay(workerCode, day, prev),
       note: prev?.note,
       updatedAt: new Date().toISOString(),
     };
@@ -1123,7 +1179,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         statusType,
         otHours: validOt,
         otMultiplier: prev?.otMultiplier || (isSunday ? 2.0 : 1.5),
-        location: prev?.location,
+        location: getLocationForDay(workerCode, day, prev),
         note: prev?.note,
         updatedAt: new Date().toISOString(),
       });
@@ -1142,6 +1198,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           workUnits: 1,
           statusType: 'FULL',
           otHours: prevMap[dm.day]?.otHours || 0,
+          location: prevMap[dm.day]
+            ? prevMap[dm.day].location
+            : getDefaultLocationForNewDay(workerCode, dm.day),
+          note: prevMap[dm.day]?.note,
           updatedAt: new Date().toISOString(),
         };
       }
@@ -1398,6 +1458,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     const curOt = map[editingCell.day]?.otHours || 0;
     setCustomOtInput(curOt > 0 && ![0, 1, 2, 3, 4, 8].includes(curOt) ? String(curOt) : '');
   }, [editingCell?.workerCode, editingCell?.day]);
+
+  const editingSeasonalWorker =
+    editingCell && attendanceGroup !== 'PERMANENT'
+      ? modifiedSeasonal.find((w) => w.code === editingCell.workerCode)
+      : undefined;
 
   // Số nhân viên Thời vụ theo từng chu kỳ lương (hiển thị trên nút lọc)
   const cycleCounts = useMemo(() => {
@@ -2001,7 +2066,43 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               </div>
             </div>
 
-            {/* 3. Thao tác nhanh cho cả dòng nhân sự này */}
+            {/* 3. Dự án của ngày công (chỉ thợ thời vụ; hệ Tổ Đội đã chọn dự án ở từng đợt chi) */}
+            {editingSeasonalWorker && editingSeasonalWorker.payrollCycleType !== 'TEAM' && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <label
+                  htmlFor="attendance-day-project"
+                  className="text-[11px] font-bold text-slate-600 block"
+                >
+                  3. Dự án làm trong ngày:
+                </label>
+                <select
+                  id="attendance-day-project"
+                  value={
+                    findProjectByName(
+                      activeEditingDayDetail
+                        ? activeEditingDayDetail.location
+                        : getLocationForDay(editingCell.workerCode, editingCell.day, undefined),
+                      projects
+                    )?.name || ''
+                  }
+                  onChange={(e) =>
+                    handleSelectDayProject(editingCell.workerCode, editingCell.day, e.target.value)
+                  }
+                  className="w-full py-2 px-2.5 rounded-lg text-xs font-bold border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
+                >
+                  <option value="">
+                    Theo hồ sơ thợ{editingSeasonalWorker.project ? `: ${editingSeasonalWorker.project}` : ''}
+                  </option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* 4. Thao tác nhanh cho cả dòng nhân sự này */}
             <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
               <button
                 type="button"
