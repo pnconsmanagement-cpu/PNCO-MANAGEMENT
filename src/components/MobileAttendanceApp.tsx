@@ -39,6 +39,8 @@ import {
   getDayProject,
   getProjectOptionLabel,
   getProjectShortCode,
+  getCurrentProjectName,
+  renameProjectsInWorker,
 } from '../utils/projectCost';
 import {
   syncSingleSeasonalWorkerToSupabase,
@@ -279,8 +281,26 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     return result;
   };
 
+  const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
+  // Danh sách Dự án / Vị trí làm việc tham chiếu trực tiếp từ Bản Dự Án (Tab 3)
+  const availableProjects = useMemo<Project[]>(() => {
+    // propProjects có thể còn là danh sách mẫu khi App chưa kịp tải Bản Dự Án từ Cloud -> không dùng bản mẫu
+    if (propProjects && propProjects.length > 0 && propProjects !== initialProjects) return propProjects;
+    if (cloudProjects && cloudProjects.length > 0) return cloudProjects;
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('payroll_projects');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch {}
+    }
+    return isSupabaseConfigured() ? [] : initialProjects;
+  }, [propProjects, cloudProjects]);
+
   // 3. TÌM HOẶC KHỞI TẠO ĐỐI TƯỢNG NHÂN SỰ HIỆN TẠI (ĐẢM BẢO KHÔNG GHI ĐÈ ĐƠN GIÁ LƯƠNG = 0 VÀ KHÔNG MẤT NGÀY CÔNG MỚI CHẤM)
-  const currentWorker = useMemo(() => {
+  const matchedWorker = useMemo(() => {
     const targetCode = selectedWorkerCode || parsedWorkerInfo.code;
     const found = workers.find(
       (w) => (targetCode && w.code === targetCode) || (targetCode && String(w.id) === targetCode)
@@ -356,9 +376,13 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
     return workers[0];
   }, [workers, selectedWorkerCode, parsedWorkerInfo, remoteLoadedWorker]);
+  // Hồ sơ / ngày công còn ghi tên cũ của dự án đã đổi tên thì dùng tên hiện tại
+  const currentWorker = useMemo(
+    () => (matchedWorker ? renameProjectsInWorker(matchedWorker, availableProjects) : matchedWorker),
+    [matchedWorker, availableProjects]
+  );
 
   const lastLocalEditAtRef = useRef<number>(0);
-  const [cloudProjects, setCloudProjects] = useState<Project[]>([]);
   const [cloudCompanyConfig, setCloudCompanyConfig] = useState<CompanyConfig | null>(null);
 
   const displayCompanyInfo = useMemo(() => {
@@ -429,23 +453,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, []);
-
-  // Danh sách Dự án / Vị trí làm việc tham chiếu trực tiếp từ Bản Dự Án (Tab 3)
-  const availableProjects = useMemo<Project[]>(() => {
-    // propProjects có thể còn là danh sách mẫu khi App chưa kịp tải Bản Dự Án từ Cloud -> không dùng bản mẫu
-    if (propProjects && propProjects.length > 0 && propProjects !== initialProjects) return propProjects;
-    if (cloudProjects && cloudProjects.length > 0) return cloudProjects;
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('payroll_projects');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    return isSupabaseConfigured() ? [] : initialProjects;
-  }, [propProjects, cloudProjects]);
 
   const projectLocationOptions = useMemo<string[]>(() => {
     const names = availableProjects
@@ -879,7 +886,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   // Tìm đúng tên dự án trong Bản Dự Án (chịu được khác hoa/thường, dấu cách, tên viết tắt)
   const resolveProjectLocation = (rawName?: string): string => {
     if (!rawName || !rawName.trim()) return '';
-    const trimmed = rawName.trim();
+    const trimmed = getCurrentProjectName(rawName.trim(), availableProjects);
     const exact = projectLocationOptions.find((p) => p === trimmed);
     if (exact) return exact;
     const lower = trimmed.toLowerCase();
@@ -909,11 +916,12 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         picked = localStorage.getItem(`pncons_mobile_project_${projectWorkerCode}`) || '';
       } catch {}
     }
+    picked = getCurrentProjectName(picked, availableProjects);
     // Dự án đã chọn trước đây mà nay không còn trong Bản Dự Án -> quay về dự án trong hồ sơ
     // (danh sách chưa tải xong thì tin dự án đã chọn, tránh ghi nhầm ngày công vào dự án cũ)
     if (picked && (projectLocationOptions.length === 0 || projectLocationOptions.includes(picked))) return picked;
     return resolveProjectLocation(currentWorker?.project);
-  }, [pickedProjects, projectWorkerCode, projectLocationOptions, currentWorker?.project]);
+  }, [pickedProjects, projectWorkerCode, projectLocationOptions, availableProjects, currentWorker?.project]);
 
   const handleSelectActiveProject = (name: string) => {
     if (!name || !projectWorkerCode) return;

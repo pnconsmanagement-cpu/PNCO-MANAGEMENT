@@ -30,6 +30,7 @@ import {
   findProjectByName,
   getProjectSharesForMonth,
   splitLaborByProject,
+  withPreviousName,
 } from '../utils/projectCost';
 
 interface ProjectsTabProps {
@@ -138,8 +139,13 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
         status: formStatus,
         description: formDescription,
       };
-      onUpdateProject(updated);
-      showToast(`Đã cập nhật dự án ${formName}!`);
+      const isRenamed = editingProject.name.trim() !== formName.trim();
+      onUpdateProject(isRenamed ? withPreviousName(updated, editingProject.name) : updated);
+      showToast(
+        isRenamed
+          ? `Đã đổi tên thành ${formName}. Nhân công ghi tên cũ được tính cho tên mới!`
+          : `Đã cập nhật dự án ${formName}!`
+      );
     } else {
       const newProj: Project = {
         id: `proj-${Date.now()}`,
