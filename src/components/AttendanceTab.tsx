@@ -43,7 +43,13 @@ import {
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { updateWorkerMonthlyAttendance } from '../utils/seasonalAttendanceHelper';
-import { findProjectByName } from '../utils/projectCost';
+import {
+  findProjectByName,
+  getDayProject,
+  getProjectOptionLabel,
+  getProjectShortCode,
+  getUnrecordedDayProject,
+} from '../utils/projectCost';
 import { getSeasonalTeamNames } from '../utils/seasonalTeams';
 import { searchIncludes } from '../utils/searchText';
 import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
@@ -92,13 +98,18 @@ type AttendanceRowProps = {
   worker: any;
   wIdx: number;
   days: unknown;
+  projects: unknown;
   selectedDay: number | null;
   render: (worker: any, wIdx: number, selectedDay: number | null) => React.ReactNode;
 };
 const MemoAttendanceRow = React.memo(
   ({ worker, wIdx, selectedDay, render }: AttendanceRowProps) => <>{render(worker, wIdx, selectedDay)}</>,
   (a, b) =>
-    a.worker === b.worker && a.wIdx === b.wIdx && a.days === b.days && a.selectedDay === b.selectedDay
+    a.worker === b.worker &&
+    a.wIdx === b.wIdx &&
+    a.days === b.days &&
+    a.projects === b.projects &&
+    a.selectedDay === b.selectedDay
 );
 
 function getInitials(fullName: string): string {
@@ -576,6 +587,15 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
                         const otHours = status === 'ABSENT' || status === 'LEAVE' ? 0 : rawOt;
                         const isSelectedCell = selectedDay === dm.day;
+                        // Số dự án (01, 02...) của ngày có đi làm; nhân viên chính thức chỉ hiện khi ngày đó có ghi dự án
+                        const isWorkedDay = status !== 'NONE' && status !== 'ABSENT' && status !== 'LEAVE';
+                        const dayProject =
+                          !isWorkedDay || worker.rawSeasonal?.payrollCycleType === 'TEAM'
+                            ? undefined
+                            : worker.rawSeasonal
+                            ? getDayProject(dRec, dm.dateStr, worker.rawSeasonal.project, projects)
+                            : findProjectByName(dRec?.location, projects);
+                        const projectCode = getProjectShortCode(dayProject, projects);
 
                         return (
                           <td
@@ -609,7 +629,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                                   : status === 'LATE'
                                   ? 'Đi muộn (ĐM)'
                                   : 'Chưa chấm'
-                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}${dRec?.location ? ` • ${dRec.location}` : ''}`}
+                              }${otHours > 0 ? ` + ${otHours}h tăng ca` : ''}${dayProject?.name || dRec?.location ? ` • ${dayProject?.name || dRec?.location}` : ''}`}
                               className={`w-7 h-7 mx-auto rounded-md flex items-center justify-center relative cursor-pointer transition-all ${
                                 isSelectedCell
                                   ? 'ring-2 ring-[#e85d2a] scale-110 z-20'
@@ -664,6 +684,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                               {otHours > 0 && (
                                 <span className="absolute -top-1.5 -right-1 bg-[#f57c00] text-white text-[8px] font-extrabold px-1 py-0 rounded-full leading-tight shadow-2xs border border-white/60">
                                   {otHours}h
+                                </span>
+                              )}
+
+                              {/* Số dự án đã chọn cho ngày này ở cạnh dưới ô */}
+                              {projectCode && (
+                                <span
+                                  data-project-code={projectCode}
+                                  className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[8px] font-extrabold px-1 py-0 rounded-full leading-tight shadow-2xs border border-white/60 whitespace-nowrap"
+                                >
+                                  {projectCode}
                                 </span>
                               )}
                             </button>
@@ -1730,6 +1760,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   worker={entry.worker}
                   wIdx={entry.wIdx}
                   days={daysInMonthMeta}
+                  projects={projects}
                   selectedDay={editingCell?.workerCode === entry.worker.code ? editingCell.day : null}
                   render={renderAttendanceRow}
                 />
@@ -2091,11 +2122,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   className="w-full py-2 px-2.5 rounded-lg text-xs font-bold border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
                 >
                   <option value="">
-                    Theo hồ sơ thợ{editingSeasonalWorker.project ? `: ${editingSeasonalWorker.project}` : ''}
+                    {`Chưa chọn (tính là ${getProjectOptionLabel(
+                      getUnrecordedDayProject(editingCell.dateStr, editingSeasonalWorker.project, projects)?.name ||
+                        editingSeasonalWorker.project ||
+                        'dự án trong hồ sơ thợ',
+                      projects
+                    )})`}
                   </option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.name}>
-                      {p.name}
+                      {getProjectOptionLabel(p.name, projects)}
                     </option>
                   ))}
                 </select>

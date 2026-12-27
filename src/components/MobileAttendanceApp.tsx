@@ -35,6 +35,12 @@ import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
 import {
+  findProjectByName,
+  getDayProject,
+  getProjectOptionLabel,
+  getProjectShortCode,
+} from '../utils/projectCost';
+import {
   syncSingleSeasonalWorkerToSupabase,
   SEASONAL_WORKER_NOT_ON_CLOUD,
   EMPLOYEE_NOT_ON_CLOUD,
@@ -918,6 +924,12 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     showToast(`Các ngày chấm mới sẽ ghi vào dự án ${name}`);
   };
 
+  // Dự án của ngày đã chấm; nhân viên chính thức tính theo phòng ban nên chỉ lấy dự án đã ghi ở ngày đó
+  const getMarkedDayProject = (detail: DailyAttendanceDetail | undefined, day: number): Project | undefined =>
+    (currentWorker as any)?.__isPermanentEmployee || /^PNC0\d+/i.test(currentWorker?.code || '')
+      ? findProjectByName(detail?.location, availableProjects)
+      : getDayProject(detail, `${day}/${month}/${year}`, currentWorker?.project, availableProjects);
+
   // Mở Popup Chấm Công khi nhấn vào bất kỳ ngày nào trong lịch
   const handleDayClick = (cell: CalendarDayCell) => {
     if (!cell.isCurrentMonth || !cell.day) return;
@@ -943,7 +955,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     setModalStatus(initialStatus);
     setModalLocation(
       existing
-        ? resolveProjectLocation(existing.location) || resolveProjectLocation(currentWorker?.project)
+        ? getMarkedDayProject(existing, cell.day)?.name ||
+            resolveProjectLocation(existing.location) ||
+            resolveProjectLocation(currentWorker?.project)
         : activeProject
     );
     setModalOtHours(
@@ -1523,7 +1537,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   {!activeProject && <option value="">-Chọn dự án-</option>}
                   {projectLocationOptions.map((projName) => (
                     <option key={projName} value={projName}>
-                      {projName}
+                      {getProjectOptionLabel(projName, availableProjects)}
                     </option>
                   ))}
                   {activeProject && !projectLocationOptions.includes(activeProject) && (
@@ -1636,6 +1650,11 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       const isAbsent = st === 'ABSENT';
                       const isLate = st === 'LATE';
                       const isLeave = st === 'LEAVE';
+                      // Số dự án (01, 02...) của ngày có đi làm
+                      const projectCode =
+                        currentWorker?.payrollCycleType !== 'TEAM' && (isFull || isHalf || isOtOnly || isLate)
+                          ? getProjectShortCode(getMarkedDayProject(detail, cell.day), availableProjects)
+                          : '';
 
                       let cellStyle = 'bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold';
                       let checkIcon = null;
@@ -1657,7 +1676,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       } else if (isOtOnly) {
                         cellStyle = 'bg-orange-500 text-white font-extrabold shadow-xs';
                         checkIcon = (
-                          <div className="absolute top-1.5 right-1.5 px-1 rounded bg-orange-600/80 text-[8px] font-black text-white leading-tight">
+                          <div className="absolute top-1.5 right-1 px-0.5 rounded bg-orange-600/80 text-[8px] font-black text-white leading-tight">
                             TC
                           </div>
                         );
@@ -1682,13 +1701,21 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                           <span className="text-sm sm:text-base">{cell.day}</span>
                           {otHours > 0 && (
                             <span
-                              className={`absolute bottom-1.5 left-1.5 text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.2 rounded-md shadow-2xs ${
+                              className={`absolute -top-1.5 -left-1 text-[9px] sm:text-[10px] font-extrabold px-1 rounded-md leading-tight shadow-2xs border ${
                                 isOtOnly
-                                  ? 'bg-white text-orange-700'
-                                  : 'bg-orange-500 text-white'
+                                  ? 'bg-white text-orange-700 border-orange-300'
+                                  : 'bg-orange-500 text-white border-white/60'
                               }`}
                             >
                               {otHours}h
+                            </span>
+                          )}
+                          {projectCode && (
+                            <span
+                              data-project-code={projectCode}
+                              className="absolute bottom-1 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[9px] sm:text-[10px] font-extrabold px-1.5 rounded-md leading-tight whitespace-nowrap"
+                            >
+                              {projectCode}
                             </span>
                           )}
                         </div>
@@ -1805,7 +1832,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 <option value="">-Chọn vị trí-</option>
                 {projectLocationOptions.map((projName) => (
                   <option key={projName} value={projName}>
-                    {projName}
+                    {getProjectOptionLabel(projName, availableProjects)}
                   </option>
                 ))}
                 {modalLocation && !projectLocationOptions.includes(modalLocation) && (
