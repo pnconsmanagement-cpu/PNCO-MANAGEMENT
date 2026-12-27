@@ -2122,7 +2122,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   className="w-full py-2 px-2.5 rounded-lg text-xs font-bold border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-sky-500 cursor-pointer"
                 >
                   <option value="">
-                    {`Chưa chọn (tính là ${getProjectOptionLabel(
+                    {`Chưa chọn (${getProjectOptionLabel(
                       getUnrecordedDayProject(editingCell.dateStr, editingSeasonalWorker.project, projects)?.name ||
                         editingSeasonalWorker.project ||
                         'dự án trong hồ sơ thợ',
