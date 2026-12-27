@@ -25,6 +25,12 @@ import { loadXLSX } from '../utils/lazyLibs';
 import { Project, Employee, SeasonalWorker, TeamWorker } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
 import { searchIncludes } from '../utils/searchText';
+import {
+  allocateAmount,
+  findProjectByName,
+  getProjectSharesForMonth,
+  splitLaborByProject,
+} from '../utils/projectCost';
 
 interface ProjectsTabProps {
   projects: Project[];
@@ -159,36 +165,59 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
 
   // Tính toán nhân sự và chi phí thực tế cho từng dự án (đồng bộ 100% từ Bản Lương Thời Vụ & Tổ Đội)
   const projectStats = useMemo(() => {
-    const matchProjectName = (workerProj: string | undefined, proj: Project) => {
-      if (!workerProj) return false;
-      const wp = workerProj.trim().toLowerCase();
-      const pn = proj.name.trim().toLowerCase();
-      const pc = (proj.code || '').trim().toLowerCase();
-      return (
-        wp === pn ||
-        wp.includes(pn.substring(0, Math.min(15, pn.length))) ||
-        pn.includes(wp.substring(0, Math.min(15, wp.length))) ||
-        (pc.length > 0 && wp.includes(pc))
-      );
-    };
+    const projectIdOf = (name?: string) => findProjectByName(name, projects)?.id;
+
+    // Tiền của từng thợ trong tháng đang xem, chia theo dự án: thợ thời vụ theo dự án ghi ở từng ngày chấm công,
+    // hệ Tổ Đội theo dự án của từng đợt chi
+    const workerCosts = seasonalWorkers.flatMap((w) => {
+      const isTeam = w.payrollCycleType === 'TEAM';
+      const income = w.totalIncome || 0;
+      if (isTeam && !(Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || income > 0)) return [];
+      if (isTeam) {
+        const vouchers = w.teamVouchers || [];
+        if (vouchers.length === 0) return [{ worker: w, isTeam, projectId: projectIdOf(w.project), cost: income }];
+        const amounts = allocateAmount(
+          income,
+          vouchers.map((v) => Number(v.totalIncome ?? (v.salaryByDays || 0) + (v.otherBonus || 0)))
+        );
+        return vouchers.map((v, i) => ({
+          worker: w,
+          isTeam,
+          projectId: projectIdOf(v.project || w.project),
+          cost: amounts[i],
+        }));
+      }
+      const shares =
+        w.attendanceMonth && w.attendanceYear
+          ? getProjectSharesForMonth(w, w.attendanceMonth, w.attendanceYear, projects)
+          : [{ project: w.project, workDays: 0, otHours: 0 }];
+      return splitLaborByProject(
+        {
+          project: w.project,
+          workDays: w.actualWorkDays || 0,
+          otHours: w.overtimeHours || 0,
+          salaryByDays: w.salaryByDays || 0,
+          overtimePay: w.overtimePay || 0,
+          allowancesAndBonus: (w.mealAllowance || 0) + (w.travelSafetyAllowance || 0) + (w.otherBonus || 0),
+          totalIncome: income,
+          deductions: 0,
+          netSalary: 0,
+        },
+        shares
+      ).map((part) => ({ worker: w, isTeam, projectId: projectIdOf(part.project), cost: part.totalIncome }));
+    });
 
     return projects.map((proj) => {
-      // Thợ thời vụ (1 tuần, 2 tuần, tháng) ở dự án
-      const matchingRegularSeasonal = seasonalWorkers.filter(
-        (w) => w.payrollCycleType !== 'TEAM' && matchProjectName(w.project, proj)
-      );
-      // Nhân sự thuộc nhóm Tổ Đội (khai báo tại Thời Vụ -> Tổ Đội) ở dự án
-      const matchingSeasonalTeams = seasonalWorkers.filter(
-        (w) =>
-          w.payrollCycleType === 'TEAM' &&
-          matchProjectName(w.project, proj) &&
-          (Boolean(w.selectedForAttendance) || (w.actualWorkDays || 0) > 0 || (w.totalIncome || 0) > 0)
-      );
+      const costsHere = workerCosts.filter((c) => c.projectId === proj.id);
+      const regularCosts = costsHere.filter((c) => !c.isTeam);
+      const teamCosts = costsHere.filter((c) => c.isTeam);
+      const seasonalCount = new Set(regularCosts.map((c) => c.worker)).size;
+      const seasonalTeamCount = new Set(teamCosts.map((c) => c.worker)).size;
       // Tổ đội khoán ở dự án
-      const matchingTeams = teamWorkers.filter((t) => matchProjectName(t.project, proj));
+      const matchingTeams = teamWorkers.filter((t) => projectIdOf(t.project) === proj.id);
 
-      const seasonalCost = matchingRegularSeasonal.reduce((sum, w) => sum + (w.totalIncome || 0), 0);
-      const seasonalTeamCost = matchingSeasonalTeams.reduce((sum, w) => sum + (w.totalIncome || 0), 0);
+      const seasonalCost = regularCosts.reduce((sum, c) => sum + c.cost, 0);
+      const seasonalTeamCost = teamCosts.reduce((sum, c) => sum + c.cost, 0);
       const teamCost = matchingTeams.reduce((sum, t) => sum + (t.totalIncome || 0), 0) + seasonalTeamCost;
       const dynamicTotalCost = seasonalCost + teamCost;
       const actualCost = dynamicTotalCost > 0 ? dynamicTotalCost : proj.actualLaborCost || 0;
@@ -198,11 +227,11 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
       return {
         ...proj,
         calculatedLaborCost: actualCost,
-        seasonalCount: matchingRegularSeasonal.length,
-        teamCount: matchingTeams.length + matchingSeasonalTeams.length,
+        seasonalCount,
+        teamCount: matchingTeams.length + seasonalTeamCount,
         workerCount:
-          matchingRegularSeasonal.length +
-          matchingSeasonalTeams.length +
+          seasonalCount +
+          seasonalTeamCount +
           matchingTeams.reduce((acc, t) => acc + (t.workerCount || 1), 0),
         budgetPercent,
       };
