@@ -47,3 +47,14 @@ export function searchIncludes(text?: string | number | null, query?: string | n
   }
   return false;
 }
+
+/**
+ * Tìm giữ nguyên dấu (chỉ bỏ phân biệt hoa thường), như cách tìm cũ.
+ * Dùng cho các cột phụ như nghề, chức danh, dự án, lý do: nếu bỏ dấu ở đây
+ * thì gõ "tho" (tìm tên Thọ) sẽ ra cả mọi người có nghề "Thợ ...".
+ */
+export function searchIncludesExact(text?: string | number | null, query?: string | number | null): boolean {
+  const q = prepare(query);
+  if (!q) return true;
+  return prepare(text).includes(q);
+}

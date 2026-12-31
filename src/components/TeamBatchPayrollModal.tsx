@@ -22,7 +22,7 @@ import {
   relocateMisplacedTeamVouchers,
   formatTeamVoucherPeriodMonth,
 } from '../data/mockSeasonalWorkers';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 
 export interface TeamPayrollPeriodWorkerRow {
   worker: SeasonalWorker;
@@ -268,7 +268,7 @@ export const TeamBatchPayrollModal: React.FC<TeamBatchPayrollModalProps> = ({
         searchIncludes(w.fullName, q) ||
         searchIncludes(w.phone, q) ||
         searchIncludes(w.bankAccount, q) ||
-        searchIncludes(w.trade, q)
+        searchIncludesExact(w.trade, q)
       );
     });
   }, [teamWorkersList, searchQuery, tradeFilter]);

@@ -50,7 +50,7 @@ import {
   getRealCurrentDateInfo,
 } from '../utils/payrollCalculator';
 import { getContractStatusInfo } from '../utils/contractHelper';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 
 interface EmployeeListTabProps {
   employees: Employee[];
@@ -196,9 +196,9 @@ export const EmployeeListTab: React.FC<EmployeeListTabProps> = ({
       const matchSearch =
         searchIncludes(emp.fullName, searchTerm) ||
         searchIncludes(emp.code, searchTerm) ||
-        searchIncludes(emp.title, searchTerm) ||
-        (emp.contractType && searchIncludes(emp.contractType, searchTerm)) ||
-        (emp.contractDuration && searchIncludes(emp.contractDuration, searchTerm)) ||
+        searchIncludesExact(emp.title, searchTerm) ||
+        (emp.contractType && searchIncludesExact(emp.contractType, searchTerm)) ||
+        (emp.contractDuration && searchIncludesExact(emp.contractDuration, searchTerm)) ||
         (emp.contractNumber && searchIncludes(emp.contractNumber, searchTerm)) ||
         (emp.email && searchIncludes(emp.email, searchTerm)) ||
         (emp.phone && emp.phone.includes(searchTerm));

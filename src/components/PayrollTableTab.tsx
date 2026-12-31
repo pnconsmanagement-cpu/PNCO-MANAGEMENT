@@ -83,7 +83,7 @@ import {
   TeamPayrollPeriodGroup,
   TeamPayrollPeriodWorkerRow,
 } from './TeamBatchPayrollModal';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 import { findMisplacedTeamVouchers, applyMisplacedTeamVoucherFix } from '../utils/teamVoucherRepair';
 import DebouncedSearchInput from './DebouncedSearchInput';
 
@@ -1075,7 +1075,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         searchIncludes(g.displayCode, term) ||
         searchIncludes(g.paymentDateDisplay, term) ||
         searchIncludes(g.paymentDate, term) ||
-        searchIncludes(g.project, term)
+        searchIncludesExact(g.project, term)
       ) {
         return true;
       }
@@ -1107,7 +1107,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
       (r) =>
         searchIncludes(r.worker.fullName, q) ||
         searchIncludes(r.worker.code, q) ||
-        (r.worker.trade && searchIncludes(r.worker.trade, q)) ||
+        (r.worker.trade && searchIncludesExact(r.worker.trade, q)) ||
         (r.worker.bankAccount && searchIncludes(r.worker.bankAccount, q))
     );
   }, [activeViewingPeriodGroup, detailModalSearchTerm]);
@@ -1580,7 +1580,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
           !term ||
           searchIncludes(w.fullName, term) ||
           searchIncludes(w.code, term) ||
-          (w.project && searchIncludes(w.project, term)) ||
+          (w.project && searchIncludesExact(w.project, term)) ||
           (w.activeBatchCode && searchIncludes(w.activeBatchCode, term)) ||
           (w.activeVoucherIndex && searchIncludes(`đợt ${w.activeVoucherIndex}`, term))
         );
@@ -1685,7 +1685,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
         !term ||
         searchIncludes(w.fullName, term) ||
         searchIncludes(w.code, term) ||
-        (w.project && searchIncludes(w.project, term))
+        (w.project && searchIncludesExact(w.project, term))
       );
     });
   }, [
@@ -1805,7 +1805,7 @@ export const PayrollTableTab: React.FC<PayrollTableTabProps> = ({
           !term ||
           searchIncludes(e.fullName, term) ||
           searchIncludes(e.code, term) ||
-          searchIncludes(e.title, term);
+          searchIncludesExact(e.title, term);
         return matchDept && matchSearch;
       })
       .map((emp) => {

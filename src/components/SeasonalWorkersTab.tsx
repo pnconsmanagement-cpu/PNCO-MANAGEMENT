@@ -66,7 +66,7 @@ import {
   openSeasonalWorkersBatchInNewTab,
   downloadSeasonalWorkersBatchHTML,
 } from '../utils/printPayrollReceipt';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 import {
   SEASONAL_TRADE_CATEGORIES,
   skillLevelForTradeCategory,
@@ -386,9 +386,9 @@ export const SeasonalWorkersTab: React.FC<SeasonalWorkersTabProps> = ({
           searchIncludes(w.code, term) ||
           w.phone.includes(term) ||
           w.idCard.includes(term) ||
-          searchIncludes(w.trade, term) ||
-          searchIncludes(w.project, term) ||
-          searchIncludes(w.teamName, term);
+          searchIncludesExact(w.trade, term) ||
+          searchIncludesExact(w.project, term) ||
+          searchIncludesExact(w.teamName, term);
         if (!match) return false;
       }
 
