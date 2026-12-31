@@ -31,7 +31,7 @@ import {
   syncSalaryAdvancesToSupabase,
   loadSalaryAdvancesFromSupabase,
 } from '../services/supabaseService';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 import { doesAdvanceBelongToMonth } from '../data/mockSeasonalWorkers';
 
 interface SalaryAdvancesTabProps {
@@ -361,9 +361,13 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
         return false;
       }
       if (!qNorm) return true;
-      return searchIncludes(
-        `${w.code} ${w.name} ${w.sub} ${w.roleLabel} ${w.phone} ${w.bankAccount} ${w.bankName}`,
-        qNorm
+      return (
+        searchIncludes(w.code, qNorm) ||
+        searchIncludes(w.name, qNorm) ||
+        searchIncludesExact(
+          `${w.sub} ${w.roleLabel} ${w.phone} ${w.bankAccount} ${w.bankName}`,
+          qNorm
+        )
       );
     });
   }, [availableWorkers, modalWorkerSearch, modalSubGroupFilter]);
@@ -619,8 +623,8 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
         searchIncludes(adv.workerName, q) ||
         searchIncludes(adv.workerCode, q) ||
         searchIncludes(adv.advanceCode, q) ||
-        searchIncludes(adv.departmentOrProject, q) ||
-        searchIncludes(adv.reason, q) ||
+        searchIncludesExact(adv.departmentOrProject, q) ||
+        searchIncludesExact(adv.reason, q) ||
         searchIncludes(adv.periodKey, q);
 
       const matchStatus = statusFilter === 'ALL' || adv.status === statusFilter;

@@ -24,7 +24,7 @@ import {
 import { loadXLSX } from '../utils/lazyLibs';
 import { Project, Employee, SeasonalWorker, TeamWorker } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 import {
   allocateAmount,
   findProjectByName,
@@ -250,8 +250,8 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
       const matchSearch =
         searchIncludes(p.name, searchTerm) ||
         searchIncludes(p.code, searchTerm) ||
-        searchIncludes(p.location, searchTerm) ||
-        searchIncludes(p.investor, searchTerm) ||
+        searchIncludesExact(p.location, searchTerm) ||
+        searchIncludesExact(p.investor, searchTerm) ||
         searchIncludes(p.managerName, searchTerm);
       const matchStatus = statusFilter === 'ALL' || p.status === statusFilter;
       return matchSearch && matchStatus;

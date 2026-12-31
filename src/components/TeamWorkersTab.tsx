@@ -22,7 +22,7 @@ import {
 import { loadXLSX } from '../utils/lazyLibs';
 import { TeamWorker, Project, CompanyConfig } from '../types';
 import { formatVND } from '../utils/numberToVietnameseWords';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 
 interface TeamWorkersTabProps {
   workers: TeamWorker[];
@@ -255,7 +255,7 @@ export const TeamWorkersTab: React.FC<TeamWorkersTabProps> = ({
         searchIncludes(w.teamName, searchTerm) ||
         searchIncludes(w.leaderName, searchTerm) ||
         searchIncludes(w.code, searchTerm) ||
-        searchIncludes(w.project, searchTerm) ||
+        searchIncludesExact(w.project, searchTerm) ||
         w.phone.includes(searchTerm);
 
       const matchProject = projectFilter === 'ALL' || w.project === projectFilter;

@@ -29,7 +29,7 @@ import {
   exportBatchPayslipsToPDF,
   printElementDirectly,
 } from '../utils/pdfGenerator';
-import { searchIncludes } from '../utils/searchText';
+import { searchIncludes, searchIncludesExact } from '../utils/searchText';
 
 interface PayslipTabProps {
   employees: Employee[];
@@ -107,7 +107,7 @@ export const PayslipTab: React.FC<PayslipTabProps> = ({
           !term ||
           searchIncludes(emp.fullName, term) ||
           searchIncludes(emp.code, term) ||
-          searchIncludes(emp.title, term);
+          searchIncludesExact(emp.title, term);
         return matchesDept && matchesSearch;
       })
       .sort((a, b) => {
