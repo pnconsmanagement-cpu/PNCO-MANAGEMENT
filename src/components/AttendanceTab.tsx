@@ -340,10 +340,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       ).filter((e) => {
         if (!keyword) return true;
         return (
+          // Chỉ tìm theo tên và mã để gõ "tho" không ra cả người có chức danh/phòng ban chứa chữ đó
           searchIncludes(e.fullName, keyword) ||
-          searchIncludes(e.code, keyword) ||
-          searchIncludes(e.department, keyword) ||
-          searchIncludes(e.phone, keyword)
+          searchIncludes(e.code, keyword)
         );
       });
 
@@ -412,11 +411,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         if (teamFilter !== 'ALL' && teamFilter !== '__NONE__' && w.teamName !== teamFilter) return false;
         if (!keyword) return true;
         return (
+          // Chỉ tìm theo tên và mã: trước đây tìm cả nghề "Thợ ..." nên gõ "Thọ" ra cả người khác
           searchIncludes(w.fullName, keyword) ||
-          searchIncludes(w.code, keyword) ||
-          searchIncludes(w.project, keyword) ||
-          searchIncludes(w.trade, keyword) ||
-          searchIncludes(w.phone, keyword)
+          searchIncludes(w.code, keyword)
         );
       });
 

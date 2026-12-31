@@ -31,7 +31,7 @@ import {
   syncSalaryAdvancesToSupabase,
   loadSalaryAdvancesFromSupabase,
 } from '../services/supabaseService';
-import { normalizeSearchText, searchIncludes } from '../utils/searchText';
+import { searchIncludes } from '../utils/searchText';
 import { doesAdvanceBelongToMonth } from '../data/mockSeasonalWorkers';
 
 interface SalaryAdvancesTabProps {
@@ -355,19 +355,16 @@ export const SalaryAdvancesTab: React.FC<SalaryAdvancesTabProps> = ({
   }, [availableWorkers]);
 
   const filteredModalWorkers = useMemo(() => {
-    const qNorm = normalizeSearchText(modalWorkerSearch);
-    const qRaw = modalWorkerSearch.trim().toLowerCase();
+    const qNorm = modalWorkerSearch.trim();
     return availableWorkers.filter((w) => {
       if (modalSubGroupFilter !== 'ALL' && w.groupLabel !== modalSubGroupFilter) {
         return false;
       }
       if (!qNorm) return true;
-      const haystackRaw = `${w.code} ${w.name} ${w.sub} ${w.roleLabel} ${w.phone} ${w.bankAccount} ${w.bankName}`.toLowerCase();
-      if (haystackRaw.includes(qRaw)) return true;
-      const haystackNorm = normalizeSearchText(
-        `${w.code} ${w.name} ${w.sub} ${w.roleLabel} ${w.phone} ${w.bankAccount} ${w.bankName}`
+      return searchIncludes(
+        `${w.code} ${w.name} ${w.sub} ${w.roleLabel} ${w.phone} ${w.bankAccount} ${w.bankName}`,
+        qNorm
       );
-      return haystackNorm.includes(qNorm);
     });
   }, [availableWorkers, modalWorkerSearch, modalSubGroupFilter]);
 
