@@ -665,6 +665,10 @@ const upsertAttendanceRecordsSafe = async (
 };
 
 
+/** Trang đang mở là link chấm công gửi cho thợ (?view=chamcong&worker=... hoặc #chamcong) */
+const isAttendanceLink = (search: string, hash: string): boolean =>
+  /[?&](view=chamcong|worker=)/i.test(search) || /^#chamcong/i.test(hash);
+
 /**
  * Tự động phát hiện và áp dụng cấu hình Supabase từ URL hash (#sb_url=...&sb_key=...)
  * Giúp người dùng chia sẻ cấu hình giữa 2 máy tính hoặc 2 trình duyệt chỉ bằng 1 cú click!
@@ -691,7 +695,14 @@ export const autoApplyUrlConfig = (): boolean => {
     if (url && key && url.startsWith('https://')) {
       const cleanUrl = url.trim().replace(/\/+$/, '');
       const cleanKey = key.trim();
-      setSupabaseConfig(cleanUrl, cleanKey);
+      const current = getSupabaseConfig();
+      if (current.url !== cleanUrl || current.anonKey !== cleanKey) {
+        setSupabaseConfig(cleanUrl, cleanKey);
+      }
+
+      // Link chấm công: GIỮ khóa trên địa chỉ trang. Trước đây xóa đi nên khi chia sẻ / sao chép link
+      // từ trang đang mở trên điện thoại, người nhận bị "Link này thiếu khóa kết nối" và không lưu được.
+      if (isAttendanceLink(search, hash)) return true;
       
       // Dọn dẹp sb_url, sb_key trên thanh địa chỉ mà không làm mất tham số view=chamcong, worker=...
       try {
@@ -723,6 +734,15 @@ export const autoApplyUrlConfig = (): boolean => {
         window.history.replaceState(null, '', cleanHref);
       } catch {}
       return true;
+    }
+
+    // Link chấm công cũ đã bị mất khóa nhưng máy này từng lưu khóa -> gắn lại vào địa chỉ để chia sẻ tiếp vẫn dùng được
+    if (isAttendanceLink(search, hash) && isSupabaseConfigured()) {
+      const saved = getSupabaseConfig();
+      const params = new URLSearchParams(search);
+      params.set('sb_url', saved.url);
+      params.set('sb_key', saved.anonKey);
+      window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}${hash}`);
     }
   } catch (e) {
     console.warn('Cannot auto-apply Supabase URL config:', e);

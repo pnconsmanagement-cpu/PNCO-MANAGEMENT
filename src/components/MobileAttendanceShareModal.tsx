@@ -101,7 +101,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
       includeConfig: true,
       forceOrigin: customBaseUrl.trim() || undefined,
     });
-  }, [shareMode, activeWorker, currentMonth, currentYear, customBaseUrl]);
+  }, [isOpen, shareMode, activeWorker, currentMonth, currentYear, customBaseUrl]);
 
   // URL kiểm tra trực tiếp trên trình duyệt hiện tại (nếu đang ở localhost hoặc dev)
   const localTestUrl = React.useMemo(() => {
@@ -136,6 +136,9 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
 
   if (!isOpen) return null;
 
+  // Link thiếu khóa Cloud thì thợ không lưu được -> không cho gửi
+  const canShare = isSupabaseConfigured();
+
   const copyToClipboardSafe = async (text: string): Promise<boolean> => {
     if (navigator?.clipboard && window.isSecureContext) {
       try {
@@ -165,7 +168,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
   };
 
   const handleCopyLink = async () => {
-    if (!shareUrl) return;
+    if (!shareUrl || !canShare) return;
     const ok = await copyToClipboardSafe(shareUrl);
     if (ok) {
       setCopied(true);
@@ -174,7 +177,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
   };
 
   const handleCopyZaloMessage = async () => {
-    if (!activeWorker) return;
+    if (!activeWorker || !canShare) return;
     const msg = generateZaloShareMessage(activeWorker, currentMonth, currentYear, shareUrl);
     const ok = await copyToClipboardSafe(msg);
     if (ok) {
@@ -184,7 +187,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
   };
 
   const handleDownloadQr = () => {
-    if (!qrDataUrl) return;
+    if (!qrDataUrl || !canShare) return;
     const a = document.createElement('a');
     a.href = qrDataUrl;
     const name = shareMode === 'SPECIFIC' && activeWorker ? activeWorker.code : 'PNCONS_TOI_THO';
@@ -193,6 +196,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
   };
 
   const handlePrintQr = () => {
+    if (!canShare) return;
     const workerTitle =
       shareMode === 'SPECIFIC' && activeWorker
         ? `${activeWorker.fullName} (${activeWorker.code}) - ${activeWorker.trade}`
@@ -309,6 +313,12 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {!canShare && (
+            <div role="alert" className="p-3.5 bg-rose-50 border border-rose-300 rounded-xl text-sm font-bold text-rose-800">
+              Máy này chưa kết nối Supabase Cloud nên link tạo ra thợ sẽ không lưu được. Hãy kết nối Supabase trên máy này trước, rồi mới gửi link.
+            </div>
+          )}
+
           {/* Status Alert */}
           <div className="flex items-start gap-3 p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 leading-relaxed">
             <Cloud className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
@@ -446,6 +456,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
               <div className="flex items-center gap-2 mt-3 w-full justify-center">
                 <button
                   type="button"
+                  disabled={!canShare}
                   onClick={handleDownloadQr}
                   className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors shadow-xs"
                   title="Tải ảnh QR về máy"
@@ -455,6 +466,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
                 </button>
                 <button
                   type="button"
+                  disabled={!canShare}
                   onClick={handlePrintQr}
                   className="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors shadow-xs"
                   title="In mã QR dán công trường"
@@ -480,7 +492,8 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
                   />
                   <button
                     type="button"
-                    onClick={handleCopyLink}
+                    disabled={!canShare}
+                  onClick={handleCopyLink}
                     className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
                       copied
                         ? 'bg-emerald-600 text-white shadow-sm'
@@ -506,6 +519,7 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
               <div className="space-y-2 pt-1">
                 <button
                   type="button"
+                  disabled={!canShare}
                   onClick={handleCopyZaloMessage}
                   className="w-full px-3.5 py-2.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-900 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
@@ -545,7 +559,8 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
 
                     <button
                       type="button"
-                      onClick={handleCopyLink}
+                      disabled={!canShare}
+                  onClick={handleCopyLink}
                       className="w-full px-3 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Copy className="w-4 h-4 text-blue-600" />
