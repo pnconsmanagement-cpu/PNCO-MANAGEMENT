@@ -1,5 +1,9 @@
 # Cài script Google Drive riêng cho Hồ Sơ Nhân Sự (làm 1 lần, khoảng 5 phút)
 
+> **Thường KHÔNG cần làm file này.** Nếu thư mục lưu hồ sơ nhân sự nằm cùng tài khoản Google với app Mua Hàng,
+> chỉ cần chép 2 biến `GOOGLE_DRIVE_SCRIPT_URL` và `GOOGLE_DRIVE_SCRIPT_SECRET` từ project Mua Hàng trên Vercel sang project này,
+> rồi Redeploy. App dùng chung script đó được (cùng cách ký vé). Chỉ cài script riêng khi muốn tách hẳn hoặc thư mục thuộc tài khoản khác.
+
 Script này giúp app lưu ảnh CCCD, hợp đồng, thẻ an toàn... vào thư mục Drive của công ty.
 Làm bằng **đúng tài khoản Google đang sở hữu thư mục lưu hồ sơ** (vd thư mục "PNCO- HO SO NHAN SU").
 
