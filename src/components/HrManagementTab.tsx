@@ -361,25 +361,26 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
   const setDoc = (id: string, patch: Partial<HrDocument>) =>
     setDraft((p) => ({ ...p, documents: p.documents.map((d) => (d.id === id ? { ...d, ...patch } : d)) }));
 
-  const addDoc = (type: HrDocType) =>
+  const addDoc = (type: HrDocType) => {
+    const id = newDocId();
     setDraft((p) => ({
       ...p,
-      documents: [
-        ...p.documents,
-        { id: newDocId(), type, number: type === 'CCCD' ? person.idCard || undefined : undefined, files: [] },
-      ],
+      documents: [...p.documents, { id, type, number: type === 'CCCD' ? person.idCard || undefined : undefined, files: [] }],
     }));
+    return id;
+  };
 
   /** Gia hạn: thêm bản mới, bản cũ chuyển vào lịch sử khi lưu */
   const renewDoc = (old: HrDocument) => {
     const def = docTypes.find((t) => t.code === old.type);
     const issue = todayIso();
+    const id = newDocId();
     setDraft((p) => ({
       ...p,
       documents: [
         ...p.documents,
         {
-          id: newDocId(),
+          id,
           type: old.type,
           name: old.name,
           number: old.type === 'CCCD' ? old.number : undefined,
@@ -391,17 +392,23 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
         },
       ],
     }));
+    return id;
   };
 
   /** Gia hạn HĐLĐ đang khai ở sheet 1.1: thêm HĐ mới vào hồ sơ */
-  const renewSheetContract = () =>
+  const renewSheetContract = () => {
+    const id = newDocId();
     setDraft((p) => ({
       ...p,
-      documents: [
-        ...p.documents,
-        { id: newDocId(), type: 'HDLD', name: 'Hợp đồng lao động (gia hạn)', issueDate: todayIso(), files: [] },
-      ],
+      documents: [...p.documents, { id, type: 'HDLD', name: 'Hợp đồng lao động (gia hạn)', issueDate: todayIso(), files: [] }],
     }));
+    return id;
+  };
+
+  // Bấm "+ Bổ sung" / "Gia hạn" ở 1 ô trong bảng: cửa sổ gọn, chỉ hiện đúng giấy tờ đó (ảnh + ngày hết hạn).
+  // "Mở hồ sơ" hoặc bấm "Nhập đầy đủ" thì hiện toàn bộ.
+  const [quick, setQuick] = useState(Boolean(addType || renewDocId));
+  const [focusDocId, setFocusDocId] = useState<string | null>(null);
 
   // Mở từ nút "Bổ sung" / "Gia hạn" ở bảng (chỉ chạy 1 lần, kể cả khi React chạy effect 2 lần ở chế độ dev)
   const autoActionDone = React.useRef(false);
@@ -409,12 +416,15 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
     if (!canEdit || autoActionDone.current) return;
     autoActionDone.current = true;
     if (renewDocId) {
-      if (renewDocId === '__SHEET_CONTRACT__') renewSheetContract();
+      if (renewDocId === '__SHEET_CONTRACT__') setFocusDocId(renewSheetContract());
       else {
         const old = draft.documents.find((d) => d.id === renewDocId);
-        if (old) renewDoc(old);
+        if (old) setFocusDocId(renewDoc(old));
       }
-    } else if (addType && !currentDocs(draft).some((d) => d.type === addType)) addDoc(addType);
+    } else if (addType) {
+      const existing = currentDocs(draft).find((d) => d.type === addType);
+      setFocusDocId(existing ? existing.id : addDoc(addType));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -476,6 +486,10 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
   const sheetContract = person.type === 'PERMANENT' && person.contractType && !isIndefiniteContract(person) ? person.contractEndDate : undefined;
   const sheetContractLeft = daysUntil(sheetContract);
 
+  const focusDoc = focusDocId ? activeDocs.find((d) => d.id === focusDocId) : undefined;
+  const quickMode = quick && Boolean(focusDoc);
+  const shownDocs = quickMode ? [focusDoc!] : activeDocs;
+
   const missingCommon = CORE_DOC_TYPES.filter((t) => !hasDocOrContract({ ...person, profile: draft }, t));
 
   const submit = async () => {
@@ -503,10 +517,12 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
 
   return (
     <div className="fixed inset-0 z-[80] bg-black/50 flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto no-print">
-      <div className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl my-4">
+      <div className={`w-full ${quickMode ? 'max-w-xl' : 'max-w-4xl'} bg-white rounded-2xl shadow-2xl my-4`}>
         <div className="flex items-start justify-between gap-3 p-4 border-b border-slate-200 bg-gradient-to-r from-[#0f3d64] to-[#174877] text-white rounded-t-2xl">
           <div className="min-w-0">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200">Hồ sơ nhân sự</div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+              {quickMode ? `${focusDoc!.replacesId || renewDocId ? 'Gia hạn' : 'Bổ sung'} ${labelOf(docTypes, focusDoc!.type)}` : 'Hồ sơ nhân sự'}
+            </div>
             <div className="text-lg font-black truncate">
               {person.name} <span className="text-sky-200 font-mono text-sm">({person.code})</span>
             </div>
@@ -520,6 +536,8 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
         </div>
 
         <div className="p-4 space-y-4 max-h-[75vh] overflow-y-auto">
+          {!quickMode && (
+          <>
           {/* Thông tin lấy từ sheet gốc */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
             <div className="bg-slate-50 rounded-lg p-2 border border-slate-200">
@@ -585,9 +603,13 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
               />
             </label>
           </div>
+          </>
+          )}
 
           {/* Giấy tờ */}
           <div className="space-y-2">
+            {!quickMode && (
+            <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-black text-[#0f3d64] flex items-center gap-1.5">
                 <FileText className="w-4 h-4" /> Giấy tờ & chứng chỉ ({activeDocs.length})
@@ -625,13 +647,15 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                 )}
               </div>
             )}
-            {activeDocs.length === 0 ? (
+            </>
+            )}
+            {shownDocs.length === 0 ? (
               <div className="text-xs text-slate-500 italic border border-dashed border-slate-300 rounded-lg p-4 text-center">
                 Chưa có giấy tờ nào. Bấm các nút phía trên để thêm.
               </div>
             ) : (
               <div className="space-y-2">
-                {activeDocs.map((d) => {
+                {shownDocs.map((d) => {
                   const def = docTypes.find((x) => x.code === d.type);
                   const left = daysUntil(d.expiryDate);
                   const expired = left !== null && left < 0;
@@ -655,6 +679,9 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          {quickMode ? (
+                            <span className="text-sm font-black text-slate-800">{def?.name || d.type}</span>
+                          ) : (
                           <select
                             disabled={!canEdit || Boolean(d.version) || isNewRenewal}
                             className="px-2 py-1 rounded-md border border-slate-300 bg-white text-xs font-bold text-slate-900"
@@ -667,6 +694,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                               </option>
                             ))}
                           </select>
+                          )}
                           {def?.hasExpiry && <ExpiryPill date={d.expiryDate} />}
                           {isNewRenewal && <span className="text-[10px] font-black text-emerald-700">BẢN GIA HẠN MỚI</span>}
                         </div>
@@ -674,13 +702,16 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                           {canEdit && d.version && (expired || soon) && person.active && (
                             <button
                               type="button"
-                              onClick={() => renewDoc(d)}
+                              onClick={() => {
+                                const id = renewDoc(d);
+                                if (quickMode) setFocusDocId(id);
+                              }}
                               className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
                             >
                               <RotateCw className="w-3 h-3" /> Gia hạn
                             </button>
                           )}
-                          {canEdit && (
+                          {canEdit && !quickMode && (
                             <button
                               type="button"
                               onClick={() => setDraft((p) => ({ ...p, documents: p.documents.filter((x) => x.id !== d.id) }))}
@@ -692,6 +723,20 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                           )}
                         </div>
                       </div>
+                      {quickMode ? (
+                        d.type !== 'CCCD' && def?.hasExpiry ? (
+                          <label className="block text-xs text-slate-600 font-semibold max-w-xs">
+                            Ngày hết hạn{def?.defaultValidityMonths ? ` (thường ${def.defaultValidityMonths} tháng)` : ''}
+                            <input
+                              type="date"
+                              disabled={!canEdit}
+                              className={`${inputCls} ${expired && person.active ? 'border-rose-500 text-rose-700 font-bold' : ''}`}
+                              value={d.expiryDate || ''}
+                              onChange={(e) => setDoc(d.id, { expiryDate: e.target.value || undefined })}
+                            />
+                          </label>
+                        ) : null
+                      ) : (
                       <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
                         <input
                           disabled={!canEdit}
@@ -756,6 +801,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                           onChange={(e) => setDoc(d.id, { note: e.target.value || undefined })}
                         />
                       </div>
+                      )}
 
                       {/* Ảnh / file đính kèm */}
                       <div className="mt-2 flex flex-wrap items-start gap-2">
@@ -783,7 +829,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                                   key={side}
                                   type="button"
                                   onClick={() => pickFile(d.id, side)}
-                                  className="w-28 h-20 rounded-lg border-2 border-dashed border-slate-300 hover:border-sky-400 hover:bg-sky-50 text-slate-500 hover:text-sky-700 flex flex-col items-center justify-center gap-1 text-[10px] font-bold cursor-pointer"
+                                  className={`${quickMode ? 'w-40 h-28 text-xs' : 'w-28 h-20 text-[10px]'} rounded-lg border-2 border-dashed border-slate-300 hover:border-sky-400 hover:bg-sky-50 text-slate-500 hover:text-sky-700 flex flex-col items-center justify-center gap-1 font-bold cursor-pointer`}
                                 >
                                   {side === 'PAGE' ? <ImageIcon className="w-5 h-5" /> : <Camera className="w-5 h-5" />}
                                   {side === 'PAGE' ? 'Kéo thả / chọn file' : `Ảnh ${FILE_SIDE_LABEL[side].toLowerCase()}`}
@@ -805,7 +851,12 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
               </div>
             )}
 
-            {historyDocs.length > 0 && (
+            {quickMode && canEdit && (
+              <button type="button" onClick={() => setQuick(false)} className="text-xs font-bold text-sky-700 hover:underline cursor-pointer">
+                Nhập thêm số giấy, ngày cấp, nơi cấp... (mở hồ sơ đầy đủ)
+              </button>
+            )}
+            {!quickMode && historyDocs.length > 0 && (
               <div className="border border-slate-200 rounded-xl">
                 <button
                   type="button"
@@ -842,6 +893,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
             <input ref={fileInput} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={onFilesChosen} />
           </div>
 
+          {!quickMode && (
           <label className="text-xs font-semibold text-slate-700 space-y-1 block">
             <span>Ghi chú hồ sơ</span>
             <textarea
@@ -852,6 +904,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
               onChange={(e) => setDraft({ ...draft, note: e.target.value || undefined })}
             />
           </label>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-2 p-3 border-t border-slate-200 bg-slate-50 rounded-b-2xl">
@@ -881,7 +934,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                 onClick={submit}
                 className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
               >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Lưu hồ sơ
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} {quickMode ? 'Lưu' : 'Lưu hồ sơ'}
               </button>
             )}
           </div>
