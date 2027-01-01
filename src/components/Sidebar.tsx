@@ -18,6 +18,7 @@ import {
   Cloud,
   Smartphone,
   Save,
+  FolderOpen,
 } from 'lucide-react';
 import { TabType } from './NavigationTabs';
 import { CompanyConfig } from '../types';
@@ -45,6 +46,9 @@ interface SidebarProps {
   seasonalSubTab?: 'LIST' | 'ATTENDANCE' | 'PAYROLL' | 'ADVANCES';
   onSelectSubTab?: (parentTab: 'PERMANENT_EMPLOYEES' | 'SEASONAL_WORKERS', subTab: 'LIST' | 'ATTENDANCE' | 'PAYROLL' | 'ADVANCES') => void;
   cloudSyncStatus?: 'synced' | 'syncing' | 'error' | 'idle';
+  /** Sheet 0. Hồ sơ nhân sự */
+  hrSubTab?: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS';
+  onSelectHrSubTab?: (sub: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS') => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -69,7 +73,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSaveData,
   hasUnsavedChanges = false,
   cloudSyncStatus = 'idle',
+  hrSubTab = 'RECORDS',
+  onSelectHrSubTab,
 }) => {
+  const hrSubs: Array<{ id: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS'; label: string; hint: string; hintCls: string }> = [
+    { id: 'RECORDS', label: '0.1 Hồ Sơ Nhân Sự', hint: 'Giấy tờ', hintCls: 'text-violet-300' },
+    { id: 'EXPIRY', label: '0.2 Cảnh Báo Hết Hạn', hint: 'Gia hạn', hintCls: 'text-rose-300' },
+    { id: 'PROJECT_CHECK', label: '0.3 Kiểm Tra Vào Dự Án', hint: 'Đủ điều kiện', hintCls: 'text-emerald-300' },
+    { id: 'SETTINGS', label: '0.4 Cài Đặt Lưu Hồ Sơ', hint: 'Drive', hintCls: 'text-sky-300' },
+  ];
   const [sbConfigured, setSbConfigured] = useState(() => isSupabaseConfigured());
 
   useEffect(() => {
@@ -239,6 +251,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Navigation Tabs List */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-1.5 space-y-1 custom-scrollbar">
+          {/* TAB 0: HỒ SƠ NHÂN SỰ */}
+          <div className="space-y-1">
+            <button
+              type="button"
+              id="sidebar-nav-hr_management"
+              onClick={() => {
+                onSelectTab('HR_MANAGEMENT');
+                if (onCloseMobile) onCloseMobile();
+              }}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-left transition-all duration-150 cursor-pointer group ${
+                activeTab === 'HR_MANAGEMENT'
+                  ? 'bg-gradient-to-r from-violet-900/80 to-[#12385c] text-white font-bold border-l-4 border-violet-400 shadow-md ring-1 ring-white/10'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5 font-medium border-l-4 border-transparent'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                    activeTab === 'HR_MANAGEMENT' ? 'bg-violet-500 text-white shadow-xs' : 'bg-white/5 text-slate-300 group-hover:bg-white/10 group-hover:text-white'
+                  }`}
+                >
+                  <FolderOpen className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] leading-tight truncate">0. Hồ Sơ Nhân Sự</div>
+                  <div className="text-[10px] text-violet-200 truncate leading-none mt-1">CCCD, HĐLĐ, thẻ an toàn, chứng chỉ</div>
+                </div>
+              </div>
+              <ChevronRight className={`w-3.5 h-3.5 shrink-0 ml-2 transition-transform ${activeTab === 'HR_MANAGEMENT' ? 'text-violet-300 rotate-90' : 'text-slate-500'}`} />
+            </button>
+            {activeTab === 'HR_MANAGEMENT' && (
+              <div className="ml-5 pl-3 border-l-2 border-violet-400/40 space-y-0.5 py-1">
+                {hrSubs.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectTab('HR_MANAGEMENT');
+                      if (onSelectHrSubTab) onSelectHrSubTab(x.id);
+                      if (onCloseMobile) onCloseMobile();
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center justify-between cursor-pointer transition ${
+                      hrSubTab === x.id ? 'bg-violet-500/20 text-violet-100 font-black' : 'text-slate-300 hover:text-white hover:bg-white/5'
+                    }`}
+                  >
+                    <span>{x.label}</span>
+                    <span className={`text-[10px] font-bold ${x.hintCls}`}>{x.hint}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* TAB 1: NHÂN VIÊN CHÍNH THỨC */}
           <div className="space-y-1">
             <button

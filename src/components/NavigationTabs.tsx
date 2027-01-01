@@ -10,9 +10,11 @@ import {
   Building,
   CreditCard,
   TrendingUp,
+  FolderOpen,
 } from 'lucide-react';
 
 export type TabType =
+  | 'HR_MANAGEMENT'
   | 'PERMANENT_EMPLOYEES'
   | 'SEASONAL_WORKERS'
   | 'PERMANENT_PAYROLL'
@@ -57,6 +59,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
   }
 
   const tabs: TabItem[] = [
+    { id: 'HR_MANAGEMENT', label: '0. HỒ SƠ NHÂN SỰ', icon: FolderOpen },
     { id: 'PERMANENT_EMPLOYEES', label: '1. NHÂN VIÊN CHÍNH THỨC', icon: Users, badge: employeeCount, badgeColor: 'bg-sky-500 text-white font-black' },
     { id: 'SEASONAL_WORKERS', label: '2. NHÂN VIÊN THỜI VỤ', icon: HardHat, badge: seasonalCount, badgeColor: 'bg-amber-500 text-slate-950 font-black' },
     { id: 'PROJECTS', label: '3. DỰ ÁN CÔNG TRÌNH', icon: Building, badge: projectCount },
