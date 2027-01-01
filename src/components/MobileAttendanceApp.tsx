@@ -56,8 +56,6 @@ import {
   autoApplyUrlConfig,
   subscribeToSupabaseRealtime,
   isDefaultMockSeasonalIdentity,
-  encodeLinkKey,
-  readLinkKey,
 } from '../services/supabaseService';
 
 type MobileModalStatus = 'FULL' | 'HALF' | 'OT_ONLY' | 'ABSENT' | 'LATE' | 'LEAVE';
@@ -398,29 +396,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         !isMissingCloudKey &&
         !/^(PNC0\d+|PERM_)/i.test(parsedWorkerInfo.code)
     );
-  const [pastedLink, setPastedLink] = useState('');
-  const [pasteError, setPasteError] = useState(false);
-  const handleConnectFromPaste = () => {
-    const found = readLinkKey(pastedLink);
-    if (!found) {
-      setPasteError(true);
-      return;
-    }
-    setSupabaseConfig(found.url, found.anonKey);
-    const params = new URLSearchParams(window.location.search);
-    params.set('view', 'chamcong');
-    if (parsedWorkerInfo.code) params.set('worker', parsedWorkerInfo.code);
-    params.set('k', encodeLinkKey(found.url, found.anonKey));
-    window.location.replace(`${window.location.pathname}?${params.toString()}${window.location.hash}`);
-  };
-  // Chỉ gồm TÊN các phần của link mà điện thoại nhận được (không có nội dung), để biết link bị cắt ở đâu
-  const linkCheckCode = useMemo(() => {
-    if (!isMissingCloudKey) return '';
-    const names = (s: string) => Array.from(new URLSearchParams(s.slice(1)).keys()).map((k) => k.slice(0, 12)).join(',');
-    const { search, hash } = window.location;
-    return `L4 | ? ${search.length}: ${names(search)} | # ${hash.length}: ${names(hash)}`;
-  }, [isMissingCloudKey]);
-
   const syncLatestRef = useRef<() => void>(() => {});
   const [isLoadingSlow, setIsLoadingSlow] = useState(false);
   useEffect(() => {
@@ -1478,34 +1453,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 text-sm text-amber-900 font-bold flex items-center justify-between gap-3"
           >
             {isMissingCloudKey ? (
-              <div className="w-full space-y-2">
-                <p>
-                  Điện thoại chưa nhận được khóa kết nối nên chưa lưu được. Hãy quay lại Zalo, nhấn giữ tin nhắn có
-                  link, chọn Sao chép, rồi dán vào ô dưới đây.
-                </p>
-                <textarea
-                  value={pastedLink}
-                  onChange={(e) => {
-                    setPastedLink(e.target.value);
-                    setPasteError(false);
-                  }}
-                  rows={2}
-                  aria-label="Dán tin nhắn có link chấm công"
-                  placeholder="Dán tin nhắn có link vào đây"
-                  className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-base font-normal text-slate-800"
-                />
-                <button
-                  type="button"
-                  onClick={handleConnectFromPaste}
-                  className="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 text-sm font-black cursor-pointer"
-                >
-                  Kết nối
-                </button>
-                {pasteError && (
-                  <p className="text-rose-700">Tin nhắn vừa dán không có khóa. Hãy xin Quản lý gửi link mới.</p>
-                )}
-                <p className="text-[11px] font-normal text-amber-800 break-words">Mã kiểm tra: {linkCheckCode}</p>
-              </div>
+              <span>Link này là link cũ nên chưa lưu được. Hãy xin Quản lý gửi link mới.</span>
             ) : isLoadingSlow ? (
               <>
                 <span>
