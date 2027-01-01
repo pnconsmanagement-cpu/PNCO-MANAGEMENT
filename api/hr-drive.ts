@@ -11,7 +11,7 @@
  *   GOOGLE_DRIVE_SCRIPT_URL     URL ứng dụng web của script (có thể dùng chung script với app Mua Hàng)
  *   GOOGLE_DRIVE_SCRIPT_SECRET  chuỗi bí mật giống trong script
  *
- * Link thư mục Hồ Sơ Nhân Sự: đặt ngay trong app (mục 0.4 Cài Đặt Lưu Hồ Sơ, bảng hr_settings).
+ * Link thư mục Hồ Sơ Nhân Sự: đặt ngay trong app (trang Cài đặt → Lưu hồ sơ nhân sự trên Google Drive, bảng hr_settings).
  * Nếu máy chủ có biến VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY thì đọc thẳng từ bảng đó (không tin link trình duyệt gửi).
  *   GOOGLE_DRIVE_HR_FOLDER      (không bắt buộc) đặt link thư mục ở đây thì dùng link này, bỏ qua cài đặt trong app
  */
@@ -137,7 +137,7 @@ export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
   const { url, secret } = env();
   if (!url || !secret) return { status: 200, body: { ok: false, loi: 'Chưa cài script Google Drive (biến GOOGLE_DRIVE_SCRIPT_URL / SECRET trên Vercel).' } };
   const folder = await resolveFolder(b?.folder);
-  if (!folder) return { status: 200, body: { ok: false, loi: 'Chưa đặt link thư mục lưu hồ sơ: vào mục 0.4 Cài Đặt Lưu Hồ Sơ, dán link thư mục Google Drive rồi bấm Lưu cài đặt.' } };
+  if (!folder) return { status: 200, body: { ok: false, loi: 'Chưa đặt link thư mục lưu hồ sơ: vào trang Cài đặt → mục Lưu hồ sơ nhân sự trên Google Drive, dán link thư mục Google Drive rồi bấm Lưu cài đặt.' } };
 
   const type = b?.personType === 'SEASONAL' ? 'SEASONAL' : b?.personType === 'PERMANENT' ? 'PERMANENT' : '';
   const personId = String(b?.personId || '').trim();

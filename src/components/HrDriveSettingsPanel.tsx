@@ -84,7 +84,7 @@ export const HrDriveSettingsPanel: React.FC<HrDriveSettingsPanelProps> = ({ curr
         <div className="px-4 py-3 border-b border-slate-100 flex items-start gap-2">
           <Settings className="w-5 h-5 text-sky-600 mt-0.5 shrink-0" />
           <div>
-            <div className="font-black text-slate-800 uppercase">Cài đặt: thư mục lưu hồ sơ</div>
+            <div className="font-black text-slate-800 uppercase">Lưu hồ sơ nhân sự trên Google Drive</div>
             <div className="text-xs text-slate-500">
               Ảnh CCCD, hợp đồng, giấy khám sức khỏe, thẻ an toàn, chứng chỉ thả vào app được lưu thẳng vào thư mục Google Drive dưới đây. App
               không lưu file trên Supabase, chỉ giữ link.
