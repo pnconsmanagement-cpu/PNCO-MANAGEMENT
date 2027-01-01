@@ -12,7 +12,7 @@ import {
   getUnifiedWorkerDailyRate,
   getMonthlyDayDetailForDate,
 } from '../data/mockSeasonalWorkers';
-import { getSupabaseConfig, isSupabaseConfigured } from '../services/supabaseService';
+import { getSupabaseConfig, isSupabaseConfigured, encodeLinkKey } from '../services/supabaseService';
 
 export interface CalendarDayCell {
   day: number;
@@ -547,12 +547,27 @@ export function generateShareableAttendanceUrl(
 
   const params = new URLSearchParams();
   params.set('view', 'chamcong');
-
   if (workerCode) {
     params.set('worker', workerCode);
   }
+  let hashPart = `chamcong${workerCode ? `&worker=${encodeURIComponent(workerCode)}` : ''}`;
+
+  // Khóa kết nối Cloud đặt ở CẢ HAI phần của link (trước và sau dấu #), ngay đầu link,
+  // để trình duyệt trong Zalo có cắt bớt phần nào thì điện thoại vẫn còn khóa để lưu chấm công.
+  if (options?.includeConfig !== false && isSupabaseConfigured()) {
+    const { url, anonKey } = getSupabaseConfig();
+    if (url && anonKey) {
+      const linkKey = encodeLinkKey(url, anonKey);
+      params.set('k', linkKey);
+      hashPart += `&k=${linkKey}`;
+    }
+  }
+
+  params.set('m', String(targetMonth));
+  params.set('y', String(targetYear));
   if (workerObj?.fullName) {
     params.set('name', workerObj.fullName);
+    hashPart += `&name=${encodeURIComponent(workerObj.fullName)}`;
   }
   if (workerObj?.trade) {
     params.set('trade', workerObj.trade);
@@ -562,31 +577,6 @@ export function generateShareableAttendanceUrl(
   }
   if (workerObj?.teamName) {
     params.set('team', workerObj.teamName);
-  }
-
-  params.set('m', String(targetMonth));
-  params.set('y', String(targetYear));
-
-  // Đính kèm hash #chamcong để bất kỳ trình duyệt di động nào bị redirect vẫn giữ nguyên 100% trang chấm công và tên thợ
-  let hashPart = `chamcong${workerCode ? `&worker=${encodeURIComponent(workerCode)}` : ''}`;
-  if (workerObj?.fullName) {
-    hashPart += `&name=${encodeURIComponent(workerObj.fullName)}`;
-  }
-  if (workerObj?.trade) {
-    hashPart += `&trade=${encodeURIComponent(workerObj.trade)}`;
-  }
-  if (workerObj?.project) {
-    hashPart += `&project=${encodeURIComponent(workerObj.project)}`;
-  }
-
-  // Tự động đính kèm cấu hình Supabase trực tiếp vào Query Params (?sb_url=...&sb_key=...)
-  // để trình duyệt trong Zalo iOS/Android KHÔNG BAO GIỜ bị cắt mất cấu hình Cloud như khi để ở #hash
-  if (options?.includeConfig !== false && isSupabaseConfigured()) {
-    const { url, anonKey } = getSupabaseConfig();
-    if (url && anonKey) {
-      params.set('sb_url', url);
-      params.set('sb_key', anonKey);
-    }
   }
 
   return `${baseUrl}/?${params.toString()}#${hashPart}`;
