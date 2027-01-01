@@ -1760,6 +1760,17 @@ export const syncEmployeesToSupabase = async (
 /**
  * Tải toàn bộ bảng attendance_records 1 lần duy nhất để dùng chung cho cả NV Chính thức & Thời vụ (tránh tải trùng 2 lần)
  */
+/** Chỉ tải các dòng của 1 người (điện thoại mở link chấm công) — nhẹ hơn nhiều so với tải cả công ty. */
+const fetchRowsOfOnePerson = async (
+  client: SupabaseClient,
+  table: 'seasonal_workers' | 'employees',
+  codeOrId: string
+): Promise<any[]> => {
+  const byCode = await fetchAllRowsStrict(client, table, '*', (q) => q.eq('code', codeOrId));
+  if (byCode.length > 0) return byCode;
+  return fetchAllRowsStrict(client, table, '*', (q) => q.eq('id', codeOrId.replace(/^PERM_/, '')));
+};
+
 export const loadRawAttendanceRowsFromSupabase = async (): Promise<any[]> => {
   const client = getSupabaseClient();
   if (!client) return [];
@@ -1775,19 +1786,25 @@ export const loadRawAttendanceRowsFromSupabase = async (): Promise<any[]> => {
  */
 export const loadEmployeesFromSupabase = async (
   periodCode?: string,
-  prefetchedAttendance?: any[]
+  prefetchedAttendance?: any[],
+  onlyCode?: string
 ): Promise<Employee[] | null> => {
   const client = getSupabaseClient();
   if (!client) return null;
 
   try {
     const [empRes, attRecords] = await Promise.all([
-      fetchTableRowsIncremental(client, 'employees').then(
+      (onlyCode
+        ? fetchRowsOfOnePerson(client, 'employees', onlyCode)
+        : fetchTableRowsIncremental(client, 'employees')
+      ).then(
         (rows) => ({ data: rows, error: null as any }),
         (error) => ({ data: null as any[] | null, error })
       ),
       prefetchedAttendance !== undefined
         ? Promise.resolve(prefetchedAttendance)
+        : onlyCode
+        ? fetchAllRowsStrict(client, 'attendance_records', '*', (q) => q.eq('worker_code', onlyCode))
         : loadRawAttendanceRowsFromSupabase(),
     ]);
     const { data, error } = empRes;
@@ -3015,19 +3032,25 @@ const cleanedPhantomAttIds = new Set<string>();
  */
 export const loadSeasonalWorkersFromSupabase = async (
   periodCode?: string,
-  prefetchedAttendance?: any[]
+  prefetchedAttendance?: any[],
+  onlyCode?: string
 ): Promise<SeasonalWorker[] | null> => {
   const client = getSupabaseClient();
   if (!client) return null;
 
   try {
     const [seaRes, rawAtts] = await Promise.all([
-      fetchTableRowsIncremental(client, 'seasonal_workers').then(
+      (onlyCode
+        ? fetchRowsOfOnePerson(client, 'seasonal_workers', onlyCode)
+        : fetchTableRowsIncremental(client, 'seasonal_workers')
+      ).then(
         (rows) => ({ data: rows, error: null as any }),
         (error) => ({ data: null as any[] | null, error })
       ),
       prefetchedAttendance !== undefined
         ? Promise.resolve(prefetchedAttendance)
+        : onlyCode
+        ? fetchAllRowsStrict(client, 'attendance_records', '*', (q) => q.eq('worker_code', onlyCode))
         : loadRawAttendanceRowsFromSupabase(),
     ]);
     const { data, error } = seaRes;
@@ -3040,7 +3063,10 @@ export const loadSeasonalWorkersFromSupabase = async (
 
     const list = data
       .map((item: any) => {
-        const w = (item.worker_data || {}) as SeasonalWorker;
+        // Cờ tạm "mở từ link" từng bị ghi nhầm vào hồ sơ trên Cloud -> bỏ, đây là hồ sơ thật
+        const { __isUrlFallback: _linkFlag, ...w } = (item.worker_data || {}) as SeasonalWorker & {
+          __isUrlFallback?: boolean;
+        };
         const canonicalId = item.id || w.id;
         const canonicalCode = item.code || w.code;
         const rowUpdatedTs = item.updated_at ? new Date(item.updated_at).getTime() : 0;
@@ -4189,6 +4215,22 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       };
     }
 
+    // Chấm công từ link khi điện thoại chưa tải xong hồ sơ: bản gửi lên chỉ có tên trên link và các ngày vừa chấm.
+    // -> lấy nguyên hồ sơ trên Cloud (đơn giá, tài khoản, kỳ lương, tiền ứng...) rồi chỉ thêm các ngày đó vào.
+    const isLinkOnlyPayload = Boolean((worker as any).__isUrlFallback) && Boolean(existingWorkerData);
+    if (isLinkOnlyPayload && existingWorkerData) {
+      worker = {
+        ...existingWorkerData,
+        code: workerCode,
+        monthlyAttendance: {
+          ...(existingWorkerData.monthlyAttendance || {}),
+          ...(worker.monthlyAttendance || {}),
+        },
+      };
+      delete (worker as any).__isUrlFallback;
+    }
+    if (existingWorkerData) delete (existingWorkerData as any).__isUrlFallback;
+
     const canonicalId = existingRowId || worker.id || workerCode;
     const samePerson =
       existingWorkerData &&
@@ -4449,7 +4491,7 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       periodCode
     );
 
-    if (didDayLevelMerge && mergedWorker.payrollCycleType !== 'TEAM') {
+    if ((didDayLevelMerge || isLinkOnlyPayload) && mergedWorker.payrollCycleType !== 'TEAM') {
       const pMatch = String(periodCode || '').match(/^(\d{1,2})\/(\d{4})$/);
       const activeM = pMatch ? Number(pMatch[1]) : Number(mergedWorker.attendanceMonth || 11);
       const activeY = pMatch ? Number(pMatch[2]) : Number(mergedWorker.attendanceYear || 2026);

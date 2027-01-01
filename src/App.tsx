@@ -5176,7 +5176,7 @@ export default function App() {
     const allMobileWorkers: SeasonalWorker[] = [...syncedSeasonalWorkers, ...permanentAsWorkers];
 
     // Điện thoại mở link lần đầu: App còn giữ thợ / nhân viên MẪU trùng mã với người thật (vd: PNC-TV12 mẫu là Trịnh Đình Khang).
-    // Không đưa người mẫu vào trang chấm công, và khóa chấm công các mã này cho tới khi tải được danh sách thật.
+    // Không đưa người mẫu vào trang chấm công, và khi lưu không lấy thông tin người mẫu để ghi lên Cloud.
     const pendingSampleCodes = new Set<string>();
     if (!isAdminPreview) {
       if (!loadedRealLists.seasonal) {
@@ -5190,15 +5190,13 @@ export default function App() {
         });
       }
     }
-    const realMobileWorkers =
-      pendingSampleCodes.size > 0
-        ? allMobileWorkers.filter((w) => !pendingSampleCodes.has(String(w.code)))
-        : allMobileWorkers;
+    const realMobileWorkers = allMobileWorkers
+      .filter((w) => !pendingSampleCodes.has(String(w.code)))
+      .map((w) => ((w as any).__isUrlFallback ? { ...w, __isUrlFallback: undefined } : w));
 
     return (
       <MobileAttendanceApp
         workers={realMobileWorkers}
-        pendingSampleCodes={pendingSampleCodes}
         projects={projects}
         config={config}
         initialWorkerCode={activeMobileWorkerCode}
@@ -5224,12 +5222,21 @@ export default function App() {
             const curActiveMStr = String(curActiveM).padStart(2, '0');
             const stdDays = configRef.current.standardWorkDays || 26;
 
-            const matchedPerm = employeesRef.current.find(
+            const isPendingSample = pendingSampleCodes.has(String(updatedWorker.code));
+            const foundPerm = employeesRef.current.find(
               (e) =>
                 e.code === updatedWorker.code ||
                 String(e.id) === String(updatedWorker.id) ||
                 `PERM_${e.id}` === String(updatedWorker.id)
             );
+            // App còn giữ nhân viên mẫu -> dùng hồ sơ thật mà trang chấm công đã tải riêng từ Cloud
+            const matchedPerm =
+              foundPerm && isPendingSample
+                ? ((updatedWorker as any).__rawEmployee as Employee | undefined)
+                : foundPerm;
+            if (foundPerm && !matchedPerm) {
+              throw new Error('Chưa tải xong hồ sơ nhân viên, vui lòng đợi rồi lưu lại');
+            }
 
             let cloudSaved = false;
             let cloudError: string | undefined;
@@ -5334,10 +5341,12 @@ export default function App() {
                 cloudError = (sbRes as any).error || sbRes.message || 'NO_SUPABASE_CONFIG';
               }
             } else {
-              const matchedSea = seasonalWorkersRef.current.find(
-                (w) =>
-                  w.code === updatedWorker.code || String(w.id) === String(updatedWorker.id)
-              );
+              const matchedSea = isPendingSample
+                ? undefined
+                : seasonalWorkersRef.current.find(
+                    (w) =>
+                      w.code === updatedWorker.code || String(w.id) === String(updatedWorker.id)
+                  );
               const incomingMonthRec = updatedWorker.monthlyAttendance?.[targetMonthKey] as any;
               const incomingDays = incomingMonthRec?.days || {};
               const explicitClearMonth = Boolean(incomingMonthRec?.__explicitClearMonth);
@@ -5392,6 +5401,8 @@ export default function App() {
               };
               const workerWithStamp: SeasonalWorker = {
                 ...cleanWorkerForState,
+                // App chưa có bản thật của người này -> chỉ gửi ngày công, hồ sơ & kỳ lương giữ nguyên theo Cloud
+                ...(!matchedSea ? { __isUrlFallback: true } : {}),
                 ...(authMonthRecClean
                   ? {
                       monthlyAttendance: {
@@ -5510,6 +5521,7 @@ export default function App() {
         }}
         onUpdateWorker={(updatedWorker) => {
           if ((updatedWorker as any).__isUrlFallback) return;
+          if (pendingSampleCodes.has(String(updatedWorker.code))) return;
           const matchedPerm = employeesRef.current.find(
             (e) =>
               e.code === updatedWorker.code ||
