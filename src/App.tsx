@@ -61,6 +61,7 @@ import {
   scanRecoverableSupabaseHistory,
   recoverMissingAttendanceFromLocalCacheAndCloud,
   isDefaultMockSeasonalWorkerList,
+  isDefaultMockSeasonalIdentity,
   SupabaseHistoryRecoveryScan,
 } from './services/supabaseService';
 import { initialCompanyConfig, initialEmployees } from './data/mockPayrollData';
@@ -958,6 +959,16 @@ export default function App() {
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'synced' | 'syncing' | 'error' | 'idle'>('idle');
   const [lastSyncedText, setLastSyncedText] = useState<string | null>(getLastSyncedTime());
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  // Danh sách đang giữ đã là bản thật tải về trong phiên này chưa (trước đó có thể là thợ / nhân viên mẫu có sẵn trong app)
+  const [loadedRealLists, setLoadedRealLists] = useState({ employees: false, seasonal: false });
+  const markRealListsLoaded = (employeesLoaded: boolean, seasonalLoaded: boolean) =>
+    setLoadedRealLists((prev) => {
+      const next = {
+        employees: prev.employees || employeesLoaded,
+        seasonal: prev.seasonal || seasonalLoaded,
+      };
+      return next.employees === prev.employees && next.seasonal === prev.seasonal ? prev : next;
+    });
   const [saveToastMessage, setSaveToastMessage] = useState<string | null>(null);
   // Tự động lưu: lý do lỗi gần nhất (hiện trên huy hiệu) & thời điểm bắt đầu lượt lưu đang chạy
   const [lastSaveError, setLastSaveError] = useState<string | null>(null);
@@ -2179,6 +2190,7 @@ export default function App() {
       let appliedSea = appliedSeaFromCloud
         ? formatAuthoritativeSeasonalFromRemote(cloudSea!, curM, curY)
         : latestSeasonal;
+      markRealListsLoaded(appliedEmpFromCloud, appliedSeaFromCloud);
 
       // BẢO VỆ CHỐNG MẤT CHẤM CÔNG KHI F5 / TẢI LẠI TRANG TRƯỚC KHI ĐỒNG BỘ CLOUD XONG:
       // Nếu phiên trước có sửa dữ liệu chưa kịp đẩy lên Cloud (còn cờ DIRTY_LOCAL_STORAGE_KEY),
@@ -2553,6 +2565,10 @@ export default function App() {
       : salaryAdvancesRef.current;
 
     markSnapshotAsSaved(nextCfg, nextEmps, nextSeas, nextAdvs);
+    markRealListsLoaded(
+      nextEmps !== employeesRef.current,
+      nextSeas !== seasonalWorkersRef.current && !isDefaultMockSeasonalWorkerList(nextSeas)
+    );
 
     if (serverData.config) {
       configRef.current = nextCfg;
@@ -5159,9 +5175,30 @@ export default function App() {
 
     const allMobileWorkers: SeasonalWorker[] = [...syncedSeasonalWorkers, ...permanentAsWorkers];
 
+    // Điện thoại mở link lần đầu: App còn giữ thợ / nhân viên MẪU trùng mã với người thật (vd: PNC-TV12 mẫu là Trịnh Đình Khang).
+    // Không đưa người mẫu vào trang chấm công, và khóa chấm công các mã này cho tới khi tải được danh sách thật.
+    const pendingSampleCodes = new Set<string>();
+    if (!isAdminPreview) {
+      if (!loadedRealLists.seasonal) {
+        seasonalWorkers.forEach((w) => {
+          if (isDefaultMockSeasonalIdentity(w.code, w.fullName, w.project)) pendingSampleCodes.add(String(w.code));
+        });
+      }
+      if (!loadedRealLists.employees) {
+        employees.forEach((e) => {
+          if (isUnmodifiedMockEmployee(e)) pendingSampleCodes.add(String(e.code));
+        });
+      }
+    }
+    const realMobileWorkers =
+      pendingSampleCodes.size > 0
+        ? allMobileWorkers.filter((w) => !pendingSampleCodes.has(String(w.code)))
+        : allMobileWorkers;
+
     return (
       <MobileAttendanceApp
-        workers={allMobileWorkers}
+        workers={realMobileWorkers}
+        pendingSampleCodes={pendingSampleCodes}
         projects={projects}
         config={config}
         initialWorkerCode={activeMobileWorkerCode}

@@ -4125,6 +4125,19 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       const codeMatches = codeRes.data;
       const idMatches = idRes.data;
 
+      // THỢ MẪU có sẵn trong app (12 người PNC-TV01..TV12) trùng mã / ID với người thật trên Cloud
+      // -> không ghi gì, tránh đè đơn giá, số tài khoản... của người thật. Phải chặn TRƯỚC bước xóa dòng trùng ID bên dưới.
+      if (isDefaultMockSeasonalIdentity(worker.code, worker.fullName, worker.project)) {
+        const sampleName = normalizeEmpName(worker.fullName);
+        const belongsToRealPerson = [...(codeMatches || []), ...(idMatches || [])].some(
+          (row: any) => normalizeEmpName(row?.worker_data?.fullName || row?.name || '') !== sampleName
+        );
+        if (belongsToRealPerson) {
+          const msg = 'Dữ liệu thật chưa tải xong nên chưa lưu. Hãy tải lại trang rồi chấm công lại.';
+          return { success: false, message: msg, error: msg };
+        }
+      }
+
       if (codeMatches && codeMatches.length > 0) {
         existingRowId = String(codeMatches[0].id);
         existingWorkerData = (codeMatches[0].worker_data as SeasonalWorker) || null;

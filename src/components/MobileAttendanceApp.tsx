@@ -55,12 +55,15 @@ import {
   setSupabaseConfig,
   autoApplyUrlConfig,
   subscribeToSupabaseRealtime,
+  isDefaultMockSeasonalIdentity,
 } from '../services/supabaseService';
 
 type MobileModalStatus = 'FULL' | 'HALF' | 'OT_ONLY' | 'ABSENT' | 'LATE' | 'LEAVE';
 
 interface MobileAttendanceAppProps {
   workers: SeasonalWorker[];
+  /** Mã mà App còn đang giữ dữ liệu mẫu, chưa tải được người thật -> chưa cho chấm công */
+  pendingSampleCodes?: Set<string>;
   projects?: Project[];
   config: CompanyConfig;
   initialWorkerCode?: string;
@@ -124,6 +127,7 @@ function convertEmployeeToMobileWorker(
 
 export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   workers,
+  pendingSampleCodes,
   projects: propProjects,
   config,
   initialWorkerCode,
@@ -382,6 +386,20 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     [matchedWorker, availableProjects]
   );
 
+  // Chỉ cho chấm công khi đã có hồ sơ THẬT của người này (không phải thợ mẫu trong app hay tên tạm lấy từ link)
+  const isWorkerReady = Boolean(
+    currentWorker &&
+      !(currentWorker as any).__isUrlFallback &&
+      !pendingSampleCodes?.has(String(currentWorker.code))
+  );
+  const [isLoadingSlow, setIsLoadingSlow] = useState(false);
+  useEffect(() => {
+    setIsLoadingSlow(false);
+    if (isWorkerReady) return;
+    const timer = setTimeout(() => setIsLoadingSlow(true), 20000);
+    return () => clearTimeout(timer);
+  }, [isWorkerReady]);
+
   const lastLocalEditAtRef = useRef<number>(0);
   const [cloudCompanyConfig, setCloudCompanyConfig] = useState<CompanyConfig | null>(null);
 
@@ -600,7 +618,10 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           }
           loadedWorker = findMatchingWorkerFromSources(
             targetCode,
-            data.seasonalWorkers,
+            // Máy chủ vừa khởi động lại có thể trả về thợ mẫu -> bỏ qua
+            (data.seasonalWorkers || []).filter(
+              (w) => !isDefaultMockSeasonalIdentity(w?.code, w?.fullName, w?.project)
+            ),
             data.employees
           );
         }
@@ -677,7 +698,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       const targetCode = selectedWorkerCode || parsedWorkerInfo.code;
       const matched = findMatchingWorkerFromSources(
         targetCode,
-        serverData.seasonalWorkers,
+        (serverData.seasonalWorkers || []).filter(
+          (w: SeasonalWorker) => !isDefaultMockSeasonalIdentity(w?.code, w?.fullName, w?.project)
+        ),
         serverData.employees
       );
       if (matched) {
@@ -941,6 +964,10 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   // Mở Popup Chấm Công khi nhấn vào bất kỳ ngày nào trong lịch
   const handleDayClick = (cell: CalendarDayCell) => {
     if (!cell.isCurrentMonth || !cell.day) return;
+    if (!isWorkerReady) {
+      showToast('Đang tải dữ liệu, vui lòng đợi hiện đúng tên rồi chấm công');
+      return;
+    }
 
     const existing = attendanceDays[cell.day];
     const existingOt = Number(existing?.otHours || 0);
@@ -1110,7 +1137,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
   // Nút LƯU DATA & SAO LƯU CLOUD chính thức cho Chấm Công Di Động (CHỈ LƯU ĐÚNG 1 NHÂN SỰ ĐANG CHẤM, TUYỆT ĐỐI KHÔNG GHI ĐÈ TOÀN CÔNG TY!)
   const handleSaveMobileData = async () => {
-    if (!currentWorker) return;
+    if (!currentWorker || !isWorkerReady) return;
     setIsSyncing(true);
     lastLocalEditAtRef.current = Date.now();
     try {
@@ -1368,7 +1395,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             <button
               type="button"
               onClick={handleSaveMobileData}
-              disabled={isSyncing}
+              disabled={isSyncing || !isWorkerReady}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-black transition-colors cursor-pointer shadow-xs disabled:opacity-60 ${
                 hasUnsavedMobileChanges
                   ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-400/40'
@@ -1418,6 +1445,30 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             </div>
           )}
         </div>
+
+        {!isWorkerReady && (
+          <div
+            role="status"
+            className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 text-sm text-amber-900 font-bold flex items-center justify-between gap-3"
+          >
+            {isLoadingSlow ? (
+              <>
+                <span>
+                  Chưa tải được dữ liệu. Hãy kiểm tra mạng rồi tải lại; nếu vẫn vậy, xin Quản lý gửi lại link.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-3 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-black shrink-0 cursor-pointer"
+                >
+                  Tải lại
+                </button>
+              </>
+            ) : (
+              <span>Đang tải dữ liệu… Vui lòng đợi rồi hãy chấm công.</span>
+            )}
+          </div>
+        )}
 
         {/* Bố cục 2 Cột chuẩn */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -1539,6 +1590,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 <select
                   id="mobile-active-project"
                   value={activeProject}
+                  disabled={!isWorkerReady}
                   onChange={(e) => handleSelectActiveProject(e.target.value)}
                   className="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl text-base sm:text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-500 cursor-pointer"
                 >
@@ -1702,7 +1754,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                         <div
                           key={cell.day}
                           onClick={() => handleDayClick(cell)}
-                          className={`relative h-14 sm:h-18 rounded-2xl flex flex-col items-center justify-center cursor-pointer select-none transition-all active:scale-95 ${cellStyle}`}
+                          className={`relative h-14 sm:h-18 rounded-2xl flex flex-col items-center justify-center select-none transition-all ${
+                            isWorkerReady ? 'cursor-pointer active:scale-95' : 'opacity-50'
+                          } ${cellStyle}`}
                           title={`Bấm để chấm công ngày ${cell.day}/${month}`}
                         >
                           {checkIcon}
@@ -1751,7 +1805,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           <button
             type="button"
             onClick={handleSaveMobileData}
-            disabled={isSyncing}
+            disabled={isSyncing || !isWorkerReady}
             className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black flex items-center gap-1.5 shrink-0 cursor-pointer shadow-md disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
