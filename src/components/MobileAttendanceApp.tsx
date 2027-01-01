@@ -33,6 +33,7 @@ import {
 } from '../utils/seasonalAttendanceHelper';
 import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
+import { MobileOtherTab, MobileProfileTab, MobileTab, MobileTabBar } from './MobileAttendanceTabs';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
 import {
   findProjectByName,
@@ -956,9 +957,14 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     showToast(`Các ngày chấm mới sẽ ghi vào dự án ${name}`);
   };
 
+  const isPermanentWorker =
+    Boolean((currentWorker as any)?.__isPermanentEmployee) || /^(PNC0\d+|PERM_)/i.test(currentWorker?.code || '');
+  const [pickedTab, setPickedTab] = useState<MobileTab>('CHAM_CONG');
+  const activeTab: MobileTab = pickedTab === 'KHAC' && !isPermanentWorker ? 'CHAM_CONG' : pickedTab;
+
   // Dự án của ngày đã chấm; nhân viên chính thức tính theo phòng ban nên chỉ lấy dự án đã ghi ở ngày đó
   const getMarkedDayProject = (detail: DailyAttendanceDetail | undefined, day: number): Project | undefined =>
-    (currentWorker as any)?.__isPermanentEmployee || /^PNC0\d+/i.test(currentWorker?.code || '')
+    isPermanentWorker
       ? findProjectByName(detail?.location, availableProjects)
       : getDayProject(detail, `${day}/${month}/${year}`, currentWorker?.project, availableProjects);
 
@@ -1342,7 +1348,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const dayHeaders = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col font-sans pb-20 sm:pb-6">
+    <div className={`min-h-screen bg-[#f8fafc] text-slate-800 flex flex-col font-sans ${
+        hasUnsavedMobileChanges ? 'pb-40' : 'pb-20'
+      }`}>
       {/* Toast thông báo */}
       {toastMessage && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 bg-slate-900/95 text-white text-xs font-bold rounded-full shadow-xl backdrop-blur-xs flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-200 max-w-[92vw] text-center">
@@ -1430,7 +1438,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       </header>
 
       {/* Main Content Area */}
-      <main className="max-w-6xl mx-auto w-full px-3 sm:px-6 py-5 space-y-4">
+      <main
+        className={`max-w-6xl mx-auto w-full px-3 sm:px-6 py-5 space-y-4 ${activeTab === 'CHAM_CONG' ? '' : 'hidden'}`}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-orange-500 text-white flex items-center justify-center shadow-xs">
@@ -1800,9 +1810,28 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         </div>
       </main>
 
+      {activeTab === 'HO_SO' && (
+        <MobileProfileTab
+          worker={currentWorker}
+          isPermanent={isPermanentWorker}
+          isLoaded={isProfileLoaded}
+          projectName={activeProject}
+        />
+      )}
+      {activeTab === 'KHAC' && <MobileOtherTab company={displayCompanyInfo} />}
+
+      <MobileTabBar
+        activeTab={activeTab}
+        isPermanent={isPermanentWorker}
+        onChange={(tab) => {
+          setPickedTab(tab);
+          window.scrollTo(0, 0);
+        }}
+      />
+
       {/* THANH NHẮC SAO LƯU NỔI DƯỚI ĐÁY ĐIỆN THOẠI KHI CÓ NGÀY VỪA CHẤM CHƯA LƯU */}
       {hasUnsavedMobileChanges && (
-        <div className="fixed bottom-3 left-3 right-3 z-40 max-w-xl mx-auto bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-400/60 flex items-center justify-between gap-3">
+        <div className="fixed bottom-[76px] left-3 right-3 z-40 max-w-xl mx-auto bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-400/60 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-extrabold text-amber-300 truncate">
               Chưa sao lưu ({stats.totalWorkDays} công • {stats.otHours}h OT)
