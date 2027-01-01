@@ -1,6 +1,9 @@
 /**
  * SCRIPT GOOGLE DRIVE RIÊNG CHO APP QUẢN LÝ LƯƠNG / HỒ SƠ NHÂN SỰ (PNCONS)
  *
+ * Không bắt buộc: thư mục hồ sơ cùng tài khoản Google với app Mua Hàng thì dùng chung script của Mua Hàng
+ * (chép 2 biến GOOGLE_DRIVE_SCRIPT_URL / SECRET sang Vercel). Chỉ cài file này khi muốn tách riêng.
+ *
  * App gửi ảnh CCCD, hợp đồng, thẻ an toàn... lên đây, script lưu vào thư mục Google Drive đặt ở mục
  * 0.4 Cài Đặt Lưu Hồ Sơ, mỗi nhân viên 1 thư mục con (vd "2. TRẦN ANH MINH"; chưa có thì tự tạo).
  * Script chạy bằng tài khoản Google của người cài, nên tài khoản đó phải có quyền SỬA thư mục đó.
