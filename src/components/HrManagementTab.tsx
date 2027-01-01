@@ -33,10 +33,8 @@ import {
   getDriveStatus,
   DriveStatus,
   driveFolderId,
+  hrDriveFolderSetting,
   loadHrDriveFolder,
-  saveHrDriveFolder,
-  personFolderName,
-  HrSettingsSource,
   prepareUpload,
   HrDocType,
   HrDocTypeDef,
@@ -59,6 +57,7 @@ import {
   validateProfile,
 } from '../services/hrRecordsService';
 import { searchIncludes } from '../utils/searchText';
+import { HR_SETTINGS_CHANGED_EVENT, HrDriveSettingsPanel } from './HrDriveSettingsPanel';
 
 export type HrSubTab = 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS';
 
@@ -927,18 +926,18 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
   const [drive, setDrive] = useState<DriveStatus>({ enabled: false, hasFolder: false, reachable: false });
   // Link thư mục Drive đặt ở mục 0.4 (bảng hr_settings)
   const [driveFolder, setDriveFolder] = useState('');
-  const [folderSource, setFolderSource] = useState<HrSettingsSource>('local');
-  const reloadDriveFolder = async () => {
-    const r = await loadHrDriveFolder();
-    setDriveFolder(r.value);
-    setFolderSource(r.source);
-  };
+  const reloadDriveFolder = async () => setDriveFolder((await loadHrDriveFolder()).value);
   useEffect(() => {
     void getDriveStatus().then(setDrive);
     void reloadDriveFolder();
     const onCfgChanged = () => void reloadDriveFolder();
+    const onSettings = () => setDriveFolder(hrDriveFolderSetting());
     window.addEventListener('pncons-supabase-config-changed', onCfgChanged);
-    return () => window.removeEventListener('pncons-supabase-config-changed', onCfgChanged);
+    window.addEventListener(HR_SETTINGS_CHANGED_EVENT, onSettings);
+    return () => {
+      window.removeEventListener('pncons-supabase-config-changed', onCfgChanged);
+      window.removeEventListener(HR_SETTINGS_CHANGED_EVENT, onSettings);
+    };
   }, []);
   const hasDriveFolder = Boolean(drive.fixedFolder || driveFolderId(driveFolder));
 
@@ -1056,19 +1055,7 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
       )}
 
       {subTab === 'SETTINGS' && canViewSub('SETTINGS') && (
-        <SettingsView
-          drive={drive}
-          folder={driveFolder}
-          source={folderSource}
-          samplePerson={people[0]}
-          canEdit={loaded && mode !== 'offline'}
-          currentUsername={currentUsername}
-          onSaved={(v) => setDriveFolder(v)}
-          onReload={() => {
-            void reloadDriveFolder();
-            void getDriveStatus().then(setDrive);
-          }}
-        />
+        <HrDriveSettingsPanel currentUsername={currentUsername} samplePerson={people[0]} />
       )}
 
       {openPerson && (
@@ -1861,152 +1848,6 @@ const ProjectCheckView: React.FC<ProjectCheckViewProps> = ({ people, projects, r
           </div>
         </>
       )}
-    </div>
-  );
-};
-
-// ---------------------------------------------------------------------
-// 0.4 CÀI ĐẶT LƯU HỒ SƠ (link thư mục Google Drive)
-// ---------------------------------------------------------------------
-const SettingsView: React.FC<{
-  drive: DriveStatus;
-  folder: string;
-  source: HrSettingsSource;
-  samplePerson?: HrPerson;
-  canEdit: boolean;
-  currentUsername: string;
-  onSaved: (v: string) => void;
-  onReload: () => void;
-}> = ({ drive, folder, source, samplePerson, canEdit, currentUsername, onSaved, onReload }) => {
-  const [value, setValue] = useState(folder);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  useEffect(() => setValue(folder), [folder]);
-
-  const locked = Boolean(drive.fixedFolder);
-  const shown = locked ? drive.fixedFolder || '' : value;
-  const wrong = Boolean(shown.trim()) && !driveFolderId(shown);
-  const dirty = !locked && value.trim() !== folder.trim();
-  const openUrl = driveFolderId(shown) ? `https://drive.google.com/drive/folders/${driveFolderId(shown)}` : '';
-  const sample = samplePerson
-    ? personFolderName(samplePerson.type, samplePerson.code, samplePerson.name)
-    : '1. TRẦN ANH MINH';
-
-  const save = async () => {
-    setBusy(true);
-    setMsg(null);
-    const r = await saveHrDriveFolder(value, currentUsername);
-    setBusy(false);
-    if (r.ok === false) {
-      setMsg({ ok: false, text: r.error });
-      return;
-    }
-    onSaved(value.trim());
-    setMsg({
-      ok: true,
-      text: r.source === 'cloud' ? 'Đã lưu cài đặt lên Supabase: mọi máy dùng chung link này.' : 'Đã lưu cài đặt trên máy này (chưa kết nối Supabase).',
-    });
-  };
-
-  return (
-    <div className="space-y-3">
-      <div className="bg-white border border-slate-200 rounded-xl shadow-xs">
-        <div className="px-4 py-3 border-b border-slate-100 flex items-start gap-2">
-          <Settings className="w-5 h-5 text-sky-600 mt-0.5 shrink-0" />
-          <div>
-            <div className="font-black text-slate-800 uppercase">Cài đặt: thư mục lưu hồ sơ</div>
-            <div className="text-xs text-slate-500">
-              Ảnh CCCD, hợp đồng, giấy khám sức khỏe, thẻ an toàn, chứng chỉ thả vào app được lưu thẳng vào thư mục Google Drive dưới đây. App
-              không lưu file trên Supabase, chỉ giữ link.
-            </div>
-          </div>
-        </div>
-        <div className="p-4 space-y-2">
-          <label className="text-sm font-bold text-slate-700 flex flex-wrap items-center gap-1">
-            <FolderOpen className="w-4 h-4 text-slate-500" /> Đường link thư mục Hồ Sơ Nhân Sự
-            <span className="font-normal text-slate-400">
-              · Mỗi nhân viên tự có 1 thư mục con, đặt tên kiểu <b className="text-slate-600">{sample}</b>
-            </span>
-          </label>
-          <div className="flex gap-2">
-            <input
-              value={shown}
-              onChange={(e) => {
-                setValue(e.target.value);
-                setMsg(null);
-              }}
-              disabled={locked || !canEdit}
-              placeholder="https://drive.google.com/drive/folders/..."
-              className="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-sky-300 disabled:bg-slate-50 disabled:text-slate-500"
-            />
-            <a
-              href={openUrl || undefined}
-              target="_blank"
-              rel="noreferrer"
-              aria-disabled={!openUrl}
-              className={`px-3 py-2 rounded-lg border text-sm font-bold flex items-center gap-1 ${
-                openUrl ? 'border-sky-200 text-sky-700 bg-sky-50 hover:bg-sky-100' : 'border-slate-200 text-slate-400 pointer-events-none'
-              }`}
-            >
-              <ExternalLink className="w-4 h-4" /> Mở
-            </a>
-          </div>
-          {wrong && (
-            <p className="text-xs text-amber-700">
-              Đây không phải link thư mục Google Drive (dạng drive.google.com/drive/folders/...): app không lưu file vào đây được.
-            </p>
-          )}
-          {locked && (
-            <p className="text-xs text-slate-500">Link này đang đặt bằng biến GOOGLE_DRIVE_HR_FOLDER trên Vercel. Muốn đổi ngay trong app thì xóa biến đó rồi Redeploy.</p>
-          )}
-          {source === 'missing_table' && !locked && (
-            <p className="text-xs text-amber-700">
-              Supabase chưa có bảng cài đặt: chạy file <b>supabase_hr_settings.sql</b> trong SQL Editor (1 lần) rồi bấm Lưu cài đặt.
-            </p>
-          )}
-          {!canEdit && !locked && <p className="text-xs text-amber-700">Đang không tải được Supabase nên chưa lưu được cài đặt.</p>}
-          {msg && <p className={`text-xs font-semibold ${msg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{msg.text}</p>}
-          {!locked && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => void save()}
-                disabled={!canEdit || busy || !dirty || wrong}
-                className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-bold flex items-center gap-1.5 hover:bg-emerald-700 disabled:opacity-50 cursor-pointer disabled:cursor-default"
-              >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Lưu cài đặt
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="bg-white border border-slate-200 rounded-xl shadow-xs px-4 py-3 text-sm">
-        <div className="font-bold flex items-center gap-2">
-          {!drive.reachable ? (
-            <AlertTriangle className="w-4 h-4 text-amber-600" />
-          ) : drive.enabled ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          ) : (
-            <XCircle className="w-4 h-4 text-rose-600" />
-          )}
-          Script Google Drive:{' '}
-          {!drive.reachable
-            ? 'không kiểm tra được (app đang chạy nơi không có máy chủ /api/hr-drive)'
-            : drive.enabled
-              ? 'đã cài, app lưu file lên Drive được'
-              : 'chưa cài, chưa lưu file được'}
-          <button type="button" onClick={onReload} className="ml-auto text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer">
-            <RefreshCw className="w-3.5 h-3.5" /> Kiểm tra lại
-          </button>
-        </div>
-        <div className="text-slate-600 mt-1 text-xs sm:text-sm">
-          App gửi file lên Drive qua script Google dùng chung với app Mua Hàng (tài khoản chạy script phải có quyền sửa thư mục ở trên). Chỉ
-          cần thêm 2 biến <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_URL</code> và{' '}
-          <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_SECRET</code> (chép y nguyên từ app Mua Hàng) trên Vercel rồi
-          Redeploy.
-        </div>
-      </div>
     </div>
   );
 };
