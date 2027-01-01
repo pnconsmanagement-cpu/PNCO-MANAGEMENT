@@ -114,23 +114,26 @@ Chạy file `supabase_hr_records.sql` **một lần** trong Supabase → SQL Edi
 Chưa chạy thì sheet 0 chỉ xem được, chưa sửa được (app sẽ nhắc).
 
 ### Bước 2: Lưu ảnh vào Google Drive
-Ảnh CCCD và hồ sơ **chỉ nằm trên Google Drive**, Supabase chỉ giữ link. Mỗi nhân viên có thư mục riêng:
-`Quản Lý Nhân Sự / PNC0001 - Nguyễn Văn A / CCCD - Mat truoc - PNC0001 - Nguyen Van A.jpg`
+Ảnh CCCD và hồ sơ **chỉ nằm trên Google Drive**, Supabase chỉ giữ link. Mỗi nhân viên có thư mục riêng, tên = số trong mã NV + họ tên in hoa:
+`PNCO- HO SO NHAN SU / 1. TRẦN ANH MINH / CCCD - Mat truoc - PNC0001 - Tran Anh Minh.jpg` (thời vụ PNC-TV01 → thư mục `TV01. HỌ TÊN`).
+App tự tạo thư mục con nếu chưa có; đã tạo tay đúng tên thì app dùng luôn thư mục đó.
 
-1. Trên Google Drive (tài khoản công ty), tạo thư mục **Quản Lý Nhân Sự**. Copy link thư mục (dạng `drive.google.com/drive/folders/...`).
+1. Trên Google Drive (tài khoản công ty), tạo thư mục lưu hồ sơ (vd **PNCO- HO SO NHAN SU**). Copy link thư mục (dạng `drive.google.com/drive/folders/...`).
 2. Script Google: **dùng chung script đã cài cho app Mua Hàng** (cùng URL, cùng chuỗi bí mật). Tài khoản cài script phải có quyền sửa thư mục ở bước 1.
    Chưa cài script nào: làm theo hướng dẫn cài script của app Mua Hàng với file `google-drive/Code.gs` trong repo này.
-3. Vercel → project này → **Settings → Environment Variables**, thêm 3 biến (tick Production, Preview, Development):
+3. Vercel → project này → **Settings → Environment Variables**, thêm 2 biến (tick Production, Preview, Development):
 
 | Biến | Giá trị |
 |---|---|
 | `GOOGLE_DRIVE_SCRIPT_URL` | URL script Google (giống app Mua Hàng) |
 | `GOOGLE_DRIVE_SCRIPT_SECRET` | Chuỗi bí mật (giống app Mua Hàng) |
-| `GOOGLE_DRIVE_HR_FOLDER` | Link thư mục Quản Lý Nhân Sự ở bước 1 |
 
 4. **Deployments → … → Redeploy** bản Production để app nhận biến mới.
+5. Trong app: **0. Hồ Sơ Nhân Sự → 0.4 Cài Đặt Lưu Hồ Sơ**, dán link thư mục ở bước 1 → **Lưu cài đặt**.
+   (Supabase đã chạy `supabase_hr_records.sql` bản cũ thì chạy thêm `supabase_hr_settings.sql` một lần để có bảng cài đặt.)
+   Không bắt buộc: đặt biến `GOOGLE_DRIVE_HR_FOLDER` trên Vercel thì app dùng link đó và khóa ô cài đặt.
 
-Xem ảnh: app mở ảnh bằng trang xem của Google Drive, nên người xem phải đăng nhập Google bằng tài khoản **được chia sẻ** thư mục Quản Lý Nhân Sự.
+Xem ảnh: app mở ảnh bằng trang xem của Google Drive, nên người xem phải đăng nhập Google bằng tài khoản **được chia sẻ** thư mục lưu hồ sơ.
 Chỉ chia sẻ thư mục cho người làm nhân sự, **không** để "Bất kỳ ai có đường liên kết" vì có ảnh CCCD.
 
 Lưu ý:

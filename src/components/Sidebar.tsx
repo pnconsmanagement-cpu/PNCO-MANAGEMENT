@@ -47,8 +47,8 @@ interface SidebarProps {
   onSelectSubTab?: (parentTab: 'PERMANENT_EMPLOYEES' | 'SEASONAL_WORKERS', subTab: 'LIST' | 'ATTENDANCE' | 'PAYROLL' | 'ADVANCES') => void;
   cloudSyncStatus?: 'synced' | 'syncing' | 'error' | 'idle';
   /** Sheet 0. Hồ sơ nhân sự */
-  hrSubTab?: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK';
-  onSelectHrSubTab?: (sub: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK') => void;
+  hrSubTab?: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS';
+  onSelectHrSubTab?: (sub: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS') => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -76,10 +76,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   hrSubTab = 'RECORDS',
   onSelectHrSubTab,
 }) => {
-  const hrSubs: Array<{ id: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK'; label: string; hint: string; hintCls: string }> = [
+  const hrSubs: Array<{ id: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS'; label: string; hint: string; hintCls: string }> = [
     { id: 'RECORDS', label: '0.1 Hồ Sơ Nhân Sự', hint: 'Giấy tờ', hintCls: 'text-violet-300' },
     { id: 'EXPIRY', label: '0.2 Cảnh Báo Hết Hạn', hint: 'Gia hạn', hintCls: 'text-rose-300' },
     { id: 'PROJECT_CHECK', label: '0.3 Kiểm Tra Vào Dự Án', hint: 'Đủ điều kiện', hintCls: 'text-emerald-300' },
+    { id: 'SETTINGS', label: '0.4 Cài Đặt Lưu Hồ Sơ', hint: 'Drive', hintCls: 'text-sky-300' },
   ];
   const [sbConfigured, setSbConfigured] = useState(() => isSupabaseConfigured());
 

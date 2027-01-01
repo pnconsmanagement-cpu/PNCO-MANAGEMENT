@@ -7,8 +7,9 @@
  *   hr_documents             mỗi giấy tờ 1 dòng (có ngày hết hạn, xóa mềm bằng is_deleted).
  *                            Gia hạn = thêm bản mới, bản cũ giữ làm lịch sử (replaced_by trỏ tới bản mới)
  *   hr_document_files        ảnh / file đính kèm (CCCD mặt trước, mặt sau...): chỉ lưu link, file nằm trên Google Drive
- *                            thư mục "Quản Lý Nhân Sự" / "<Mã NV> - <Họ tên>" (gửi qua /api/hr-drive)
+ *                            thư mục đặt ở mục 0.4 / "<STT>. <HỌ TÊN IN HOA>" (gửi qua /api/hr-drive)
  *   hr_project_requirements  giấy tờ bắt buộc của từng dự án
+ *   hr_settings              cài đặt chung: link thư mục Google Drive lưu hồ sơ (mục 0.4)
  * Lưu hồ sơ 1 người qua hàm hr_save_person (1 giao dịch + chặn 2 máy đè dữ liệu của nhau).
  *
  * Máy chưa kết nối Supabase: lưu tạm trong localStorage của máy đó.
@@ -371,6 +372,8 @@ export const driveThumbUrl = (f: HrFile) => (f.driveFileId ? `https://drive.goog
 export interface DriveStatus {
   enabled: boolean;
   hasFolder: boolean;
+  /** link thư mục đang khóa bằng biến GOOGLE_DRIVE_HR_FOLDER trên Vercel (rỗng = dùng cài đặt trong app) */
+  fixedFolder?: string;
   /** false = app đang chạy nơi không có /api/hr-drive (vd mở file tĩnh) */
   reachable: boolean;
 }
@@ -380,10 +383,92 @@ export const getDriveStatus = async (): Promise<DriveStatus> => {
     const r = await fetch('/api/hr-drive', { method: 'GET' });
     if (!r.ok) return { enabled: false, hasFolder: false, reachable: false };
     const j = await r.json();
-    return { enabled: Boolean(j.enabled), hasFolder: Boolean(j.hasFolder), reachable: true };
+    return { enabled: Boolean(j.enabled), hasFolder: Boolean(j.hasFolder), fixedFolder: String(j.fixedFolder || ''), reachable: true };
   } catch {
     return { enabled: false, hasFolder: false, reachable: false };
   }
+};
+
+// ---------------------------------------------------------------------
+// CÀI ĐẶT LƯU HỒ SƠ (mục 0.4): link thư mục Google Drive
+// ---------------------------------------------------------------------
+const SETTINGS_CACHE_KEY = 'pncons_hr_settings_v1';
+const DRIVE_FOLDER_KEY = 'drive_folder';
+let driveFolderMemo: string | null = null;
+
+/** ID thư mục từ link drive.google.com/drive/folders/<id> (hoặc chính ID); rỗng nếu không phải link thư mục */
+export const driveFolderId = (v: string): string => {
+  const t = String(v || '').trim();
+  const m = t.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || t.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(t) ? t : '';
+};
+
+/** Link thư mục đã lưu gần nhất (đọc nhanh từ máy, dùng khi tải file lên) */
+export const hrDriveFolderSetting = (): string => {
+  if (driveFolderMemo !== null) return driveFolderMemo;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) || '{}');
+    driveFolderMemo = String(raw?.[DRIVE_FOLDER_KEY] || '');
+  } catch {
+    driveFolderMemo = '';
+  }
+  return driveFolderMemo;
+};
+
+const rememberDriveFolder = (v: string) => {
+  driveFolderMemo = v;
+  try {
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify({ [DRIVE_FOLDER_KEY]: v }));
+  } catch {
+    /* bỏ qua */
+  }
+};
+
+export type HrSettingsSource = 'cloud' | 'local' | 'missing_table';
+
+/** Đọc link thư mục: Supabase (bảng hr_settings) nếu có, không thì bản lưu trên máy */
+export const loadHrDriveFolder = async (): Promise<{ value: string; source: HrSettingsSource; error?: string }> => {
+  const client: any = isSupabaseConfigured() ? getSupabaseClient() : null;
+  if (!client) return { value: hrDriveFolderSetting(), source: 'local' };
+  const { data, error } = await client.from('hr_settings').select('value').eq('key', DRIVE_FOLDER_KEY).maybeSingle();
+  if (error) {
+    const missing = /hr_settings|does not exist|schema cache|PGRST205|42P01/i.test(`${error.code} ${error.message}`);
+    return { value: hrDriveFolderSetting(), source: missing ? 'missing_table' : 'local', error: error.message };
+  }
+  const value = String(data?.value || '');
+  rememberDriveFolder(value);
+  return { value, source: 'cloud' };
+};
+
+/** Lưu link thư mục (Supabase nếu có bảng, luôn nhớ thêm trên máy này) */
+export const saveHrDriveFolder = async (value: string, updatedBy: string): Promise<{ ok: true; source: HrSettingsSource } | { ok: false; error: string }> => {
+  const v = value.trim();
+  if (v && !driveFolderId(v)) return { ok: false, error: 'Đây không phải link thư mục Google Drive (dạng drive.google.com/drive/folders/...).' };
+  const client: any = isSupabaseConfigured() ? getSupabaseClient() : null;
+  if (!client) {
+    rememberDriveFolder(v);
+    return { ok: true, source: 'local' };
+  }
+  const { error } = await client.from('hr_settings').upsert({ key: DRIVE_FOLDER_KEY, value: v, updated_by: updatedBy || null });
+  if (error) {
+    if (/hr_settings|does not exist|schema cache|PGRST205|42P01/i.test(`${error.code} ${error.message}`)) {
+      return { ok: false, error: 'Supabase chưa có bảng cài đặt: chạy file supabase_hr_settings.sql trong SQL Editor rồi thử lại.' };
+    }
+    return { ok: false, error: error.message };
+  }
+  rememberDriveFolder(v);
+  return { ok: true, source: 'cloud' };
+};
+
+/** Tên thư mục của 1 người trên Drive (khớp với máy chủ): "1. TRẦN ANH MINH", "TV01. NGUYỄN VĂN A" */
+export const personFolderName = (type: HrPersonType, code: string, name: string): string => {
+  const clean = (x: string, max: number) => String(x || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  const c = clean(code, 40);
+  const n = clean(String(name || '').normalize('NFC').toLocaleUpperCase('vi-VN'), 80);
+  const m = c.match(/(\d+)\s*$/);
+  const stt = m ? (type === 'SEASONAL' ? `TV${m[1]}` : String(parseInt(m[1], 10))) : c;
+  return clean(n ? `${stt}. ${n}` : stt, 120);
 };
 
 const blobToBase64 = (b: Blob) =>
@@ -406,6 +491,7 @@ const uploadToDrive = async (
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         ...person,
+        folder: hrDriveFolderSetting(),
         fileName,
         mime: pf.file.type || 'application/octet-stream',
         data: await blobToBase64(pf.file),

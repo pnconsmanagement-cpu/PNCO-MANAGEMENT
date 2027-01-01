@@ -6139,6 +6139,7 @@ export const OPTIONAL_CLOUD_BACKUP_TABLES = [
   'hr_documents',
   'hr_document_files',
   'hr_project_requirements',
+  'hr_settings',
 ] as const;
 
 /** Bảng được phép khôi phục từ data_history */

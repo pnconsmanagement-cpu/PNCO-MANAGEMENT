@@ -11,9 +11,10 @@
 --   hr_documents             MỖI giấy tờ là 1 dòng (số, ngày cấp, ngày hết hạn, nơi cấp, link file scan).
 --                            Gia hạn = thêm dòng mới, dòng cũ giữ lại làm lịch sử (cột replaced_by trỏ tới bản mới)
 --   hr_document_files        Ảnh / file đính kèm của giấy tờ (CCCD mặt trước, mặt sau...).
---                            File thật nằm trên Google Drive: thư mục "Quản Lý Nhân Sự" / "<Mã NV> - <Họ tên>" /
+--                            File thật nằm trên Google Drive: thư mục đặt ở mục 0.4 / "<STT>. <HỌ TÊN>" /
 --                            Bảng này chỉ giữ tên file + link Drive (Supabase không chứa ảnh CCCD)
 --   hr_project_requirements  Giấy tờ bắt buộc + cài đặt kiểm tra của từng dự án (1 dòng / dự án)
+--   hr_settings              Cài đặt chung (link thư mục Google Drive lưu hồ sơ)
 --   hr_save_person(...)      Hàm lưu hồ sơ 1 người trong 1 giao dịch, chặn 2 máy đè dữ liệu của nhau
 --   hr_v_expiring_items      View: mọi giấy tờ + HĐLĐ chính thức có ngày hết hạn, kèm số ngày còn lại
 --
@@ -506,6 +507,34 @@ BEGIN
   END LOOP;
 END
 $$;
+
+-- ---------------------------------------------------------------------
+-- 9. CÀI ĐẶT LƯU HỒ SƠ (link thư mục Google Drive, đặt ở mục 0.4 trong app)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.hr_settings (
+  key TEXT PRIMARY KEY,                 -- vd 'drive_folder'
+  value TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE OR REPLACE FUNCTION public.hr_settings_touch()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.updated_at := NOW();
+  RETURN NEW;
+END
+$$;
+
+DROP TRIGGER IF EXISTS trg_hr_settings_touch ON public.hr_settings;
+CREATE TRIGGER trg_hr_settings_touch BEFORE UPDATE ON public.hr_settings
+  FOR EACH ROW EXECUTE FUNCTION public.hr_settings_touch();
+
+ALTER TABLE public.hr_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public access to hr_settings" ON public.hr_settings;
+CREATE POLICY "Public access to hr_settings" ON public.hr_settings FOR ALL TO anon USING (true) WITH CHECK (true);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.hr_settings TO anon;
 
 -- Bảo PostgREST nạp lại cấu trúc bảng mới ngay (không phải chờ)
 NOTIFY pgrst, 'reload schema';
