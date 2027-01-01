@@ -21,6 +21,7 @@ import { CompanyModal } from './components/CompanyModal';
 import { ZaloOASettingsModal } from './components/ZaloOASettingsModal';
 import { BatchSendZaloModal } from './components/BatchSendZaloModal';
 import { SupabaseSyncModal } from './components/SupabaseSyncModal';
+import { rememberWorkerDevice } from './utils/workerDevice';
 import { MobileAttendanceApp } from './components/MobileAttendanceApp';
 import {
   isSupabaseConfigured,
@@ -110,6 +111,7 @@ import {
 } from './services/backendSyncService';
 
 // Tự động kiểm tra URL chia sẻ cấu hình nếu có
+rememberWorkerDevice();
 autoApplyUrlConfig();
 
 const DEFAULT_MOCK_TIMESTAMP = '2026-09-01T00:00:00.000Z';
@@ -578,7 +580,7 @@ function mergeEmployeeListsPreservingAttendance(
 }
 
 // Hàm nhận diện chế độ xem Chấm Công Di Động (chỉ khi có tham số URL chỉ định rõ ràng hoặc mở từ link riêng)
-function checkShouldShowAttendanceView(): { shouldShow: boolean; workerCode?: string } {
+export function checkShouldShowAttendanceView(): { shouldShow: boolean; workerCode?: string } {
   if (typeof window === 'undefined') return { shouldShow: false };
 
   // Nếu người dùng đã chủ động bấm nút "Thoát về trang quản trị" trong phiên này:
