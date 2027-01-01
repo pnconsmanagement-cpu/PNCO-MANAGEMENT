@@ -172,10 +172,10 @@ export const HrDriveSettingsPanel: React.FC<HrDriveSettingsPanelProps> = ({ curr
           </button>
         </div>
         <div className="text-slate-600 mt-1 text-xs sm:text-sm">
-          App gửi file lên Drive qua script Google dùng chung với app Mua Hàng (tài khoản chạy script phải có quyền sửa thư mục ở trên). Chỉ
-          cần thêm 2 biến <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_URL</code> và{' '}
-          <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_SECRET</code> (chép y nguyên từ app Mua Hàng) trên Vercel rồi
-          Redeploy.
+          App gửi file lên Drive qua script Google Drive riêng của app (cài 1 lần theo hướng dẫn{' '}
+          <code className="px-1 bg-slate-100 rounded">docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md</code>; tài khoản cài script phải có quyền sửa
+          thư mục ở trên). Sau đó thêm 2 biến <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_URL</code> và{' '}
+          <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_SECRET</code> trên Vercel rồi Redeploy.
         </div>
       </div>
     </div>

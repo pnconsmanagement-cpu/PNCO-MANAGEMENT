@@ -119,14 +119,13 @@ Chưa chạy thì sheet 0 chỉ xem được, chưa sửa được (app sẽ nh�
 App tự tạo thư mục con nếu chưa có; đã tạo tay đúng tên thì app dùng luôn thư mục đó.
 
 1. Trên Google Drive (tài khoản công ty), tạo thư mục lưu hồ sơ (vd **PNCO- HO SO NHAN SU**). Copy link thư mục (dạng `drive.google.com/drive/folders/...`).
-2. Script Google: **dùng chung script đã cài cho app Mua Hàng** (cùng URL, cùng chuỗi bí mật). Tài khoản cài script phải có quyền sửa thư mục ở bước 1.
-   Chưa cài script nào: làm theo hướng dẫn cài script của app Mua Hàng với file `google-drive/Code.gs` trong repo này.
+2. Script Google: cài **script Google Drive riêng của app** (file `google-drive/Code.gs`) một lần theo [docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md](docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md). Tài khoản cài script phải có quyền sửa thư mục ở bước 1.
 3. Vercel → project này → **Settings → Environment Variables**, thêm 2 biến (tick Production, Preview, Development):
 
 | Biến | Giá trị |
 |---|---|
-| `GOOGLE_DRIVE_SCRIPT_URL` | URL script Google (giống app Mua Hàng) |
-| `GOOGLE_DRIVE_SCRIPT_SECRET` | Chuỗi bí mật (giống app Mua Hàng) |
+| `GOOGLE_DRIVE_SCRIPT_URL` | URL Web App của script Google Drive riêng |
+| `GOOGLE_DRIVE_SCRIPT_SECRET` | Khóa bí mật của script (xem hướng dẫn script) |
 
 4. **Deployments → … → Redeploy** bản Production để app nhận biến mới.
 5. Trong app: **Cài đặt → Lưu hồ sơ nhân sự trên Google Drive** (chỉ tài khoản có quyền Cài đặt), dán link thư mục ở bước 1 → **Lưu cài đặt**.
