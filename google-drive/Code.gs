@@ -46,7 +46,7 @@ function layKhoa() {
 }
 
 function kyVe(noiDung, khoa) {
-  return Utilities.computeHmacSha256Signature(noiDung, khoa)
+  return Utilities.computeHmacSha256Signature(noiDung, khoa, Utilities.Charset.UTF_8)
     .map(function (x) { return ('0' + (x & 0xff).toString(16)).slice(-2); })
     .join('');
 }
