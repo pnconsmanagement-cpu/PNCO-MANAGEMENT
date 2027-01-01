@@ -1,30 +1,66 @@
-// Dùng CHUNG được với app Mua Hàng (cùng URL + cùng chuỗi bí mật). App quản lý lương dùng script này để lưu
-// hồ sơ nhân sự vào thư mục "Quản Lý Nhân Sự" / "<Mã NV> - <Họ tên>". Đã cài cho Mua Hàng rồi thì không cần cài lại.
 /**
- * Script nhận file từ app PNCONs và lưu vào thư mục Google Drive theo link của đơn hàng.
- * Cài 1 lần theo docs/HUONG_DAN_GOOGLE_DRIVE.md. Script chạy bằng tài khoản Google của người cài,
- * nên tài khoản đó phải có quyền SỬA các thư mục Drive được dán vào app.
+ * SCRIPT GOOGLE DRIVE RIÊNG CHO APP QUẢN LÝ LƯƠNG / HỒ SƠ NHÂN SỰ (PNCONS)
  *
- * Bảo mật: app chỉ gửi file kèm "vé" có chữ ký bằng KHOA_BI_MAT (giống biến GOOGLE_DRIVE_SCRIPT_SECRET trên Vercel),
- * vé chỉ dùng cho đúng 1 thư mục và hết hạn sau 10 phút. Người ngoài không có vé thì không ghi được gì.
- * Đơn hàng dùng thư mục chung (mục Cài đặt trong app) thì script tạo / dùng lại thư mục con đặt tên theo số đơn.
+ * App gửi ảnh CCCD, hợp đồng, thẻ an toàn... lên đây, script lưu vào thư mục Google Drive đặt ở mục
+ * 0.4 Cài Đặt Lưu Hồ Sơ, mỗi nhân viên 1 thư mục con (vd "2. TRẦN ANH MINH"; chưa có thì tự tạo).
+ * Script chạy bằng tài khoản Google của người cài, nên tài khoản đó phải có quyền SỬA thư mục đó.
+ *
+ * CÀI 1 LẦN:
+ *   1. Dán toàn bộ file này vào script mới (script.new), bấm Lưu.
+ *   2. Chọn hàm caiDat ở thanh trên cùng, bấm Chạy (Run), cấp quyền Drive.
+ *      Nhật ký thực thi (Execution log) hiện KHÓA BÍ MẬT: chép vào biến GOOGLE_DRIVE_SCRIPT_SECRET trên Vercel.
+ *   3. Triển khai (Deploy) > Tùy chọn triển khai mới > Ứng dụng web, Thực thi bằng "Tôi",
+ *      Người có quyền truy cập "Bất kỳ ai". Chép URL ứng dụng web vào biến GOOGLE_DRIVE_SCRIPT_URL trên Vercel.
+ *
+ * Bảo mật: khóa bí mật nằm trong Thuộc tính tập lệnh (Script Properties), không nằm trong mã.
+ * App chỉ gửi file kèm "vé" ký bằng khóa đó, vé chỉ dùng cho đúng 1 thư mục và hết hạn sau 10 phút.
+ * Người ngoài có link script mà không có khóa thì không ghi được gì.
  */
 
-// Dán đúng chuỗi bí mật đã đặt ở biến GOOGLE_DRIVE_SCRIPT_SECRET trên Vercel
-const KHOA_BI_MAT = 'DAN_CHUOI_BI_MAT_VAO_DAY';
+const TEN_KHOA = 'KHOA_BI_MAT';
+
+/** Chạy 1 lần: tạo khóa bí mật (nếu chưa có), kiểm tra quyền Drive, in khóa ra nhật ký để chép sang Vercel */
+function caiDat() {
+  const props = PropertiesService.getScriptProperties();
+  let khoa = props.getProperty(TEN_KHOA);
+  if (!khoa) {
+    khoa = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    props.setProperty(TEN_KHOA, khoa);
+  }
+  DriveApp.getRootFolder(); // buộc Google hỏi cấp quyền Drive ngay lần chạy này
+  Logger.log('ĐÃ CÀI XONG. Chép dòng dưới đây vào biến GOOGLE_DRIVE_SCRIPT_SECRET trên Vercel:');
+  Logger.log(khoa);
+}
+
+/** Chỉ dùng khi lỡ để lộ khóa: tạo khóa mới (nhớ cập nhật lại biến trên Vercel rồi Redeploy) */
+function doiKhoaMoi() {
+  PropertiesService.getScriptProperties().deleteProperty(TEN_KHOA);
+  caiDat();
+}
+
+function layKhoa() {
+  return PropertiesService.getScriptProperties().getProperty(TEN_KHOA) || '';
+}
+
+function kyVe(noiDung, khoa) {
+  return Utilities.computeHmacSha256Signature(noiDung, khoa)
+    .map(function (x) { return ('0' + (x & 0xff).toString(16)).slice(-2); })
+    .join('');
+}
 
 function doPost(e) {
   try {
+    const khoa = layKhoa();
+    if (!khoa) return traVe({ ok: false, loi: 'Script chưa cài xong: mở script, chọn hàm caiDat rồi bấm Chạy.' });
     const b = JSON.parse(e.postData.contents);
-    if (b.xoa) return xoaFile(b);
+    if (b.xoa) return xoaFile(b, khoa);
     if (!b.thuMuc || !b.han || !b.ve || !b.data) return traVe({ ok: false, loi: 'Thiếu dữ liệu' });
     if (Number(b.han) < Date.now()) return traVe({ ok: false, loi: 'Vé đã hết hạn, hãy thử lại' });
 
     const con = String(b.thuMucCon || '');
-    const chuKy = Utilities.computeHmacSha256Signature(b.thuMuc + '|' + con + '|' + b.han, KHOA_BI_MAT)
-      .map(function (x) { return ('0' + (x & 0xff).toString(16)).slice(-2); })
-      .join('');
-    if (chuKy !== b.ve) return traVe({ ok: false, loi: 'Vé không hợp lệ (kiểm tra lại khóa bí mật)' });
+    if (kyVe(b.thuMuc + '|' + con + '|' + b.han, khoa) !== b.ve) {
+      return traVe({ ok: false, loi: 'Vé không hợp lệ: khóa bí mật trên Vercel khác khóa trong script (chạy lại caiDat để xem khóa).' });
+    }
 
     let thuMuc = DriveApp.getFolderById(b.thuMuc);
     if (con) {
@@ -39,20 +75,17 @@ function doPost(e) {
   }
 }
 
-// Xóa file (đưa vào Thùng rác Drive, khôi phục được 30 ngày) khi người dùng bấm Xóa file trong app
-function xoaFile(b) {
+// Xóa file (đưa vào Thùng rác Drive, khôi phục được 30 ngày)
+function xoaFile(b, khoa) {
   if (Number(b.han) < Date.now()) return traVe({ ok: false, loi: 'Vé đã hết hạn, hãy thử lại' });
-  const chuKy = Utilities.computeHmacSha256Signature('xoa|' + b.xoa + '|' + b.han, KHOA_BI_MAT)
-    .map(function (x) { return ('0' + (x & 0xff).toString(16)).slice(-2); })
-    .join('');
-  if (chuKy !== b.ve) return traVe({ ok: false, loi: 'Vé không hợp lệ' });
+  if (kyVe('xoa|' + b.xoa + '|' + b.han, khoa) !== b.ve) return traVe({ ok: false, loi: 'Vé không hợp lệ' });
   DriveApp.getFileById(b.xoa).setTrashed(true);
   return traVe({ ok: true });
 }
 
 // Mở link script trên trình duyệt để kiểm tra đã cài đúng
 function doGet() {
-  return traVe({ ok: true, thongBao: 'Script Google Drive cho app PNCONs đang chạy (bản 3)' });
+  return traVe({ ok: true, daCaiKhoa: !!layKhoa(), thongBao: 'Script Google Drive Hồ Sơ Nhân Sự PNCONS đang chạy' });
 }
 
 function traVe(o) {
