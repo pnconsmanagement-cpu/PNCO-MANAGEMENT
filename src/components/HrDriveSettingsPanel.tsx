@@ -84,7 +84,7 @@ export const HrDriveSettingsPanel: React.FC<HrDriveSettingsPanelProps> = ({ curr
         <div className="px-4 py-3 border-b border-slate-100 flex items-start gap-2">
           <Settings className="w-5 h-5 text-sky-600 mt-0.5 shrink-0" />
           <div>
-            <div className="font-black text-slate-800 uppercase">Cài đặt: thư mục lưu hồ sơ</div>
+            <div className="font-black text-slate-800 uppercase">Lưu hồ sơ nhân sự trên Google Drive</div>
             <div className="text-xs text-slate-500">
               Ảnh CCCD, hợp đồng, giấy khám sức khỏe, thẻ an toàn, chứng chỉ thả vào app được lưu thẳng vào thư mục Google Drive dưới đây. App
               không lưu file trên Supabase, chỉ giữ link.
@@ -174,8 +174,8 @@ export const HrDriveSettingsPanel: React.FC<HrDriveSettingsPanelProps> = ({ curr
         <div className="text-slate-600 mt-1 text-xs sm:text-sm">
           App gửi file lên Drive qua script Google dùng chung với app Mua Hàng (tài khoản chạy script phải có quyền sửa thư mục ở trên). Chỉ
           cần thêm 2 biến <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_URL</code> và{' '}
-          <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_SECRET</code> (chép y nguyên từ app Mua Hàng) trên Vercel rồi
-          Redeploy.
+          <code className="px-1 bg-slate-100 rounded">GOOGLE_DRIVE_SCRIPT_SECRET</code> (chép y nguyên từ project Mua Hàng trên Vercel) rồi
+          Redeploy. Chỉ khi muốn tách riêng mới cài script theo <code className="px-1 bg-slate-100 rounded">docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md</code>.
         </div>
       </div>
     </div>

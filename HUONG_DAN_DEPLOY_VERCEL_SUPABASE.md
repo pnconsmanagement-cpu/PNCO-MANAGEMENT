@@ -120,16 +120,16 @@ App tự tạo thư mục con nếu chưa có; đã tạo tay đúng tên thì a
 
 1. Trên Google Drive (tài khoản công ty), tạo thư mục lưu hồ sơ (vd **PNCO- HO SO NHAN SU**). Copy link thư mục (dạng `drive.google.com/drive/folders/...`).
 2. Script Google: **dùng chung script đã cài cho app Mua Hàng** (cùng URL, cùng chuỗi bí mật). Tài khoản cài script phải có quyền sửa thư mục ở bước 1.
-   Chưa cài script nào: làm theo hướng dẫn cài script của app Mua Hàng với file `google-drive/Code.gs` trong repo này.
+   Chỉ cần chép 2 biến `GOOGLE_DRIVE_SCRIPT_URL` và `GOOGLE_DRIVE_SCRIPT_SECRET` từ project Mua Hàng trên Vercel sang. Muốn tách script riêng (tùy chọn) thì cài theo [docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md](docs/HUONG_DAN_SCRIPT_GOOGLE_DRIVE.md).
 3. Vercel → project này → **Settings → Environment Variables**, thêm 2 biến (tick Production, Preview, Development):
 
 | Biến | Giá trị |
 |---|---|
-| `GOOGLE_DRIVE_SCRIPT_URL` | URL script Google (giống app Mua Hàng) |
-| `GOOGLE_DRIVE_SCRIPT_SECRET` | Chuỗi bí mật (giống app Mua Hàng) |
+| `GOOGLE_DRIVE_SCRIPT_URL` | URL script Google (chép từ project Mua Hàng trên Vercel) |
+| `GOOGLE_DRIVE_SCRIPT_SECRET` | Chuỗi bí mật (chép từ project Mua Hàng trên Vercel) |
 
 4. **Deployments → … → Redeploy** bản Production để app nhận biến mới.
-5. Trong app: **0. Hồ Sơ Nhân Sự → 0.4 Cài Đặt Lưu Hồ Sơ**, dán link thư mục ở bước 1 → **Lưu cài đặt**.
+5. Trong app: **Cài đặt → Lưu hồ sơ nhân sự trên Google Drive** (chỉ tài khoản có quyền Cài đặt), dán link thư mục ở bước 1 → **Lưu cài đặt**.
    (Supabase đã chạy `supabase_hr_records.sql` bản cũ thì chạy thêm `supabase_hr_settings.sql` một lần để có bảng cài đặt.)
    Không bắt buộc: đặt biến `GOOGLE_DRIVE_HR_FOLDER` trên Vercel thì app dùng link đó và khóa ô cài đặt.
 
@@ -140,3 +140,14 @@ Lưu ý:
 - Ảnh chụp điện thoại được tự thu nhỏ trước khi gửi. Mỗi file tối đa 3 MB; file PDF lớn hơn thì tải thẳng lên thư mục Drive của nhân viên rồi dán link vào ô link.
 - Bấm ✕ gỡ ảnh trong app chỉ gỡ khỏi hồ sơ, file trên Drive vẫn còn.
 - Bảng trên Supabase: `hr_document_types` (danh mục, thêm dòng = thêm loại giấy tờ), `hr_person_profiles`, `hr_documents` (mỗi giấy tờ 1 dòng, gia hạn thì bản cũ có `replaced_by`), `hr_document_files` (link Drive), `hr_project_requirements`, hàm `hr_save_person` (lưu 1 người trong 1 giao dịch, chặn 2 máy ghi đè), view `hr_v_expiring_items` (xem nhanh giấy tờ sắp hết hạn).
+
+---
+
+## PHẦN BỔ SUNG: ĐĂNG NHẬP, TRANG CÀI ĐẶT & PHÂN QUYỀN
+
+- Trang quản trị **bắt buộc đăng nhập**. Link chấm công của thợ (`?view=chamcong`, `?worker=...`) vẫn mở thẳng, không cần mật khẩu.
+- **Lần đầu mở app** (chưa có tài khoản nào): app hiện màn hình **"Tạo tài khoản quản trị đầu tiên"**.
+- Tài khoản lưu trên Supabase trong bảng `company_config`, dòng `id = 'app_users'`, nên **không cần chạy thêm SQL** và mọi máy dùng chung. Mật khẩu chỉ lưu dạng mã băm SHA-256 có muối.
+- **Trang Cài đặt** (menu trái → Cài Đặt, hoặc nút **Cài đặt** trên thanh tiêu đề) gom mọi thứ trước đây nằm rải rác: Lưu Data & Supabase Cloud (Link Máy 2, sao lưu), Zalo OA, Chấm công di động, Thông tin công ty, Lưu hồ sơ nhân sự trên Google Drive, và **Tài khoản & phân quyền** (chỉ Quản trị).
+- Vai trò: **Quản trị** (toàn quyền), **Kế toán** (mọi sheet trừ Cài đặt), **Chấm công** (danh sách + chấm công + dự án, không thấy lương/ứng), **Tùy chỉnh** (tự tích từng sheet).
+- Mỗi người tự **Đổi mật khẩu / Đăng xuất** ở cuối menu trái. Quên mật khẩu: Quản trị bấm **Đặt lại mật khẩu**.

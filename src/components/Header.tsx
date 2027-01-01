@@ -6,9 +6,11 @@ import { isSupabaseConfigured } from '../services/supabaseService';
 
 interface HeaderProps {
   config: CompanyConfig;
-  onOpenImport: () => void;
-  onOpenBankExport: () => void;
-  onEditCompany: () => void;
+  onOpenImport?: () => void;
+  onOpenBankExport?: () => void;
+  onEditCompany?: () => void;
+  /** Mở trang Cài đặt (chỉ tài khoản có quyền Cài đặt) */
+  onOpenSettings?: () => void;
   onOpenZaloSettings?: () => void;
   onOpenBatchZalo?: () => void;
   onToggleSidebar?: () => void;
@@ -26,6 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenImport,
   onOpenBankExport,
   onEditCompany,
+  onOpenSettings,
   onOpenZaloSettings,
   onOpenBatchZalo,
   onToggleSidebar,
@@ -160,6 +163,24 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {onOpenSettings && (
+            <button
+              id="btn-header-settings"
+              type="button"
+              onClick={onOpenSettings}
+              className={`px-2.5 sm:px-3 py-1.5 rounded text-xs font-bold flex items-center gap-1.5 transition shadow-sm cursor-pointer whitespace-nowrap border ${
+                cloudSyncStatus === 'error'
+                  ? 'bg-rose-700 hover:bg-rose-600 text-white border-rose-400'
+                  : 'bg-slate-800 hover:bg-slate-700 text-sky-100 border-sky-500/40'
+              }`}
+              title="Cài đặt: Cloud, Zalo OA, thông tin công ty, chấm công di động, tài khoản & phân quyền"
+            >
+              <Settings className="w-3.5 h-3.5 text-sky-300" />
+              <span className="hidden md:inline">{cloudSyncStatus === 'error' ? 'Lỗi Cloud' : 'Cài đặt'}</span>
+              {cloudSyncStatus === 'error' && <span className="w-2 h-2 rounded-full bg-rose-300 animate-ping" />}
+            </button>
+          )}
+
           {onReloadCloud && isSupabaseConfigured() && (
             <button
               id="btn-header-reload-cloud"
@@ -177,6 +198,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {onOpenImport && (
           <button
             id="btn-upload-payroll"
             onClick={onOpenImport}
@@ -186,6 +208,8 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden sm:inline">↑ Nạp bảng lương</span>
             <span className="sm:hidden">Nạp</span>
           </button>
+          )}
+          {onOpenBankExport && (
           <button
             id="btn-export-bank"
             onClick={onOpenBankExport}
@@ -195,6 +219,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="hidden sm:inline">↓ Xuất CK (CSV)</span>
             <span className="sm:hidden">Xuất CK</span>
           </button>
+          )}
         </div>
       </div>
     </header>

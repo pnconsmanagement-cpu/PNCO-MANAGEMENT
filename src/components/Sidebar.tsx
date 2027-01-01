@@ -19,8 +19,13 @@ import {
   Smartphone,
   Save,
   FolderOpen,
+  Settings,
+  KeyRound,
+  LogOut,
+  UserCircle2,
 } from 'lucide-react';
 import { TabType } from './NavigationTabs';
+import type { PermissionKey } from '../services/authService';
 import { CompanyConfig } from '../types';
 import { isSupabaseConfigured } from '../services/supabaseService';
 
@@ -47,8 +52,14 @@ interface SidebarProps {
   onSelectSubTab?: (parentTab: 'PERMANENT_EMPLOYEES' | 'SEASONAL_WORKERS', subTab: 'LIST' | 'ATTENDANCE' | 'PAYROLL' | 'ADVANCES') => void;
   cloudSyncStatus?: 'synced' | 'syncing' | 'error' | 'idle';
   /** Sheet 0. Hồ sơ nhân sự */
-  hrSubTab?: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS';
-  onSelectHrSubTab?: (sub: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS') => void;
+  hrSubTab?: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK';
+  onSelectHrSubTab?: (sub: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK') => void;
+  /** Phân quyền: sheet nào tài khoản đang đăng nhập được xem */
+  canView?: (key: PermissionKey) => boolean;
+  currentUserName?: string;
+  currentUserRoleLabel?: string;
+  onLogout?: () => void;
+  onChangePassword?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -75,12 +86,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   cloudSyncStatus = 'idle',
   hrSubTab = 'RECORDS',
   onSelectHrSubTab,
+  canView = (_key: PermissionKey) => true,
+  currentUserName,
+  currentUserRoleLabel,
+  onLogout,
+  onChangePassword,
 }) => {
-  const hrSubs: Array<{ id: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS'; label: string; hint: string; hintCls: string }> = [
+  const canPerm = (['PERM_LIST', 'PERM_ATTENDANCE', 'PERM_PAYROLL', 'PERM_ADVANCES'] as PermissionKey[]).some((k) => canView(k));
+  const canSea = (['SEA_LIST', 'SEA_ATTENDANCE', 'SEA_PAYROLL', 'SEA_ADVANCES'] as PermissionKey[]).some((k) => canView(k));
+  const hrSubs: Array<{ id: 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK'; label: string; hint: string; hintCls: string }> = [
     { id: 'RECORDS', label: '0.1 Hồ Sơ Nhân Sự', hint: 'Giấy tờ', hintCls: 'text-violet-300' },
     { id: 'EXPIRY', label: '0.2 Cảnh Báo Hết Hạn', hint: 'Gia hạn', hintCls: 'text-rose-300' },
     { id: 'PROJECT_CHECK', label: '0.3 Kiểm Tra Vào Dự Án', hint: 'Đủ điều kiện', hintCls: 'text-emerald-300' },
-    { id: 'SETTINGS', label: '0.4 Cài Đặt Lưu Hồ Sơ', hint: 'Drive', hintCls: 'text-sky-300' },
   ];
   const [sbConfigured, setSbConfigured] = useState(() => isSupabaseConfigured());
 
@@ -252,6 +269,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Navigation Tabs List */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-1.5 space-y-1 custom-scrollbar">
           {/* TAB 0: HỒ SƠ NHÂN SỰ */}
+          {canView('HR') && (
           <div className="space-y-1">
             <button
               type="button"
@@ -303,8 +321,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* TAB 1: NHÂN VIÊN CHÍNH THỨC */}
+          {canPerm && (
           <div className="space-y-1">
             <button
               type="button"
@@ -350,6 +370,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* 4 Sub-tabs của Nhân viên chính thức */}
             {(activeTab === 'PERMANENT_EMPLOYEES' || activeTab === 'EMPLOYEE_LIST') && (
               <div className="ml-5 pl-3 border-l-2 border-sky-400/40 space-y-0.5 py-1">
+                {canView('PERM_LIST') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -366,7 +387,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>1.1 Danh Sách Nhân Viên</span>
                   <span className="text-[10px] text-slate-400 font-normal">({employeeCount})</span>
                 </button>
+                )}
 
+                {canView('PERM_ATTENDANCE') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -383,7 +406,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>1.2 Bản Chấm Công</span>
                   <span className="text-[10px] text-emerald-400 font-bold">Thực tế</span>
                 </button>
+                )}
 
+                {canView('PERM_PAYROLL') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -400,7 +425,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>1.3 Bản Lương</span>
                   <span className="text-[10px] text-sky-300 font-bold">BHXH + Thuế</span>
                 </button>
+                )}
 
+                {canView('PERM_ADVANCES') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -417,11 +444,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>1.4 Bản Ứng Lương</span>
                   <span className="text-[10px] text-amber-300 font-bold">Tạm ứng</span>
                 </button>
+                )}
               </div>
             )}
           </div>
+          )}
 
           {/* TAB 2: NHÂN VIÊN THỜI VỤ */}
+          {canSea && (
           <div className="space-y-1">
             <button
               type="button"
@@ -467,6 +497,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {/* 4 Sub-tabs của Nhân viên thời vụ */}
             {activeTab === 'SEASONAL_WORKERS' && (
               <div className="ml-5 pl-3 border-l-2 border-amber-500/40 space-y-0.5 py-1">
+                {canView('SEA_LIST') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -483,7 +514,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>2.1 Danh Sách Thời Vụ</span>
                   <span className="text-[10px] text-slate-400 font-normal">({seasonalCount})</span>
                 </button>
+                )}
 
+                {canView('SEA_ATTENDANCE') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -500,7 +533,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>2.2 Bản Chấm Công</span>
                   <span className="text-[10px] text-amber-300 font-bold">Ngày / OT</span>
                 </button>
+                )}
 
+                {canView('SEA_PAYROLL') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -517,7 +552,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>2.3 Bản Lương</span>
                   <span className="text-[10px] text-amber-300 font-bold">Thực nhận</span>
                 </button>
+                )}
 
+                {canView('SEA_ADVANCES') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -534,9 +571,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>2.4 Bản Ứng Lương</span>
                   <span className="text-[10px] text-amber-300 font-bold">Tạm ứng</span>
                 </button>
+                )}
               </div>
             )}
           </div>
+          )}
 
           <div className="pt-2 pb-1">
             <div className="px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
@@ -568,7 +607,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
               badge: auditIssuesCount,
               badgeColor: 'bg-rose-500 text-white',
             },
-          ].map((item) => {
+            ...(canView('SETTINGS')
+              ? [
+                  {
+                    id: 'SETTINGS' as TabType,
+                    label: 'Cài Đặt',
+                    sublabel: 'Cloud, Zalo, công ty, tài khoản & phân quyền',
+                    icon: Settings,
+                  },
+                ]
+              : []),
+          ]
+            .filter((item) => canView(item.id as PermissionKey))
+            .map((item: { id: TabType; label: string; sublabel?: string; icon: React.ComponentType<{ className?: string }>; badge?: number; badgeColor?: string }) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -632,88 +683,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </nav>
 
-        {/* Quick Zalo OA Banner in Sidebar */}
-        {onOpenBatchZalo && (
-          <div className="p-2.5 mx-2.5 mb-2 rounded-lg bg-gradient-to-r from-blue-900/60 to-[#0068FF]/30 border border-blue-500/30 flex items-center justify-between">
-            <div className="min-w-0 pr-2">
-              <div className="text-[11px] font-bold text-sky-100 flex items-center gap-1 truncate">
-                <Zap className="w-3.5 h-3.5 text-amber-300 fill-amber-300 shrink-0" />
-                <span>Gửi Zalo OA Tự Động</span>
+        {/* Tài khoản đang đăng nhập (Zalo, Chấm công di động, Cloud đã chuyển vào trang Cài đặt) */}
+        {currentUserName && (
+          <div className="mx-2.5 mb-2 p-2.5 rounded-lg bg-white/5 border border-white/10 space-y-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <UserCircle2 className="w-5 h-5 text-sky-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">{currentUserName}</div>
+                {currentUserRoleLabel && <div className="text-[10px] text-slate-400 truncate">{currentUserRoleLabel}</div>}
               </div>
-              <p className="text-[10px] text-slate-300 truncate">Gửi phiếu lương tức thì</p>
             </div>
-            <button
-              onClick={onOpenBatchZalo}
-              className="px-2 py-1 bg-[#0068FF] hover:bg-blue-600 text-white rounded text-[11px] font-bold transition shadow-xs cursor-pointer shrink-0"
-            >
-              Gửi ngay
-            </button>
-          </div>
-        )}
-
-        {/* Nút Chấm Công Di Động */}
-        {onOpenMobileAttendance && (
-          <div className="p-2.5 mx-2.5 mb-2 rounded-lg bg-gradient-to-r from-emerald-900/60 to-teal-900/60 border border-emerald-500/40 flex items-center justify-between">
-            <div className="min-w-0 pr-2">
-              <div className="text-[11px] font-bold text-emerald-200 flex items-center gap-1.5 truncate">
-                <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Chấm Công Di Động</span>
-              </div>
-              <p className="text-[10px] text-emerald-200/70 truncate">Điện thoại thợ & tổ đội</p>
+            <div className="flex gap-1.5">
+              {onChangePassword && (
+                <button
+                  type="button"
+                  onClick={onChangePassword}
+                  className="flex-1 py-1 px-2 rounded text-[11px] font-semibold bg-white/10 hover:bg-white/15 text-slate-200 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <KeyRound className="w-3 h-3" />
+                  Đổi mật khẩu
+                </button>
+              )}
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="flex-1 py-1 px-2 rounded text-[11px] font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  Đăng xuất
+                </button>
+              )}
             </div>
-            <button
-              onClick={onOpenMobileAttendance}
-              className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold transition shadow-xs cursor-pointer shrink-0"
-            >
-              Mở app
-            </button>
-          </div>
-        )}
-
-        {/* Supabase Cloud Connection & Manual Save Box */}
-        {(onOpenSupabaseModal || onSaveData) && (
-          <div className="mx-2.5 mb-2 p-2.5 rounded-lg bg-gradient-to-br from-[#062035] to-[#0a2e4a] border border-emerald-500/40 shadow-xs space-y-1.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
-                <Database className="w-3.5 h-3.5 text-emerald-400" />
-                <span>LƯU DATA & CLOUD</span>
-              </div>
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  cloudSyncStatus === 'syncing'
-                    ? 'bg-amber-300 animate-pulse'
-                    : hasUnsavedChanges
-                    ? 'bg-amber-400 animate-ping'
-                    : cloudSyncStatus === 'error'
-                    ? 'bg-rose-400 animate-ping'
-                    : sbConfigured
-                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                    : 'bg-sky-400'
-                }`}
-              />
-            </div>
-            <p className="text-[10px] text-slate-300 leading-tight">
-              {cloudSyncStatus === 'syncing'
-                ? 'Đang lưu Data...'
-                : cloudSyncStatus === 'error' && hasUnsavedChanges
-                ? 'Chưa lưu được lên Cloud • app tự thử lại'
-                : hasUnsavedChanges
-                ? 'Đang tự lưu thay đổi mới...'
-                : 'Tự động lưu • nhập xong là lưu, không cần bấm nút'}
-            </p>
-            {onSaveData && (
-              <AutoSaveBadge dark className="w-full justify-center" hasUnsavedChanges={hasUnsavedChanges} cloudSyncStatus={cloudSyncStatus} />
-            )}
-            {onOpenSupabaseModal && (
-              <button
-                type="button"
-                onClick={onOpenSupabaseModal}
-                className="w-full py-1 px-2 rounded text-[11px] font-semibold transition flex items-center justify-center gap-1.5 bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
-              >
-                <Cloud className="w-3 h-3 text-emerald-300" />
-                <span>{sbConfigured ? 'Quản lý Supabase Cloud' : 'Cấu hình kết nối Cloud'}</span>
-              </button>
-            )}
           </div>
         )}
 

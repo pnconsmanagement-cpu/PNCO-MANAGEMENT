@@ -838,7 +838,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                             })
                           ) : (
                             <span className="text-[10px] text-slate-500 italic self-center max-w-md">
-                              Chưa cài lưu file vào Google Drive: vào mục 0.4 Cài Đặt Lưu Hồ Sơ để dán link thư mục. Tạm thời dán link Drive ở ô trên.
+                              Chưa cài lưu file vào Google Drive: vào trang Cài đặt → mục "Lưu hồ sơ nhân sự trên Google Drive" để dán link thư mục. Tạm thời dán link Drive ở ô trên.
                             </span>
                           ))}
                       </div>
@@ -977,7 +977,7 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
   const setOpenPersonKey = (key: string | null, opts?: { addType?: HrDocType; renewDocId?: string }) =>
     setOpened(key ? { key, ...opts } : null);
   const [drive, setDrive] = useState<DriveStatus>({ enabled: false, hasFolder: false, reachable: false });
-  // Link thư mục Drive đặt ở mục 0.4 (bảng hr_settings)
+  // Link thư mục Drive đặt ở trang Cài đặt (bảng hr_settings)
   const [driveFolder, setDriveFolder] = useState('');
   const reloadDriveFolder = async () => setDriveFolder((await loadHrDriveFolder()).value);
   useEffect(() => {
