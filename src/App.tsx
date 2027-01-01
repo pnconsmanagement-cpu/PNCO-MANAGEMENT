@@ -1372,6 +1372,8 @@ export default function App() {
   const lastWriteCompletedAtRef = useRef<number>(0);
   const lastLocalEditAtRef = useRef<number>(0);
   const singleWorkerSyncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // Người đang được tự lưu lên Cloud; 'AGAIN' = có sửa thêm trong lúc đó, lưu xong thì lưu tiếp đúng 1 lần
+  const singleWorkerSyncInFlightRef = useRef<Map<string, 'RUNNING' | 'AGAIN'>>(new Map());
   const realtimeDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Danh sách ID tổ đội / dự án / phiếu ứng mà máy này đã thấy trên Cloud ở lần đồng bộ gần nhất.
@@ -3003,8 +3005,7 @@ export default function App() {
     if (singleWorkerSyncTimersRef.current[timerKey]) {
       clearTimeout(singleWorkerSyncTimersRef.current[timerKey]);
     }
-    singleWorkerSyncTimersRef.current[timerKey] = setTimeout(async () => {
-      delete singleWorkerSyncTimersRef.current[timerKey];
+    const runAutoSave = async () => {
       if (!isSupabaseConfigured()) return;
 
       const curPeriod = periodCodeRef.current;
@@ -3114,6 +3115,24 @@ export default function App() {
         } catch {
           endSyncTask('error');
         }
+      }
+    };
+
+    singleWorkerSyncTimersRef.current[timerKey] = setTimeout(async () => {
+      delete singleWorkerSyncTimersRef.current[timerKey];
+      const inFlight = singleWorkerSyncInFlightRef.current;
+      // Mạng chậm: chấm 10 ngày không xếp hàng 10 lượt lưu (nút "Lưu Data" phải chờ hết hàng), chỉ lưu tiếp 1 lượt với bản mới nhất
+      if (inFlight.has(timerKey)) {
+        inFlight.set(timerKey, 'AGAIN');
+        return;
+      }
+      inFlight.set(timerKey, 'RUNNING');
+      try {
+        await runAutoSave();
+      } finally {
+        const editedMeanwhile = inFlight.get(timerKey) === 'AGAIN';
+        inFlight.delete(timerKey);
+        if (editedMeanwhile) scheduleSingleWorkerAutoSave(kind, workerKey);
       }
     }, 650);
   };
@@ -4086,6 +4105,8 @@ export default function App() {
     return lastOk;
   };
 
+  const isMobileAttendanceViewRef = useRef(isMobileAttendanceView);
+  isMobileAttendanceViewRef.current = isMobileAttendanceView;
   const handleManualForceSyncRef = useRef(handleManualForceSync);
   handleManualForceSyncRef.current = handleManualForceSync;
 
@@ -4099,7 +4120,10 @@ export default function App() {
     const timer = setInterval(() => {
       if (!hasUnsavedChangesRef.current) return;
       if (manualSyncInFlightRef.current || autoSaveRunningRef.current) return;
+      // Điện thoại của thợ: chỉ lưu đúng thợ đó (tự lưu 1 người / nút Lưu Data), không chạy lượt lưu cả công ty
+      if (isMobileAttendanceViewRef.current && sessionStorage.getItem('pncons_is_admin_preview') !== 'true') return;
       if (Object.keys(singleWorkerSyncTimersRef.current).length > 0) return; // tự lưu 1 người đang chờ chạy
+      if (singleWorkerSyncInFlightRef.current.size > 0) return; // tự lưu 1 người đang chạy
       const now = Date.now();
       if (now - lastLocalEditAtRef.current < AUTO_SAVE_IDLE_MS) return;
       if (now < autoSaveRetryAtRef.current) return;
