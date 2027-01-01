@@ -403,7 +403,26 @@ EXCEPTION WHEN OTHERS THEN
 END
 $$;
 
-CREATE OR REPLACE VIEW public.hr_v_expiring_items WITH (security_invoker = true) AS
+-- Bảng employees trên từng máy chủ có thể thiếu vài cột (contract_type, contract_number...),
+-- nên view được dựng theo các cột thực sự có: cột nào thiếu thì để trống, không báo lỗi.
+DROP VIEW IF EXISTS public.hr_v_expiring_items;
+
+DO $$
+DECLARE
+  has_cols text[];
+  doc_part text;
+  contract_part text := '';
+  col_type text;
+  col_number text;
+  col_code text;
+  col_name text;
+  status_filter text;
+BEGIN
+  SELECT COALESCE(array_agg(column_name::text), ARRAY[]::text[]) INTO has_cols
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'employees';
+
+  doc_part := $q$
 SELECT
   'DOC'::text AS source,
   d.id AS item_id,
@@ -418,23 +437,38 @@ SELECT
   (d.expiry_date - CURRENT_DATE) AS days_left
 FROM public.hr_documents d
 JOIN public.hr_document_types t ON t.code = d.doc_type
-WHERE NOT d.is_deleted AND d.replaced_by IS NULL AND d.expiry_date IS NOT NULL
+WHERE NOT d.is_deleted AND d.replaced_by IS NULL AND d.expiry_date IS NOT NULL$q$;
+
+  -- Chỉ thêm phần HĐLĐ từ bảng employees khi bảng có id và contract_end_date
+  IF 'id' = ANY(has_cols) AND 'contract_end_date' = ANY(has_cols) THEN
+    col_type   := CASE WHEN 'contract_type'   = ANY(has_cols) THEN $c$COALESCE(NULLIF(e.contract_type::text, ''), 'Hợp đồng lao động')$c$ ELSE $c$'Hợp đồng lao động'::text$c$ END;
+    col_number := CASE WHEN 'contract_number' = ANY(has_cols) THEN 'e.contract_number::text' ELSE 'NULL::text' END;
+    col_code   := CASE WHEN 'code'            = ANY(has_cols) THEN 'e.code::text' ELSE 'NULL::text' END;
+    col_name   := CASE WHEN 'name'            = ANY(has_cols) THEN 'e.name::text' ELSE 'NULL::text' END;
+    status_filter := CASE WHEN 'status' = ANY(has_cols) THEN $c$COALESCE(e.status::text, 'ACTIVE') <> 'RESIGNED' AND $c$ ELSE '' END;
+
+    contract_part := format($q$
 UNION ALL
 SELECT
   'CONTRACT'::text,
-  e.id,
+  e.id::text,
   'PERMANENT'::text,
-  e.id,
-  e.code,
-  e.name,
+  e.id::text,
+  %s,
+  %s,
   'HDLD'::text,
-  COALESCE(NULLIF(e.contract_type, ''), 'Hợp đồng lao động'),
-  e.contract_number,
-  public.hr_parse_vn_date(e.contract_end_date),
-  (public.hr_parse_vn_date(e.contract_end_date) - CURRENT_DATE)
+  %s,
+  %s,
+  public.hr_parse_vn_date(e.contract_end_date::text),
+  (public.hr_parse_vn_date(e.contract_end_date::text) - CURRENT_DATE)
 FROM public.employees e
-WHERE COALESCE(e.status, 'ACTIVE') <> 'RESIGNED'
-  AND public.hr_parse_vn_date(e.contract_end_date) IS NOT NULL;
+WHERE %spublic.hr_parse_vn_date(e.contract_end_date::text) IS NOT NULL$q$,
+      col_code, col_name, col_type, col_number, status_filter);
+  END IF;
+
+  EXECUTE 'CREATE VIEW public.hr_v_expiring_items WITH (security_invoker = true) AS ' || doc_part || contract_part;
+END
+$$;
 
 -- ---------------------------------------------------------------------
 -- 8. QUYỀN TRUY CẬP (giống các bảng khác của app: app dùng anon key)
