@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Users, HardHat, Building, CalendarCheck, Calendar, Table2, CreditCard, CheckCircle2, Save, X } from 'lucide-react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
+import { HrManagementTab, HrSubTab } from './components/HrManagementTab';
 import { MetricCards } from './components/MetricCards';
 import { TabType, NavigationTabs } from './components/NavigationTabs';
 import { DepartmentSummaryTab } from './components/DepartmentSummaryTab';
@@ -912,6 +913,7 @@ export default function App() {
   const [employeeSubTab, setEmployeeSubTab] = useState<'PERMANENT' | 'SEASONAL' | 'TEAM'>('SEASONAL');
   const [permanentSubTab, setPermanentSubTab] = useState<SubViewType>('LIST');
   const [seasonalSubTab, setSeasonalSubTab] = useState<SubViewType>('LIST');
+  const [hrSubTab, setHrSubTab] = useState<HrSubTab>('RECORDS');
 
   const handleSelectTab = (tab: TabType) => {
     if (tab === 'EMPLOYEE_LIST') {
@@ -5688,6 +5690,8 @@ export default function App() {
           permanentSubTab={permanentSubTab}
           seasonalSubTab={seasonalSubTab}
           onSelectSubTab={handleSelectSubTab}
+          hrSubTab={hrSubTab}
+          onSelectHrSubTab={setHrSubTab}
           auditIssuesCount={auditCount}
           seasonalCount={syncedSeasonalWorkers.length}
           employeeCount={syncedEmployees.length}
@@ -5805,7 +5809,7 @@ export default function App() {
 
             {/* Metric Summary Cards — Đồng bộ 100% với Bản Chấm Công và Bản Lương
                 (Ẩn ở 2.1 Danh Sách Thời Vụ cho gọn: số liệu chấm công đã có ở 2.2 Bản Chấm Công) */}
-            {!(activeTab === 'SEASONAL_WORKERS' && seasonalSubTab === 'LIST') && (
+            {!(activeTab === 'SEASONAL_WORKERS' && seasonalSubTab === 'LIST') && activeTab !== 'HR_MANAGEMENT' && (
               <div className="no-print">
                 <MetricCards
                   employees={syncedEmployees}
@@ -5818,6 +5822,18 @@ export default function App() {
 
             {/* Tab Views */}
             <div className="flex-1">
+              {/* TAB 0: HỒ SƠ NHÂN SỰ (chính thức + thời vụ) */}
+              {activeTab === 'HR_MANAGEMENT' && (
+                <HrManagementTab
+                  employees={syncedEmployees}
+                  seasonalWorkers={syncedSeasonalWorkers}
+                  projects={projects}
+                  subTab={hrSubTab}
+                  onSelectSubTab={setHrSubTab}
+                  currentUsername=""
+                />
+              )}
+
               {/* TAB 1: BẢN NHÂN VIÊN CHÍNH THỨC (CÓ 4 SUB-TABS BÊN TRONG) */}
               {(activeTab === 'PERMANENT_EMPLOYEES' || activeTab === 'EMPLOYEE_LIST') && (
                 <div className="space-y-3">

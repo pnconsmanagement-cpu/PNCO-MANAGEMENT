@@ -99,3 +99,41 @@ Trong app: mở **Cấu hình Supabase Cloud** → mục **Sao lưu dữ liệu 
 Chạy file `supabase_cycle_guard.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao).
 Sau đó chu kỳ lương (Lương 1 Tuần / 2 Tuần / Tháng / Tổ Đội) chỉ đổi khi có người chủ động chọn chu kỳ mới trên app.
 Máy chưa tải lại bản app mới mà lưu chấm công, đơn giá hay tạm ứng sẽ không còn ghi đè chu kỳ cũ lên Cloud.
+
+---
+
+## PHẦN BỔ SUNG: 0. HỒ SƠ NHÂN SỰ (CCCD, HĐLĐ, THẺ AN TOÀN, CHỨNG CHỈ)
+
+Nhân viên chính thức (sheet 1) và thời vụ (sheet 2) tự có tên ở sheet **0. Hồ Sơ Nhân Sự**. Mỗi người có các giấy tờ:
+CCCD (mặt trước + mặt sau), Hợp đồng lao động, Giấy khám sức khỏe, Thẻ an toàn hàn cắt, Thẻ an toàn làm việc trên cao,
+Chứng chỉ vận hành xe nâng, Bảo hiểm 24/7, Chứng chỉ nghề khác, Giấy tờ khác.
+Giấy tờ hết hạn hiện **màu đỏ**; người còn làm việc có nút **Gia hạn** (nhập giấy tờ mới, bản cũ giữ trong Lịch sử gia hạn).
+
+### Bước 1: Tạo bảng trên Supabase
+Chạy file `supabase_hr_records.sql` **một lần** trong Supabase → SQL Editor → Run (chạy lại nhiều lần cũng không sao, không xóa dữ liệu).
+Chưa chạy thì sheet 0 chỉ xem được, chưa sửa được (app sẽ nhắc).
+
+### Bước 2: Lưu ảnh vào Google Drive
+Ảnh CCCD và hồ sơ **chỉ nằm trên Google Drive**, Supabase chỉ giữ link. Mỗi nhân viên có thư mục riêng:
+`Quản Lý Nhân Sự / PNC0001 - Nguyễn Văn A / CCCD - Mat truoc - PNC0001 - Nguyen Van A.jpg`
+
+1. Trên Google Drive (tài khoản công ty), tạo thư mục **Quản Lý Nhân Sự**. Copy link thư mục (dạng `drive.google.com/drive/folders/...`).
+2. Script Google: **dùng chung script đã cài cho app Mua Hàng** (cùng URL, cùng chuỗi bí mật). Tài khoản cài script phải có quyền sửa thư mục ở bước 1.
+   Chưa cài script nào: làm theo hướng dẫn cài script của app Mua Hàng với file `google-drive/Code.gs` trong repo này.
+3. Vercel → project này → **Settings → Environment Variables**, thêm 3 biến (tick Production, Preview, Development):
+
+| Biến | Giá trị |
+|---|---|
+| `GOOGLE_DRIVE_SCRIPT_URL` | URL script Google (giống app Mua Hàng) |
+| `GOOGLE_DRIVE_SCRIPT_SECRET` | Chuỗi bí mật (giống app Mua Hàng) |
+| `GOOGLE_DRIVE_HR_FOLDER` | Link thư mục Quản Lý Nhân Sự ở bước 1 |
+
+4. **Deployments → … → Redeploy** bản Production để app nhận biến mới.
+
+Xem ảnh: app mở ảnh bằng trang xem của Google Drive, nên người xem phải đăng nhập Google bằng tài khoản **được chia sẻ** thư mục Quản Lý Nhân Sự.
+Chỉ chia sẻ thư mục cho người làm nhân sự, **không** để "Bất kỳ ai có đường liên kết" vì có ảnh CCCD.
+
+Lưu ý:
+- Ảnh chụp điện thoại được tự thu nhỏ trước khi gửi. Mỗi file tối đa 3 MB; file PDF lớn hơn thì tải thẳng lên thư mục Drive của nhân viên rồi dán link vào ô link.
+- Bấm ✕ gỡ ảnh trong app chỉ gỡ khỏi hồ sơ, file trên Drive vẫn còn.
+- Bảng trên Supabase: `hr_document_types` (danh mục, thêm dòng = thêm loại giấy tờ), `hr_person_profiles`, `hr_documents` (mỗi giấy tờ 1 dòng, gia hạn thì bản cũ có `replaced_by`), `hr_document_files` (link Drive), `hr_project_requirements`, hàm `hr_save_person` (lưu 1 người trong 1 giao dịch, chặn 2 máy ghi đè), view `hr_v_expiring_items` (xem nhanh giấy tờ sắp hết hạn).

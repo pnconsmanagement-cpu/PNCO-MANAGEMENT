@@ -1,0 +1,142 @@
+/**
+ * Lưu ảnh CCCD / giấy tờ nhân sự vào Google Drive (Vercel Function /api/hr-drive; server.ts dùng lại khi chạy trên máy).
+ * Để hết trong 1 file: Vercel chạy file .ts dạng ESM, import file khác không có đuôi sẽ lỗi.
+ *
+ * Trình duyệt gửi file (đã nén) lên đây, máy chủ ký "vé" HMAC rồi chuyển file cho script Google (Apps Script)
+ * của công ty. Script lưu vào: <thư mục Quản Lý Nhân Sự> / "<Mã NV> - <Họ tên>" / <file>.
+ * Supabase không chứa ảnh, chỉ giữ link Drive. Khóa bí mật chỉ nằm trên máy chủ (biến môi trường Vercel).
+ *
+ * Biến môi trường:
+ *   GOOGLE_DRIVE_SCRIPT_URL     URL ứng dụng web của script (có thể dùng chung script với app Mua Hàng)
+ *   GOOGLE_DRIVE_SCRIPT_SECRET  chuỗi bí mật giống trong script
+ *   GOOGLE_DRIVE_HR_FOLDER      link (hoặc ID) thư mục "Quản Lý Nhân Sự" trên Drive
+ */
+import { createHmac } from 'node:crypto';
+
+const MAX_BYTES = 3 * 1024 * 1024; // Vercel giới hạn ~4.5 MB / lần gửi; base64 làm file to thêm 1/3
+
+const env = () => ({
+  url: (process.env.GOOGLE_DRIVE_SCRIPT_URL || '').trim(),
+  secret: (process.env.GOOGLE_DRIVE_SCRIPT_SECRET || '').trim(),
+  folder: folderId(process.env.GOOGLE_DRIVE_HR_FOLDER || ''),
+});
+
+/** ID thư mục Drive từ link drive.google.com/drive/folders/<id> hoặc chính ID */
+export function folderId(v: string): string {
+  const t = v.trim();
+  const m = t.match(/\/folders\/([A-Za-z0-9_-]{10,})/) || t.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(t) ? t : '';
+}
+
+/** Bỏ ký tự không hợp lệ trong tên thư mục / file, giữ dấu tiếng Việt cho dễ đọc */
+const cleanName = (s: string, max = 120) =>
+  String(s || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+async function callScript(url: string, body: Record<string, unknown>): Promise<{ ok?: boolean; url?: string; id?: string; loi?: string }> {
+  let r: Response;
+  try {
+    r = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow',
+    });
+  } catch (e: any) {
+    return { ok: false, loi: `Không gọi được script Google: ${e?.message || e}` };
+  }
+  const text = await r.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    if (/accounts\.google\.com|ServiceLogin|signin/i.test(r.url + text)) {
+      return { ok: false, loi: 'Script Google đòi đăng nhập: khi Triển khai phải chọn "Bất kỳ ai" (Anyone), rồi triển khai lại.' };
+    }
+    if (/authoriz|cấp quyền|permission/i.test(text)) {
+      return { ok: false, loi: 'Script Google chưa được cấp quyền Drive: mở script, bấm Chạy (Run) hàm doGet 1 lần để cấp quyền.' };
+    }
+    return { ok: false, loi: `Script Google trả lỗi (HTTP ${r.status}). Kiểm tra lại URL script và cách triển khai.` };
+  }
+}
+
+/** Kiểm tra người này có thật trong danh sách nhân sự (khi máy chủ có biến Supabase), tránh bị tạo thư mục rác */
+async function personExists(type: string, id: string): Promise<boolean | null> {
+  const base = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const key = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  if (!base || !key) return null; // không có biến: bỏ qua bước này
+  const table = type === 'SEASONAL' ? 'seasonal_workers' : 'employees';
+  try {
+    const r = await fetch(`${base}/rest/v1/${table}?select=id&id=eq.${encodeURIComponent(id)}&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!r.ok) return null;
+    const rows = await r.json();
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return null;
+  }
+}
+
+export type HrDriveResponse = { status: number; body: Record<string, unknown> };
+
+/** GET: đã cài Drive chưa */
+export function hrDriveStatus(): HrDriveResponse {
+  const { url, secret, folder } = env();
+  return { status: 200, body: { enabled: Boolean(url && secret), hasFolder: Boolean(folder) } };
+}
+
+/** POST: nhận 1 file (base64) và lưu vào thư mục của nhân sự */
+export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
+  const { url, secret, folder } = env();
+  if (!url || !secret) return { status: 200, body: { ok: false, loi: 'Chưa cài script Google Drive (biến GOOGLE_DRIVE_SCRIPT_URL / SECRET trên Vercel).' } };
+  if (!folder) return { status: 200, body: { ok: false, loi: 'Chưa đặt thư mục Quản Lý Nhân Sự (biến GOOGLE_DRIVE_HR_FOLDER trên Vercel).' } };
+
+  const type = b?.personType === 'SEASONAL' ? 'SEASONAL' : b?.personType === 'PERMANENT' ? 'PERMANENT' : '';
+  const personId = String(b?.personId || '').trim();
+  const code = cleanName(b?.personCode || '', 40);
+  const name = cleanName(b?.personName || '', 80);
+  const data = typeof b?.data === 'string' ? b.data : '';
+  if (!type || !personId || !code || !data) return { status: 400, body: { ok: false, loi: 'Thiếu thông tin nhân sự hoặc file.' } };
+
+  const mime = String(b?.mime || 'application/octet-stream');
+  if (!/^(image\/(jpeg|png|webp|heic|heif)|application\/pdf)$/.test(mime)) {
+    return { status: 400, body: { ok: false, loi: 'Chỉ nhận ảnh (JPG, PNG, WEBP, HEIC) hoặc PDF.' } };
+  }
+  const bytes = Math.floor((data.length * 3) / 4);
+  if (bytes > MAX_BYTES) return { status: 413, body: { ok: false, loi: 'File lớn hơn 3 MB. Hãy tải thẳng lên thư mục Drive của nhân viên rồi dán link.' } };
+
+  const exists = await personExists(type, personId);
+  if (exists === false) return { status: 403, body: { ok: false, loi: 'Không tìm thấy nhân sự này trên Cloud.' } };
+
+  const subFolder = cleanName(`${code} - ${name}`, 120);
+  const fileName = cleanName(b?.fileName || 'file', 150);
+  const han = Date.now() + 10 * 60 * 1000;
+  const ve = createHmac('sha256', secret).update(`${folder}|${subFolder}|${han}`).digest('hex');
+  const kq = await callScript(url, { ve, han, thuMuc: folder, thuMucCon: subFolder, ten: fileName, mime, data });
+  if (!kq.ok || !kq.url) return { status: 200, body: { ok: false, loi: kq.loi || 'Script Google không trả link file.' } };
+  return { status: 200, body: { ok: true, fileId: kq.id || '', url: kq.url, folder: subFolder } };
+}
+
+export const config = { api: { bodyParser: { sizeLimit: '4.5mb' } } };
+
+export default async function handler(req: any, res: any) {
+  if (req.method === 'GET') {
+    const r = hrDriveStatus();
+    return res.status(r.status).json(r.body);
+  }
+  if (req.method !== 'POST') return res.status(405).json({ ok: false, loi: 'Method not allowed' });
+  let body = req.body;
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      body = {};
+    }
+  }
+  const r = await hrDriveUpload(body || {});
+  return res.status(r.status).json(r.body);
+}
