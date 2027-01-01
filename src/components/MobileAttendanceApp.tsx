@@ -1453,7 +1453,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 text-sm text-amber-900 font-bold flex items-center justify-between gap-3"
           >
             {isMissingCloudKey ? (
-              <span>Link này thiếu khóa kết nối nên không lưu được. Hãy xin Quản lý gửi lại link chấm công mới.</span>
+              <span>Link này thiếu khóa kết nối nên không lưu được. Hãy xin Quản lý tạo link mới từ app trên máy tính, không chuyển tiếp link cũ.</span>
             ) : isLoadingSlow ? (
               <>
                 <span>
