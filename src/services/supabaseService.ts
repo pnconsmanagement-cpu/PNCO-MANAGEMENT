@@ -670,6 +670,38 @@ const isAttendanceLink = (search: string, hash: string): boolean =>
   /[?&](view=chamcong|worker=)/i.test(search) || /^#chamcong/i.test(hash);
 
 /**
+ * Khóa kết nối gói gọn thành 1 chuỗi chữ-số (k=...) để nhúng vào link chấm công.
+ * Link cũ nhúng nguyên địa chỉ https://... trong link; trên điện thoại khóa không tới được trang nên thợ không lưu được.
+ */
+export const encodeLinkKey = (url: string, anonKey: string): string =>
+  btoa(`${url}|${anonKey}`).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** Tìm khóa kết nối trong 1 link hoặc 1 tin nhắn chứa link (dạng k=... mới hoặc sb_url=...&sb_key=... cũ). */
+export const readLinkKey = (text: string): { url: string; anonKey: string } | null => {
+  const variants = [text.replace(/&amp;/g, '&')];
+  try {
+    variants.push(decodeURIComponent(variants[0]));
+  } catch {}
+  for (const v of variants) {
+    for (const m of v.matchAll(/[?&#]k=([A-Za-z0-9_-]{20,})/g)) {
+      try {
+        const [url, anonKey] = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')).split('|');
+        if (/^https:\/\/[^\s|]+$/.test(url) && anonKey && anonKey.length >= 15) return { url, anonKey };
+      } catch {}
+    }
+    const oldUrl = v.match(/[?&#](?:sb_url|supabase_url)=([^&#\s]+)/);
+    const oldKey = v.match(/[?&#](?:sb_key|supabase_key)=([A-Za-z0-9._-]{15,})/);
+    if (oldUrl && oldKey) {
+      try {
+        const url = decodeURIComponent(oldUrl[1]).replace(/\/+$/, '');
+        if (url.startsWith('https://')) return { url, anonKey: oldKey[1] };
+      } catch {}
+    }
+  }
+  return null;
+};
+
+/**
  * Tự động phát hiện và áp dụng cấu hình Supabase từ URL hash (#sb_url=...&sb_key=...)
  * Giúp người dùng chia sẻ cấu hình giữa 2 máy tính hoặc 2 trình duyệt chỉ bằng 1 cú click!
  */
@@ -690,6 +722,13 @@ export const autoApplyUrlConfig = (): boolean => {
       const hashParams = new URLSearchParams(hash.replace(/^#/, ''));
       url = url || hashParams.get('sb_url') || hashParams.get('supabase_url') || '';
       key = key || hashParams.get('sb_key') || hashParams.get('supabase_key') || '';
+    }
+    if (!url || !key) {
+      const fromLink = readLinkKey(`${search}${hash}`);
+      if (fromLink) {
+        url = fromLink.url;
+        key = fromLink.anonKey;
+      }
     }
 
     if (url && key && url.startsWith('https://')) {
@@ -740,8 +779,7 @@ export const autoApplyUrlConfig = (): boolean => {
     if (isAttendanceLink(search, hash) && isSupabaseConfigured()) {
       const saved = getSupabaseConfig();
       const params = new URLSearchParams(search);
-      params.set('sb_url', saved.url);
-      params.set('sb_key', saved.anonKey);
+      params.set('k', encodeLinkKey(saved.url, saved.anonKey));
       window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}${hash}`);
     }
   } catch (e) {
