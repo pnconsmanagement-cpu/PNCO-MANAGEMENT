@@ -4640,14 +4640,20 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
       },
     ];
 
-    for (const runAttempt of attempts) {
-      const res = await runAttempt();
-      if (!res.error) {
-        workerWriteOk = true;
-        break;
+    // Ghi hồ sơ và ngày công CÙNG LÚC (2 bảng độc lập) để điện thoại mạng chậm đỡ phải chờ thêm 1 lượt
+    const writeWorkerRow = async () => {
+      for (const runAttempt of attempts) {
+        const res = await runAttempt();
+        if (!res.error) {
+          workerWriteOk = true;
+          break;
+        }
+        lastWorkerErr = res.error;
       }
-      lastWorkerErr = res.error;
-    }
+    };
+    const workerWritePromise = writeWorkerRow().catch((err) => {
+      lastWorkerErr = err;
+    });
 
     // 2. Đồng bộ chi tiết ngày công vào bảng attendance_records trên Supabase (tái sử dụng đúng ID cũ của công nhân này để UPDATE an toàn cho mọi tháng!)
     if (mergedWorker.monthlyAttendance && mergedWorker.payrollCycleType !== 'TEAM') {
@@ -4681,6 +4687,8 @@ const executeSyncSingleSeasonalWorkerToSupabase = async (
         await upsertAttendanceRecordsSafe(client, attBatch);
       }
     }
+
+    await workerWritePromise;
 
     if (!workerWriteOk) {
       const errMsg = lastWorkerErr?.message || 'Không thể ghi dữ liệu chấm công lên Supabase.';
