@@ -62,8 +62,6 @@ type MobileModalStatus = 'FULL' | 'HALF' | 'OT_ONLY' | 'ABSENT' | 'LATE' | 'LEAV
 
 interface MobileAttendanceAppProps {
   workers: SeasonalWorker[];
-  /** Mã mà App còn đang giữ dữ liệu mẫu, chưa tải được người thật -> chưa cho chấm công */
-  pendingSampleCodes?: Set<string>;
   projects?: Project[];
   config: CompanyConfig;
   initialWorkerCode?: string;
@@ -127,7 +125,6 @@ function convertEmployeeToMobileWorker(
 
 export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   workers,
-  pendingSampleCodes,
   projects: propProjects,
   config,
   initialWorkerCode,
@@ -348,7 +345,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         fullName: parsedWorkerInfo.name || 'Nhân sự công trình',
         trade: parsedWorkerInfo.trade || 'Nhân viên kỹ thuật',
         skillLevel: 'Kỹ thuật',
-        project: parsedWorkerInfo.project || 'Công trình PNCONS',
+        project: parsedWorkerInfo.project || '',
         teamName: parsedWorkerInfo.team || 'Đội thi công',
         teamLeader: '',
         phone: '',
@@ -386,19 +383,32 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     [matchedWorker, availableProjects]
   );
 
-  // Chỉ cho chấm công khi đã có hồ sơ THẬT của người này (không phải thợ mẫu trong app hay tên tạm lấy từ link)
-  const isWorkerReady = Boolean(
-    currentWorker &&
-      !(currentWorker as any).__isUrlFallback &&
-      !pendingSampleCodes?.has(String(currentWorker.code))
-  );
+  // Chưa tải được hồ sơ thật, đang dùng tên tạm lấy từ link.
+  // Thợ thời vụ vẫn chấm & lưu được: khi lưu, Cloud giữ nguyên hồ sơ và chỉ nhận thêm các ngày vừa chấm.
+  // Nhân viên chính thức phải đợi có hồ sơ; link thiếu khóa Cloud thì không lưu được nên khóa và báo rõ.
+  const isProfileLoaded = Boolean(currentWorker && !(currentWorker as any).__isUrlFallback);
+  const isMissingCloudKey = !isProfileLoaded && !isSupabaseConfigured();
+  const isWorkerReady =
+    isProfileLoaded ||
+    Boolean(
+      currentWorker &&
+        parsedWorkerInfo.code &&
+        !isMissingCloudKey &&
+        !/^(PNC0\d+|PERM_)/i.test(parsedWorkerInfo.code)
+    );
+  const syncLatestRef = useRef<() => void>(() => {});
   const [isLoadingSlow, setIsLoadingSlow] = useState(false);
   useEffect(() => {
     setIsLoadingSlow(false);
-    if (isWorkerReady) return;
+    if (isProfileLoaded) return;
     const timer = setTimeout(() => setIsLoadingSlow(true), 20000);
-    return () => clearTimeout(timer);
-  }, [isWorkerReady]);
+    // Mạng chập chờn: tự tải lại tới khi được, thợ không phải bấm gì
+    const retry = setInterval(() => syncLatestRef.current(), 10000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(retry);
+    };
+  }, [isProfileLoaded]);
 
   const lastLocalEditAtRef = useRef<number>(0);
   const [cloudCompanyConfig, setCloudCompanyConfig] = useState<CompanyConfig | null>(null);
@@ -559,45 +569,34 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
       // 1. Ưu tiên tải trực tiếp từ Supabase Cloud (hỗ trợ cả Nhân viên chính thức & Công nhân thời vụ)
       if (isSupabaseConfigured()) {
+        // Dự án & thông tin công ty tải riêng, không bắt hồ sơ của thợ phải đợi
+        loadProjectsFromSupabase()
+          .then((projs) => {
+            if (!projs || projs.length === 0) return;
+            setCloudProjects(projs);
+            try {
+              localStorage.setItem('payroll_projects', JSON.stringify(projs));
+            } catch {}
+          })
+          .catch(() => {});
+        loadCompanyConfigFromSupabase()
+          .then((cloudCfg) => {
+            if (cloudCfg && cloudCfg.name) setCloudCompanyConfig(cloudCfg);
+          })
+          .catch(() => {});
         try {
           if (looksPermanent) {
-            const [cloudEmps, projs, cloudCfg] = await Promise.all([
-              loadEmployeesFromSupabase(activePeriodCode),
-              loadProjectsFromSupabase(),
-              loadCompanyConfigFromSupabase(),
-            ]);
-            if (cloudCfg && cloudCfg.name) {
-              setCloudCompanyConfig(cloudCfg);
-            }
-            if (projs && projs.length > 0) {
-              setCloudProjects(projs);
-              try {
-                localStorage.setItem('payroll_projects', JSON.stringify(projs));
-              } catch {}
-            }
+            const cloudEmps = await loadEmployeesFromSupabase(activePeriodCode, undefined, targetCode);
             loadedWorker = findMatchingWorkerFromSources(targetCode, null, cloudEmps);
             if (!loadedWorker) {
-              const cloudSea = await loadSeasonalWorkersFromSupabase(activePeriodCode);
+              const cloudSea = await loadSeasonalWorkersFromSupabase(activePeriodCode, undefined, targetCode);
               loadedWorker = findMatchingWorkerFromSources(targetCode, cloudSea, null);
             }
           } else {
-            const [cloudSea, projs, cloudCfg] = await Promise.all([
-              loadSeasonalWorkersFromSupabase(activePeriodCode),
-              loadProjectsFromSupabase(),
-              loadCompanyConfigFromSupabase(),
-            ]);
-            if (cloudCfg && cloudCfg.name) {
-              setCloudCompanyConfig(cloudCfg);
-            }
-            if (projs && projs.length > 0) {
-              setCloudProjects(projs);
-              try {
-                localStorage.setItem('payroll_projects', JSON.stringify(projs));
-              } catch {}
-            }
+            const cloudSea = await loadSeasonalWorkersFromSupabase(activePeriodCode, undefined, targetCode);
             loadedWorker = findMatchingWorkerFromSources(targetCode, cloudSea, null);
             if (!loadedWorker) {
-              const cloudEmps = await loadEmployeesFromSupabase(activePeriodCode);
+              const cloudEmps = await loadEmployeesFromSupabase(activePeriodCode, undefined, targetCode);
               loadedWorker = findMatchingWorkerFromSources(targetCode, null, cloudEmps);
             }
           }
@@ -669,6 +668,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       }
     } catch {}
   };
+
+  syncLatestRef.current = syncLatestAttendance;
 
   useEffect(() => {
     autoApplyUrlConfig();
@@ -1446,15 +1447,19 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
           )}
         </div>
 
-        {!isWorkerReady && (
+        {!isProfileLoaded && (
           <div
             role="status"
             className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 text-sm text-amber-900 font-bold flex items-center justify-between gap-3"
           >
-            {isLoadingSlow ? (
+            {isMissingCloudKey ? (
+              <span>Link này thiếu khóa kết nối nên không lưu được. Hãy xin Quản lý gửi lại link chấm công mới.</span>
+            ) : isLoadingSlow ? (
               <>
                 <span>
-                  Chưa tải được dữ liệu. Hãy kiểm tra mạng rồi tải lại; nếu vẫn vậy, xin Quản lý gửi lại link.
+                  {isWorkerReady
+                    ? 'Mạng chậm, chưa hiện được các ngày đã chấm trước đây (không bị mất). Bạn vẫn chấm công và Lưu Data được.'
+                    : 'Chưa tải được dữ liệu. Hãy kiểm tra mạng rồi tải lại.'}
                 </span>
                 <button
                   type="button"
@@ -1465,7 +1470,11 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 </button>
               </>
             ) : (
-              <span>Đang tải dữ liệu… Vui lòng đợi rồi hãy chấm công.</span>
+              <span>
+                {isWorkerReady
+                  ? 'Đang tải các ngày đã chấm… Bạn vẫn chấm công được.'
+                  : 'Đang tải dữ liệu… Vui lòng đợi rồi hãy chấm công.'}
+              </span>
             )}
           </div>
         )}
