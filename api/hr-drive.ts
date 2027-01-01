@@ -41,6 +41,29 @@ const cleanName = (s: string, max = 120) =>
     .trim()
     .slice(0, max);
 
+/**
+ * Script Google ký lại chuỗi "thư mục|thư mục con|hạn" bằng Utilities.computeHmacSha256Signature(chuỗi, khóa)
+ * KHÔNG ghi bảng mã: chữ có dấu (tên thư mục "2. TRẦN ANH MINH") có thể bị Google đổi thành "?" trước khi ký,
+ * nên chữ ký khác với bản ký UTF-8 ở đây ("Vé không hợp lệ"). App Mua Hàng không gặp vì số đơn không có dấu.
+ * Cách xử lý không cần sửa script: thử lần lượt các cách mã hóa, nhớ cách nào script chấp nhận.
+ */
+type SignMode = 'utf8' | 'ascii' | 'latin1';
+const SIGN_MODES: SignMode[] = ['utf8', 'ascii', 'latin1'];
+let preferredSignMode: SignMode | null = null;
+
+function signBytes(text: string, mode: SignMode): Buffer {
+  if (mode === 'utf8') return Buffer.from(text, 'utf8');
+  const limit = mode === 'ascii' ? 0x80 : 0x100;
+  // như Java String.getBytes(charset): ký tự không có trong bảng mã -> '?'
+  return Buffer.from(Array.from(text, (ch) => (ch.codePointAt(0)! < limit ? ch.codePointAt(0)! : 0x3f)));
+}
+
+export function signTicket(secret: string, text: string, mode: SignMode = 'utf8'): string {
+  return createHmac('sha256', secret).update(signBytes(text, mode)).digest('hex');
+}
+
+const isBadTicket = (loi?: string) => /vé không hợp lệ|ve khong hop le|invalid/i.test(String(loi || ''));
+
 async function callScript(url: string, body: Record<string, unknown>): Promise<{ ok?: boolean; url?: string; id?: string; loi?: string }> {
   let r: Response;
   try {
@@ -159,8 +182,28 @@ export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
   const subFolder = personFolderName(type, code, name);
   const fileName = cleanName(b?.fileName || 'file', 150);
   const han = Date.now() + 10 * 60 * 1000;
-  const ve = createHmac('sha256', secret).update(`${folder}|${subFolder}|${han}`).digest('hex');
-  const kq = await callScript(url, { ve, han, thuMuc: folder, thuMucCon: subFolder, ten: fileName, mime, data });
+  const signed = `${folder}|${subFolder}|${han}`;
+  // Tên thư mục chỉ có chữ không dấu thì mọi cách mã hóa cho cùng 1 chữ ký: gửi 1 lần là đủ
+  const modes = /^[\x00-\x7f]*$/.test(signed)
+    ? (['utf8'] as SignMode[])
+    : [...(preferredSignMode ? [preferredSignMode] : []), ...SIGN_MODES.filter((m) => m !== preferredSignMode)];
+  let kq: Awaited<ReturnType<typeof callScript>> = {};
+  for (const mode of modes) {
+    kq = await callScript(url, { ve: signTicket(secret, signed, mode), han, thuMuc: folder, thuMucCon: subFolder, ten: fileName, mime, data });
+    if (!isBadTicket(kq.loi)) {
+      if (kq.ok && modes.length > 1) preferredSignMode = mode;
+      break;
+    }
+  }
+  if (isBadTicket(kq.loi)) {
+    return {
+      status: 200,
+      body: {
+        ok: false,
+        loi: 'Script Google báo vé không hợp lệ: chuỗi bí mật GOOGLE_DRIVE_SCRIPT_SECRET trên Vercel khác KHOA_BI_MAT trong script (kiểm tra thừa dấu cách / xuống dòng, rồi Redeploy).',
+      },
+    };
+  }
   if (!kq.ok || !kq.url) return { status: 200, body: { ok: false, loi: kq.loi || 'Script Google không trả link file.' } };
   return { status: 200, body: { ok: true, fileId: kq.id || '', url: kq.url, folder: subFolder } };
 }
