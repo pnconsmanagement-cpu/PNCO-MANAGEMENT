@@ -3,13 +3,17 @@
  * Để hết trong 1 file: Vercel chạy file .ts dạng ESM, import file khác không có đuôi sẽ lỗi.
  *
  * Trình duyệt gửi file (đã nén) lên đây, máy chủ ký "vé" HMAC rồi chuyển file cho script Google (Apps Script)
- * của công ty. Script lưu vào: <thư mục Quản Lý Nhân Sự> / "<Mã NV> - <Họ tên>" / <file>.
+ * của công ty. Script lưu vào: <thư mục Hồ Sơ Nhân Sự> / "<STT>. <HỌ TÊN IN HOA>" / <file>
+ * (vd "1. TRẦN ANH MINH" cho PNC0001, "TV01. NGUYỄN VĂN A" cho thời vụ PNC-TV01).
  * Supabase không chứa ảnh, chỉ giữ link Drive. Khóa bí mật chỉ nằm trên máy chủ (biến môi trường Vercel).
  *
  * Biến môi trường:
  *   GOOGLE_DRIVE_SCRIPT_URL     URL ứng dụng web của script (có thể dùng chung script với app Mua Hàng)
  *   GOOGLE_DRIVE_SCRIPT_SECRET  chuỗi bí mật giống trong script
- *   GOOGLE_DRIVE_HR_FOLDER      link (hoặc ID) thư mục "Quản Lý Nhân Sự" trên Drive
+ *
+ * Link thư mục Hồ Sơ Nhân Sự: đặt ngay trong app (mục 0.4 Cài Đặt Lưu Hồ Sơ, bảng hr_settings).
+ * Nếu máy chủ có biến VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY thì đọc thẳng từ bảng đó (không tin link trình duyệt gửi).
+ *   GOOGLE_DRIVE_HR_FOLDER      (không bắt buộc) đặt link thư mục ở đây thì dùng link này, bỏ qua cài đặt trong app
  */
 import { createHmac } from 'node:crypto';
 
@@ -83,17 +87,57 @@ async function personExists(type: string, id: string): Promise<boolean | null> {
 
 export type HrDriveResponse = { status: number; body: Record<string, unknown> };
 
-/** GET: đã cài Drive chưa */
+const supabaseEnv = () => ({
+  base: (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''),
+  key: (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim(),
+});
+
+/** Link thư mục đặt trong app (bảng hr_settings). null = máy chủ không đọc được Supabase */
+async function folderFromSettings(): Promise<string | null> {
+  const { base, key } = supabaseEnv();
+  if (!base || !key) return null;
+  try {
+    const r = await fetch(`${base}/rest/v1/hr_settings?select=value&key=eq.drive_folder&limit=1`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+    });
+    if (!r.ok) return null;
+    const rows = await r.json();
+    return Array.isArray(rows) && rows[0] ? folderId(String(rows[0].value || '')) : '';
+  } catch {
+    return null;
+  }
+}
+
+/** Thư mục gốc: biến Vercel > cài đặt trong app đọc từ Supabase > link trình duyệt gửi kèm (máy chủ không có Supabase) */
+async function resolveFolder(fromClient: unknown): Promise<string> {
+  const { folder } = env();
+  if (folder) return folder;
+  const s = await folderFromSettings();
+  if (s !== null) return s || folderId(String(fromClient || ''));
+  return folderId(String(fromClient || ''));
+}
+
+/** "1. TRẦN ANH MINH" (PNC0001), "TV01. NGUYỄN VĂN A" (thời vụ PNC-TV01). Mã không có số thì dùng nguyên mã */
+export function personFolderName(type: string, code: string, name: string): string {
+  const c = cleanName(code, 40);
+  const n = cleanName(String(name || '').normalize('NFC').toLocaleUpperCase('vi-VN'), 80);
+  const m = c.match(/(\d+)\s*$/);
+  const stt = m ? (type === 'SEASONAL' ? `TV${m[1]}` : String(parseInt(m[1], 10))) : c;
+  return cleanName(n ? `${stt}. ${n}` : stt, 120);
+}
+
+/** GET: đã cài Drive chưa (fixedFolder = link thư mục đang khóa bằng biến Vercel) */
 export function hrDriveStatus(): HrDriveResponse {
   const { url, secret, folder } = env();
-  return { status: 200, body: { enabled: Boolean(url && secret), hasFolder: Boolean(folder) } };
+  return { status: 200, body: { enabled: Boolean(url && secret), hasFolder: Boolean(folder), fixedFolder: folder || '' } };
 }
 
 /** POST: nhận 1 file (base64) và lưu vào thư mục của nhân sự */
 export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
-  const { url, secret, folder } = env();
+  const { url, secret } = env();
   if (!url || !secret) return { status: 200, body: { ok: false, loi: 'Chưa cài script Google Drive (biến GOOGLE_DRIVE_SCRIPT_URL / SECRET trên Vercel).' } };
-  if (!folder) return { status: 200, body: { ok: false, loi: 'Chưa đặt thư mục Quản Lý Nhân Sự (biến GOOGLE_DRIVE_HR_FOLDER trên Vercel).' } };
+  const folder = await resolveFolder(b?.folder);
+  if (!folder) return { status: 200, body: { ok: false, loi: 'Chưa đặt link thư mục lưu hồ sơ: vào mục 0.4 Cài Đặt Lưu Hồ Sơ, dán link thư mục Google Drive rồi bấm Lưu cài đặt.' } };
 
   const type = b?.personType === 'SEASONAL' ? 'SEASONAL' : b?.personType === 'PERMANENT' ? 'PERMANENT' : '';
   const personId = String(b?.personId || '').trim();
@@ -112,7 +156,7 @@ export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
   const exists = await personExists(type, personId);
   if (exists === false) return { status: 403, body: { ok: false, loi: 'Không tìm thấy nhân sự này trên Cloud.' } };
 
-  const subFolder = cleanName(`${code} - ${name}`, 120);
+  const subFolder = personFolderName(type, code, name);
   const fileName = cleanName(b?.fileName || 'file', 150);
   const han = Date.now() + 10 * 60 * 1000;
   const ve = createHmac('sha256', secret).update(`${folder}|${subFolder}|${han}`).digest('hex');

@@ -20,6 +20,7 @@ import {
   ImageIcon,
   X,
   XCircle,
+  Settings,
 } from 'lucide-react';
 import { Employee, Project, SeasonalWorker } from '../types';
 import {
@@ -31,6 +32,9 @@ import {
   driveThumbUrl,
   getDriveStatus,
   DriveStatus,
+  driveFolderId,
+  hrDriveFolderSetting,
+  loadHrDriveFolder,
   prepareUpload,
   HrDocType,
   HrDocTypeDef,
@@ -53,8 +57,9 @@ import {
   validateProfile,
 } from '../services/hrRecordsService';
 import { searchIncludes } from '../utils/searchText';
+import { HR_SETTINGS_CHANGED_EVENT, HrDriveSettingsPanel } from './HrDriveSettingsPanel';
 
-export type HrSubTab = 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK';
+export type HrSubTab = 'RECORDS' | 'EXPIRY' | 'PROJECT_CHECK' | 'SETTINGS';
 
 // Danh mục loại giấy tờ đang dùng (tải từ bảng hr_document_types)
 const DocTypesContext = React.createContext<HrDocTypeDef[]>([]);
@@ -787,7 +792,7 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ person, canEdit, onClose, o
                             })
                           ) : (
                             <span className="text-[10px] text-slate-500 italic self-center max-w-md">
-                              Chưa cài lưu file vào Google Drive (xem hướng dẫn "Hồ sơ nhân sự" trong file HUONG_DAN). Tạm thời dán link Drive ở ô trên.
+                              Chưa cài lưu file vào Google Drive: vào mục 0.4 Cài Đặt Lưu Hồ Sơ để dán link thư mục. Tạm thời dán link Drive ở ô trên.
                             </span>
                           ))}
                       </div>
@@ -919,9 +924,22 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
   const setOpenPersonKey = (key: string | null, opts?: { addType?: HrDocType; renewDocId?: string }) =>
     setOpened(key ? { key, ...opts } : null);
   const [drive, setDrive] = useState<DriveStatus>({ enabled: false, hasFolder: false, reachable: false });
+  // Link thư mục Drive đặt ở mục 0.4 (bảng hr_settings)
+  const [driveFolder, setDriveFolder] = useState('');
+  const reloadDriveFolder = async () => setDriveFolder((await loadHrDriveFolder()).value);
   useEffect(() => {
     void getDriveStatus().then(setDrive);
+    void reloadDriveFolder();
+    const onCfgChanged = () => void reloadDriveFolder();
+    const onSettings = () => setDriveFolder(hrDriveFolderSetting());
+    window.addEventListener('pncons-supabase-config-changed', onCfgChanged);
+    window.addEventListener(HR_SETTINGS_CHANGED_EVENT, onSettings);
+    return () => {
+      window.removeEventListener('pncons-supabase-config-changed', onCfgChanged);
+      window.removeEventListener(HR_SETTINGS_CHANGED_EVENT, onSettings);
+    };
   }, []);
+  const hasDriveFolder = Boolean(drive.fixedFolder || driveFolderId(driveFolder));
 
   const reload = async () => {
     setLoading(true);
@@ -962,6 +980,7 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
     { id: 'RECORDS', label: '0.1 Hồ Sơ Nhân Sự', icon: FolderOpen },
     { id: 'EXPIRY', label: '0.2 Cảnh Báo Hết Hạn', icon: BellRing },
     { id: 'PROJECT_CHECK', label: '0.3 Kiểm Tra Vào Dự Án', icon: ClipboardCheck },
+    { id: 'SETTINGS', label: '0.4 Cài Đặt Lưu Hồ Sơ', icon: Settings },
   ];
 
   return (
@@ -1035,13 +1054,17 @@ export const HrManagementTab: React.FC<HrManagementTabProps> = ({
         />
       )}
 
+      {subTab === 'SETTINGS' && canViewSub('SETTINGS') && (
+        <HrDriveSettingsPanel currentUsername={currentUsername} samplePerson={people[0]} />
+      )}
+
       {openPerson && (
         <ProfileModal
           person={openPerson}
           key={`${opened?.key}-${opened?.addType || ''}-${opened?.renewDocId || ''}`}
           addType={opened?.addType}
           renewDocId={opened?.renewDocId}
-          canUpload={drive.enabled && drive.hasFolder}
+          canUpload={drive.enabled && hasDriveFolder}
           canEdit={writable && canViewSub('RECORDS')}
           onClose={() => setOpenPersonKey(null)}
           onSave={saveProfile}
