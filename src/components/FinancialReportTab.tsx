@@ -1901,34 +1901,36 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </td>
               </tr>
 
-              {/* Hàng 3: Tổ đội */}
-              <tr className="hover:bg-slate-50">
-                <td className="p-3 border-r border-slate-200 font-bold text-indigo-800 flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
-                  <span>3. Nhân viên tổ đội thi công (Khoán công trình)</span>
-                </td>
-                <td className="p-3 border-r border-slate-200 text-center font-semibold">
-                  {teamStats.count} người
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.baseTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.otTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.allowanceTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
-                  {formatVND(teamStats.totalIncome)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
-                  0 đ (Khoán tổ đội)
-                </td>
-                <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
-                  {formatVND(teamStats.netTotal)}
-                </td>
-              </tr>
+              {/* Hàng 3: Tổ đội — chỉ hiện khi kỳ đang xem có số liệu */}
+              {(teamStats.count > 0 || teamStats.totalIncome > 0) && (
+                <tr className="hover:bg-slate-50">
+                  <td className="p-3 border-r border-slate-200 font-bold text-indigo-800 flex items-center gap-2">
+                    <div className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+                    <span>3. Nhân viên tổ đội thi công (Khoán công trình)</span>
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-center font-semibold">
+                    {teamStats.count} người
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.baseTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.otTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.allowanceTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                    {formatVND(teamStats.totalIncome)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
+                    0 đ (Khoán tổ đội)
+                  </td>
+                  <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
+                    {formatVND(teamStats.netTotal)}
+                  </td>
+                </tr>
+              )}
 
               {/* Hàng Tổng Cộng */}
               <tr className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300">
