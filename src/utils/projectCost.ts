@@ -234,8 +234,9 @@ export function getProjectSharesForPeriod(
   );
 }
 
+/** Dùng cho cả thợ thời vụ (project = dự án ở hồ sơ) và nhân viên chính thức (project = bộ phận). */
 export function getProjectSharesForMonth(
-  worker: SeasonalWorker,
+  worker: Pick<SeasonalWorker, 'project' | 'monthlyAttendance'>,
   month: number,
   year: number,
   projects: Project[]
@@ -267,6 +268,7 @@ export interface LaborAmounts {
   totalIncome: number;
   deductions: number;
   netSalary: number;
+  companyInsurance?: number;
 }
 
 /**
@@ -289,6 +291,7 @@ export function splitLaborByProject<T extends LaborAmounts & { project: string }
   const income = allocateAmount(item.totalIncome, incomeWeights);
   const deductions = allocateAmount(item.deductions, incomeWeights);
   const net = allocateAmount(item.netSalary, incomeWeights);
+  const insurance = item.companyInsurance ? allocateAmount(item.companyInsurance, incomeWeights) : undefined;
   return shares.map((s, i) => ({
     ...item,
     project: s.project,
@@ -300,5 +303,6 @@ export function splitLaborByProject<T extends LaborAmounts & { project: string }
     totalIncome: income[i],
     deductions: deductions[i],
     netSalary: net[i],
+    ...(insurance ? { companyInsurance: insurance[i] } : {}),
   }));
 }
