@@ -126,7 +126,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
 
   // Trạng thái điều khiển Biểu đồ cột thống kê lương (Mục 3 cuối trang)
   const [chartViewMode, setChartViewMode] = useState<'OVERVIEW' | 'PERIOD_DETAIL' | 'PROJECTS'>('OVERVIEW');
-  const [chartMetric, setChartMetric] = useState<'NET' | 'GROSS'>('NET');
+  const [chartMetric, setChartMetric] = useState<'NET' | 'GROSS'>('GROSS');
   const [yearlyBarStyle, setYearlyBarStyle] = useState<'GROUPED' | 'STACKED'>('GROUPED');
   const [enabledChartSystems, setEnabledChartSystems] = useState<
     Record<'1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT', boolean>
@@ -654,7 +654,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
         .filter((it) => it.system === '1_WEEK' || it.system === '2_WEEKS' || it.system === '1_MONTH')
         .reduce((s, it) => s + it.totalIncome, 0);
       const teamCost = pItems.filter((it) => it.system === 'TEAM').reduce((s, it) => s + it.totalIncome, 0);
-      const actualCost = pItems.reduce((s, it) => s + it.totalIncome + it.companyInsurance, 0);
+      // Tổng thu nhập (chưa trừ tạm ứng, không gồm BHXH doanh nghiệp đóng) — cùng định nghĩa với bảng 5 hệ lương và biểu đồ
+      const actualCost = pItems.reduce((s, it) => s + it.totalIncome, 0);
       const budgetPercent =
         p.laborBudget > 0 ? Math.min(Math.round((actualCost / p.laborBudget) * 100), 100) : 0;
 
@@ -668,6 +669,41 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       };
     });
   }, [projects, allTimeItems]);
+
+  // Đối chiếu bảng dự án với tổng lương: khoản nào chưa thuộc dự án nào, và phần của riêng năm đang chọn
+  const projectReconciliation = useMemo(() => {
+    const sumIncome = (list: LaborItem[]) => list.reduce((s, it) => s + it.totalIncome, 0);
+    const groups = new Map<string, { label: string; detail: string; workers: Set<string>; cost: number }>();
+    allTimeItems.forEach((it) => {
+      if (it.totalIncome === 0 || findProjectByName(it.project, projects)) return;
+      const isPermanent = it.system === 'PERMANENT';
+      const rawName = (it.project || '').trim();
+      const key = isPermanent ? 'PERMANENT' : `${it.system === 'TEAM' ? 'TEAM' : 'SEASONAL'}:${rawName.toLowerCase()}`;
+      const group = groups.get(key) || {
+        label: isPermanent ? 'Nhân viên chính thức' : it.system === 'TEAM' ? 'Tổ đội' : 'Thợ thời vụ',
+        detail: isPermanent
+          ? 'Hồ sơ ghi theo bộ phận, không ghi dự án'
+          : rawName
+          ? `Ghi dự án "${rawName}", không có trong Danh Sách Dự Án`
+          : 'Chưa ghi dự án',
+        workers: new Set<string>(),
+        cost: 0,
+      };
+      group.workers.add(it.workerKey);
+      group.cost += it.totalIncome;
+      groups.set(key, group);
+    });
+    const total = sumIncome(allTimeItems);
+    const selectedYearTotal = sumIncome(itemsByMonth.flat());
+    return {
+      unassigned: Array.from(groups.entries())
+        .map(([key, g]) => ({ key, label: g.label, detail: g.detail, workerCount: g.workers.size, cost: g.cost }))
+        .sort((a, b) => b.cost - a.cost),
+      total,
+      selectedYearTotal,
+      otherYearsTotal: total - selectedYearTotal,
+    };
+  }, [projects, allTimeItems, itemsByMonth]);
 
   // Xuất file Excel Báo Cáo Tài Chính (kèm Sheet Thống Kê Lương Tuần / 2 Tuần / Tháng)
   const handleExportExcel = async () => {
@@ -767,10 +803,30 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       'Trạng Thái': p.status === 'IN_PROGRESS' ? 'Đang thi công' : 'Hoàn thành',
     }));
 
+    const costRow = (name: string, cost: number) => ({
+      STT: '',
+      'Mã Dự Án': '',
+      'Tên Công Trình': name,
+      'Chủ Đầu Tư': '',
+      'Dự Toán Nhân Công (VNĐ)': '',
+      'Chi Phí Nhân Lực Thực Tế Lũy Kế (VNĐ)': cost,
+      'Tỷ Lệ Giải Ngân (%)': '',
+      'Ngân Sách Còn Lại (VNĐ)': '',
+      'Trạng Thái': '',
+    });
+    const projectSheetData = [
+      ...projectData,
+      ...projectReconciliation.unassigned.map((g) =>
+        costRow(`Chưa gắn dự án: ${g.label} (${g.detail})`, g.cost)
+      ),
+      costRow('TỔNG CỘNG TẤT CẢ CÁC NĂM', projectReconciliation.total),
+      costRow(`Trong đó năm ${selectedYear}`, projectReconciliation.selectedYearTotal),
+    ];
+
     const wb = XLSX.utils.book_new();
     const wsCycles = XLSX.utils.json_to_sheet(cycleSheetData);
     const wsSummary = XLSX.utils.json_to_sheet(summaryData);
-    const wsProjects = XLSX.utils.json_to_sheet(projectData);
+    const wsProjects = XLSX.utils.json_to_sheet(projectSheetData);
 
     XLSX.utils.book_append_sheet(wb, wsCycles, 'ThongKe_5_He_Luong');
     XLSX.utils.book_append_sheet(wb, wsSummary, 'TongHopChiPhiNhanSu');
@@ -3065,6 +3121,35 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   </tr>
                 );
               })}
+              {projectReconciliation.unassigned.map((g) => (
+                <tr key={g.key} className="bg-amber-50/50">
+                  <td className="p-3 border-r border-slate-200" />
+                  <td className="p-3 border-r border-slate-200 font-bold text-amber-800">Chưa gắn</td>
+                  <td className="p-3 border-r border-slate-200 font-bold text-slate-900" colSpan={3}>
+                    {g.label} ({g.workerCount} người)
+                    <div className="text-[10px] text-slate-500 font-normal">{g.detail}</div>
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-black text-amber-800">
+                    {formatVND(g.cost)}
+                  </td>
+                  <td className="p-3" colSpan={3} />
+                </tr>
+              ))}
+              <tr className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300">
+                <td className="p-3 border-r border-slate-300 uppercase" colSpan={5}>
+                  Tổng cộng
+                </td>
+                <td className="p-3 border-r border-slate-300 text-right font-mono font-black">
+                  {formatVND(projectReconciliation.total)}
+                </td>
+                <td className="p-3 text-[11px] font-medium text-slate-600" colSpan={3}>
+                  {projectReconciliation.otherYearsTotal !== 0
+                    ? `Năm ${selectedYear}: ${formatVND(projectReconciliation.selectedYearTotal)} · Năm khác: ${formatVND(
+                        projectReconciliation.otherYearsTotal
+                      )}`
+                    : `Toàn bộ thuộc năm ${selectedYear}`}
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
