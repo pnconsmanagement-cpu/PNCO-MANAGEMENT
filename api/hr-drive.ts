@@ -93,7 +93,7 @@ async function callScript(url: string, body: Record<string, unknown>): Promise<{
 /** Kiểm tra người này có thật trong danh sách nhân sự (khi máy chủ có biến Supabase), tránh bị tạo thư mục rác */
 async function personExists(type: string, id: string): Promise<boolean | null> {
   const base = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  const key = (process.env.SUPABASE_SECRET_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
   if (!base || !key) return null; // không có biến: bỏ qua bước này
   const table = type === 'SEASONAL' ? 'seasonal_workers' : 'employees';
   try {
@@ -112,7 +112,7 @@ export type HrDriveResponse = { status: number; body: Record<string, unknown> };
 
 const supabaseEnv = () => ({
   base: (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''),
-  key: (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim(),
+  key: (process.env.SUPABASE_SECRET_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim(),
 });
 
 /** Link thư mục đặt trong app (bảng hr_settings). null = máy chủ không đọc được Supabase */

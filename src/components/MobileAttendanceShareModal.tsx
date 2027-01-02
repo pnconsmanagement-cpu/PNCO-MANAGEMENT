@@ -26,6 +26,7 @@ import {
 } from '../utils/seasonalAttendanceHelper';
 import { isSupabaseConfigured } from '../services/supabaseService';
 import { saveAllToServer } from '../services/backendSyncService';
+import { WorkerAccessPanel } from './WorkerAccessPanel';
 
 interface MobileAttendanceShareModalProps {
   isOpen: boolean;
@@ -569,6 +570,8 @@ export const MobileAttendanceShareModal: React.FC<MobileAttendanceShareModalProp
                   </div>
                 </div>
               </div>
+
+              {shareMode === 'SPECIFIC' && activeWorker && <WorkerAccessPanel worker={activeWorker} copy={copyToClipboardSafe} />}
 
               <div className="text-[11px] text-slate-500 leading-normal bg-emerald-50/80 p-2.5 rounded-lg border border-emerald-200/80 text-emerald-950">
                 ✅ <strong>Link chuẩn Cloud Run:</strong> Khi mở trên điện thoại, đảm bảo trình duyệt (Safari/Chrome) đã đăng nhập tài khoản Google của bạn hoặc applet đã được bấm <strong>Share &gt; Public</strong> trên Google AI Studio.

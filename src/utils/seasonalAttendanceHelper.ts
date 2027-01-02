@@ -492,6 +492,8 @@ export function generateShareableAttendanceUrl(
     year?: number;
     includeConfig?: boolean;
     forceOrigin?: string;
+    /** Mã link riêng do máy chủ cấp: link không còn chứa khóa Supabase */
+    token?: string;
   }
 ): string {
   let baseUrl = options?.forceOrigin || getPublicBaseUrl();
@@ -514,6 +516,18 @@ export function generateShareableAttendanceUrl(
   const now = new Date();
   const targetMonth = options?.month ?? (now.getMonth() + 1);
   const targetYear = options?.year ?? now.getFullYear();
+
+  if (options?.token) {
+    // Đặt ở cả hai phần của link vì trình duyệt trong Zalo có thể cắt bớt một phần
+    const own = new URLSearchParams({ t: options.token });
+    if (workerObj?.fullName) own.set('name', workerObj.fullName);
+    // Link dùng lâu dài: luôn mở tháng hiện tại, trừ khi Quản lý đang xem tháng khác
+    if (targetMonth !== now.getMonth() + 1 || targetYear !== now.getFullYear()) {
+      own.set('m', String(targetMonth));
+      own.set('y', String(targetYear));
+    }
+    return `${baseUrl}/?view=chamcong&${own}#chamcong&t=${options.token}`;
+  }
 
   const params = new URLSearchParams();
   params.set('view', 'chamcong');

@@ -140,20 +140,25 @@ const expiryStatus = (doc: SafetyDoc): { text: string; style: string } => {
 };
 
 /** Hồ sơ an toàn chỉ xem: tên giấy tờ và hạn dùng, không có số giấy tờ và file gốc. */
-export const MobileSafetyTab: React.FC<{ workerCode: string; isPermanent: boolean }> = ({ workerCode, isPermanent }) => {
+export const MobileSafetyTab: React.FC<{
+  workerCode: string;
+  isPermanent: boolean;
+  /** Cách tải khi trang mở bằng link riêng (qua máy chủ) */
+  load?: () => Promise<SafetyDocsResult>;
+}> = ({ workerCode, isPermanent, load }) => {
   const [result, setResult] = useState<SafetyDocsResult | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setResult(null);
-    loadSafetyDocs(isPermanent ? 'PERMANENT' : 'SEASONAL', workerCode).then((res) => {
+    (load ? load() : loadSafetyDocs(isPermanent ? 'PERMANENT' : 'SEASONAL', workerCode)).then((res) => {
       if (!cancelled) setResult(res);
     });
     return () => {
       cancelled = true;
     };
-  }, [workerCode, isPermanent, attempt]);
+  }, [workerCode, isPermanent, load, attempt]);
 
   return (
     <main className="max-w-xl mx-auto w-full px-3 sm:px-6 py-5 space-y-4">

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { initialCompanyConfig, initialEmployees } from './src/data/mockPayrollData';
 import { initialSeasonalWorkers } from './src/data/mockSeasonalWorkers';
 import { hrDriveStatus, hrDriveUpload } from './api/hr-drive';
+import chamCongHandler from './api/cham-cong.js';
 import {
   sanitizeEmployeeMonthlyAttendance,
   isLegacy19MockEmployeeList,
@@ -215,6 +216,9 @@ function writeStorage(data: StoredData): void {
 }
 
 // ================= API ROUTES =================
+
+// Link chấm công riêng từng người và đăng nhập quản lý (giống /api/cham-cong trên Vercel)
+app.all('/api/cham-cong', (req, res) => void chamCongHandler(req, res));
 
 // Server info & base URL
 // Lưu ảnh giấy tờ nhân sự vào Google Drive (giống /api/hr-drive trên Vercel)

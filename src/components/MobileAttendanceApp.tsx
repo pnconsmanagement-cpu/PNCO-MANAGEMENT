@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { isDayLockedFor, usePeriodLocks } from '../utils/periodLocks';
+import { isDayLockedFor, setLockedDatesOf, usePeriodLocks } from '../utils/periodLocks';
 import {
   Calendar,
   Clock,
@@ -34,6 +34,7 @@ import {
 import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
 import { MobileOtherTab, MobileProfileTab, MobileSafetyTab, MobileTab, MobileTabBar } from './MobileAttendanceTabs';
+import type { WorkerApi, WorkerPageData } from '../services/chamCongApi';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
 import {
   findProjectByName,
@@ -67,6 +68,8 @@ interface MobileAttendanceAppProps {
   config: CompanyConfig;
   initialWorkerCode?: string;
   isAdminPreview?: boolean;
+  /** Có khi trang mở bằng link riêng từng người: chỉ đọc qua máy chủ, không dùng Supabase trực tiếp */
+  workerApi?: WorkerApi;
   onUpdateWorker: (worker: SeasonalWorker) => void;
   onSaveWorkerAttendance?: (
     worker: SeasonalWorker,
@@ -124,12 +127,19 @@ function convertEmployeeToMobileWorker(
   return w;
 }
 
+function toMobileWorker({ isPermanent, ...w }: WorkerPageData['worker']): SeasonalWorker {
+  const worker = { paymentMethod: 'BANK', dailyRate: 0, hasTaxCommitment: true, status: 'ACTIVE', ...w } as SeasonalWorker;
+  if (isPermanent) (worker as any).__isPermanentEmployee = true;
+  return worker;
+}
+
 export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   workers,
   projects: propProjects,
   config,
   initialWorkerCode,
   isAdminPreview = false,
+  workerApi,
   onUpdateWorker,
   onSaveWorkerAttendance,
   onSaveData,
@@ -298,8 +308,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         }
       } catch {}
     }
-    return isSupabaseConfigured() ? [] : initialProjects;
-  }, [propProjects, cloudProjects]);
+    return workerApi || isSupabaseConfigured() ? [] : initialProjects;
+  }, [propProjects, cloudProjects, workerApi]);
 
   // 3. TÌM HOẶC KHỞI TẠO ĐỐI TƯỢNG NHÂN SỰ HIỆN TẠI (ĐẢM BẢO KHÔNG GHI ĐÈ ĐƠN GIÁ LƯƠNG = 0 VÀ KHÔNG MẤT NGÀY CÔNG MỚI CHẤM)
   const matchedWorker = useMemo(() => {
@@ -388,7 +398,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   // Thợ thời vụ vẫn chấm & lưu được: khi lưu, Cloud giữ nguyên hồ sơ và chỉ nhận thêm các ngày vừa chấm.
   // Nhân viên chính thức phải đợi có hồ sơ; link thiếu khóa Cloud thì không lưu được nên khóa và báo rõ.
   const isProfileLoaded = Boolean(currentWorker && !(currentWorker as any).__isUrlFallback);
-  const isMissingCloudKey = !isProfileLoaded && !isSupabaseConfigured();
+  const isMissingCloudKey = !workerApi && !isProfileLoaded && !isSupabaseConfigured();
   const isWorkerReady =
     isProfileLoaded ||
     Boolean(
@@ -556,7 +566,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       // BƯỚC 0: Đảm bảo điện thoại luôn tự động nhận cấu hình Supabase Cloud kể cả khi link Zalo bị cắt hash
       autoApplyUrlConfig();
       let serverSnapshot: Awaited<ReturnType<typeof fetchServerData>> = null;
-      if (!isSupabaseConfigured()) {
+      if (!workerApi && !isSupabaseConfigured()) {
         serverSnapshot = await fetchServerData(false);
         const cfgAny = serverSnapshot?.config as any;
         if (cfgAny?.supabaseUrl && cfgAny?.supabaseAnonKey) {
@@ -568,8 +578,17 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       const looksPermanent = /^PNC0\d+/i.test(targetCode) || targetCode.startsWith('PERM_');
       const activePeriodCode = `${String(month).padStart(2, '0')}/${year}`;
 
+      if (workerApi) {
+        const res = await workerApi.load(year, month);
+        if (res.ok === false) return;
+        loadedWorker = toMobileWorker(res.worker);
+        setLockedDatesOf(res.worker.code, res.lockedDates);
+        setCloudProjects(res.projects);
+        if (res.company) setCloudCompanyConfig((prev) => ({ ...prev, ...res.company }) as CompanyConfig);
+      }
+
       // 1. Ưu tiên tải trực tiếp từ Supabase Cloud (hỗ trợ cả Nhân viên chính thức & Công nhân thời vụ)
-      if (isSupabaseConfigured()) {
+      if (!workerApi && isSupabaseConfigured()) {
         // Dự án & thông tin công ty tải riêng, không bắt hồ sơ của thợ phải đợi
         loadProjectsFromSupabase()
           .then((projs) => {
@@ -695,7 +714,13 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       }
     });
 
-    const unsubscribeServer = subscribeToSync((serverData) => {
+    // Link riêng không có kết nối realtime: tải lại khi quay lại trang
+    const reloadWhenVisible = () => {
+      if (workerApi && document.visibilityState === 'visible') syncLatestAttendance();
+    };
+    document.addEventListener('visibilitychange', reloadWhenVisible);
+
+    const unsubscribeServer = workerApi ? () => {} : subscribeToSync((serverData) => {
       if (hasUnsavedMobileRef.current || Date.now() - lastLocalEditAtRef.current < 4000) return;
       const targetCode = selectedWorkerCode || parsedWorkerInfo.code;
       const matched = findMatchingWorkerFromSources(
@@ -733,6 +758,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
     return () => {
       unsubscribeSupabase();
       unsubscribeServer();
+      document.removeEventListener('visibilitychange', reloadWhenVisible);
     };
   }, [selectedWorkerCode, parsedWorkerInfo.code, year, month, isAdminPreview]);
 
@@ -1318,6 +1344,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
             ? 'Link chấm công cũ chưa có khóa Cloud — hãy xin Quản lý gửi lại Link chấm công mới nhất!'
             : cloudError === SEASONAL_WORKER_NOT_ON_CLOUD || cloudError === EMPLOYEE_NOT_ON_CLOUD
             ? 'Công nhân này đã bị xóa khỏi danh sách — không thể chấm công. Vui lòng liên hệ Quản lý.'
+            : /permission denied/i.test(cloudError || '')
+            ? 'App vừa đổi cách đăng nhập. Hãy tải lại trang, xác nhận CCCD rồi chấm lại các ngày vừa chọn.'
             : cloudError || 'Không thể kết nối máy chủ Cloud, vui lòng nhấn Lưu Data lại!';
         try {
           localStorage.setItem(`pncons_mobile_backup_at_${workerCode}`, formattedBackup);
@@ -1806,7 +1834,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       </main>
 
       {activeTab === 'AN_TOAN' && (
-        <MobileSafetyTab workerCode={currentWorker?.code || selectedWorkerCode} isPermanent={isPermanentWorker} />
+        <MobileSafetyTab load={workerApi?.loadSafetyDocs} workerCode={currentWorker?.code || selectedWorkerCode} isPermanent={isPermanentWorker} />
       )}
       {activeTab === 'HO_SO' && (
         <MobileProfileTab
@@ -2086,17 +2114,19 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
       )}
 
       {/* POPUP CHIA SẺ LINK & MÃ QR CHẤM CÔNG CHO TỪNG NHÂN VIÊN */}
-      <MobileAttendanceShareModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        workers={workers}
-        config={config}
-        selectedWorkerId={currentWorker ? String(currentWorker.id) : undefined}
-        onOpenMobileView={(workerCode) => {
-          setIsShareModalOpen(false);
-          if (workerCode) setSelectedWorkerCode(workerCode);
-        }}
-      />
+      {!workerApi && (
+        <MobileAttendanceShareModal
+          isOpen={isShareModalOpen}
+          onClose={() => setIsShareModalOpen(false)}
+          workers={workers}
+          config={config}
+          selectedWorkerId={currentWorker ? String(currentWorker.id) : undefined}
+          onOpenMobileView={(workerCode) => {
+            setIsShareModalOpen(false);
+            if (workerCode) setSelectedWorkerCode(workerCode);
+          }}
+        />
+      )}
     </div>
   );
 };

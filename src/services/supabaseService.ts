@@ -1,5 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { isBackendApiAvailable } from './backendSyncService';
+import { isWorkerLinkPage } from '../utils/workerLink';
+import { getManagerToken, noteAccessDenied } from './managerSession';
 import {
   CompanyConfig,
   Employee,
@@ -706,7 +708,7 @@ export const readLinkKey = (text: string): { url: string; anonKey: string } | nu
  * Giúp người dùng chia sẻ cấu hình giữa 2 máy tính hoặc 2 trình duyệt chỉ bằng 1 cú click!
  */
 export const autoApplyUrlConfig = (): boolean => {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isWorkerLinkPage()) return false;
   try {
     const hash = window.location.hash;
     const search = window.location.search;
@@ -806,6 +808,8 @@ let memorySupabaseUrl = '';
 let memorySupabaseAnonKey = '';
 
 export const getSupabaseConfig = (): { url: string; anonKey: string } => {
+  // Link chấm công riêng chỉ đi qua /api/cham-cong, kể cả khi máy còn khóa cũ
+  if (isWorkerLinkPage()) return { url: '', anonKey: '' };
   let savedUrl = '';
   let savedKey = '';
   try {
@@ -1011,6 +1015,10 @@ const fetchWithTimeout: typeof fetch = (input: any, init?: any) => {
   const limitMs = method === 'GET' || method === 'HEAD' ? 90000 : SUPABASE_REQUEST_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), limitMs);
   return fetch(input, { ...(init || {}), signal: controller.signal })
+    .then((res) => {
+      if (res.status === 401 || res.status === 403) noteAccessDenied();
+      return res;
+    })
     .catch((err: any) => {
       if (controller.signal.aborted && !outerSignal?.aborted) {
         throw new Error(`Supabase Cloud không trả lời sau ${limitMs / 1000} giây (mạng chậm?)`);
@@ -1046,7 +1054,10 @@ export const getSupabaseClient = (overrideUrl?: string, overrideKey?: string): S
   const { url, anonKey } = getSupabaseConfig();
   if (url && anonKey && url.startsWith('https://')) {
     try {
-      cachedClient = createClient(url, anonKey, pnconsClientOptions);
+      cachedClient = createClient(url, anonKey, {
+        ...pnconsClientOptions,
+        ...(typeof window !== 'undefined' ? { accessToken: async () => (await getManagerToken()) || anonKey } : {}),
+      });
       return cachedClient;
     } catch (e) {
       console.error('Failed to create Supabase client:', e);
@@ -5307,6 +5318,8 @@ export const notifyCloudSyncInstant = (
         .eq('id', 'default')
     ).catch(() => {});
   }
+  // Máy chủ (/api/cham-cong) không giữ kết nối realtime
+  if (typeof window === 'undefined') return;
 
   try {
     const ch = ensureSharedRealtimeChannel();
