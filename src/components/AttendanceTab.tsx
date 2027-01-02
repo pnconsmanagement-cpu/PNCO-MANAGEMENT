@@ -1159,7 +1159,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       workUnits,
       statusType: status,
       otHours,
-      otMultiplier: prev?.otMultiplier || (status === 'OT_ONLY' ? 2.0 : 1.5),
+      otMultiplier: 1.5,
       location: getLocationForDay(workerCode, day, prev),
       note: prev?.note,
       updatedAt: new Date().toISOString(),
@@ -1178,7 +1178,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     const dateObj = new Date(currentYear, currentMonth - 1, day, 12, 0, 0);
     const isSunday = dateObj.getDay() === 0;
 
-    // Nếu ngày Chủ Nhật chưa chấm công mà nhập OT -> mặc định Chỉ tăng ca Chủ Nhật (OT_ONLY, hệ số 2.0)
+    // Nếu ngày Chủ Nhật chưa chấm công mà nhập OT -> mặc định Chỉ tăng ca Chủ Nhật (OT_ONLY)
     // Nếu ngày thường chưa chấm công mà nhập OT -> mặc định Đủ công (1.0)
     const statusType =
       prev?.statusType && prev.statusType !== 'ABSENT' && prev.statusType !== 'LEAVE'
@@ -1208,7 +1208,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         workUnits,
         statusType,
         otHours: validOt,
-        otMultiplier: prev?.otMultiplier || (isSunday ? 2.0 : 1.5),
+        otMultiplier: 1.5,
         location: getLocationForDay(workerCode, day, prev),
         note: prev?.note,
         updatedAt: new Date().toISOString(),

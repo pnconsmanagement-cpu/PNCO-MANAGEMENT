@@ -62,14 +62,12 @@ export function calculateDaysSummary(daysMap?: { [dayNumber: number]: DailyAtten
   let totalDM = 0;
   let totalNP = 0;
   let totalOT = 0;
-  let totalWeightedOT = 0;
 
   Object.values(daysMap || {}).forEach((d) => {
     if (!d) return;
     const rawStatus = d.statusType;
     const units = Number(d.workUnits || 0);
     const ot = Number(d.otHours || 0);
-    const mult = Number(d.otMultiplier || 1.5) > 0 ? Number(d.otMultiplier || 1.5) : 1.5;
 
     // Nếu trước đó chấm nhầm Vắng mặt nhưng có nhập giờ OT > 0 -> coi là ngày Chỉ tăng ca (OT_ONLY), không tính Vắng mặt
     const status = rawStatus === 'ABSENT' && ot > 0 ? 'OT_ONLY' : rawStatus;
@@ -82,16 +80,13 @@ export function calculateDaysSummary(daysMap?: { [dayNumber: number]: DailyAtten
       totalDM += 1;
       totalCong += units > 0 ? units : 1;
       totalOT += ot;
-      totalWeightedOT += ot * mult;
     } else if (status === 'OT_ONLY') {
       totalOT += ot;
-      totalWeightedOT += ot * mult;
     } else {
       if (units > 0) {
         totalCong += units;
       }
       totalOT += ot;
-      totalWeightedOT += ot * mult;
     }
   });
 
@@ -101,7 +96,6 @@ export function calculateDaysSummary(daysMap?: { [dayNumber: number]: DailyAtten
     totalDM,
     totalNP,
     totalOT: Math.round(totalOT * 10) / 10,
-    totalWeightedOT: Math.round(totalWeightedOT * 100) / 100,
   };
 }
 
@@ -640,26 +634,7 @@ export function syncEmployeeForMonth(
       },
     });
 
-    // Nếu nhân viên có giờ tăng ca với hệ số x2.0 (Chủ nhật) / x3.0 (Ngày lễ), tính đúng tiền tăng ca theo hệ số
-    if (baseSynced.selectedForAttendance && summary.totalWeightedOT > 0) {
-      const stdDays = baseSynced.standardWorkDays || standardWorkDays || 26;
-      const effDaily =
-        baseSynced.salaryType === 'DAILY'
-          ? (baseSynced.dailyRate || baseSynced.baseSalary || 0)
-          : ((baseSynced.baseSalary || 0) / stdDays);
-      const weightedOtPay = Math.round((effDaily / 8) * summary.totalWeightedOT);
-      if (weightedOtPay !== baseSynced.overtimePay) {
-        const diff = weightedOtPay - (baseSynced.overtimePay || 0);
-        const nextTotalIncome = (baseSynced.totalIncome || 0) + diff;
-        const nextNetSalary = Math.max(0, nextTotalIncome - (baseSynced.totalDeductions || 0));
-        return {
-          ...baseSynced,
-          overtimePay: weightedOtPay,
-          totalIncome: nextTotalIncome,
-          netSalary: nextNetSalary,
-        };
-      }
-    }
+    // Mọi giờ tăng ca (ngày thường, Chủ nhật, ngày lễ) đều tính hệ số x1.5 — recomputeEmployeePayroll đã tính sẵn
     return baseSynced;
   }
 
