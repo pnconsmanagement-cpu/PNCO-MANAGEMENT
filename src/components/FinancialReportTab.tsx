@@ -117,6 +117,10 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     '1_WEEK': false,
     '2_WEEKS': false,
   });
+  // Cột "Kỳ tính lương" và "Khoảng ngày" chỉ có nội dung khi đang sổ chi tiết tuần / đợt
+  const isAnyCycleExpanded =
+    (expandedCycles['1_WEEK'] && (cycleSystemFilter === 'ALL' || cycleSystemFilter === '1_WEEK')) ||
+    (expandedCycles['2_WEEKS'] && (cycleSystemFilter === 'ALL' || cycleSystemFilter === '2_WEEKS'));
   const toggleCycle = (key: '1_WEEK' | '2_WEEKS') =>
     setExpandedCycles((prev) => ({ ...prev, [key]: !prev[key] }));
 
@@ -795,30 +799,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     [cycleBreakdownStats.biWeeklyRows, onlyActivePeriods]
   );
 
-  const visibleMonthlyRows = useMemo(
-    () =>
-      onlyActivePeriods
-        ? cycleBreakdownStats.monthlyRows.filter((r) => r.totalIncome > 0 || r.totalWorkDays > 0)
-        : cycleBreakdownStats.monthlyRows,
-    [cycleBreakdownStats.monthlyRows, onlyActivePeriods]
-  );
-
-  const visibleTeamRows = useMemo(
-    () =>
-      onlyActivePeriods
-        ? cycleBreakdownStats.teamRows.filter((r) => r.totalIncome > 0 || r.totalWorkDays > 0)
-        : cycleBreakdownStats.teamRows,
-    [cycleBreakdownStats.teamRows, onlyActivePeriods]
-  );
-
-  const visiblePermanentRows = useMemo(
-    () =>
-      onlyActivePeriods
-        ? cycleBreakdownStats.permanentRows.filter((r) => r.totalIncome > 0 || r.totalWorkDays > 0)
-        : cycleBreakdownStats.permanentRows,
-    [cycleBreakdownStats.permanentRows, onlyActivePeriods]
-  );
-
   // Định dạng số tiền rút gọn trên đầu cột & trục tung (VD: 82.5 tr, 1.25 tỷ)
   const formatCompactVND = (amount: number): string => {
     const val = Math.round(Number(amount) || 0);
@@ -1373,9 +1353,15 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 text-[11px] uppercase">
-                <th className="p-2.5 border-r border-slate-200 w-60">Hệ Lương</th>
-                <th className="p-2.5 border-r border-slate-200 min-w-[180px]">Kỳ Tính Lương</th>
-                <th className="p-2.5 border-r border-slate-200 text-center w-28">Khoảng Ngày</th>
+                {isAnyCycleExpanded ? (
+                  <>
+                    <th className="p-2.5 border-r border-slate-200 w-60">Hệ Lương</th>
+                    <th className="p-2.5 border-r border-slate-200 min-w-[180px]">Kỳ Tính Lương</th>
+                    <th className="p-2.5 border-r border-slate-200 text-center w-28">Khoảng Ngày</th>
+                  </>
+                ) : (
+                  <th colSpan={3} className="p-2.5 border-r border-slate-200 min-w-[300px]">Hệ Lương</th>
+                )}
                 <th className="p-2.5 border-r border-slate-200 text-center w-24">Nhân Sự</th>
                 <th className="p-2.5 border-r border-slate-200 text-center w-20">Tổng Công</th>
                 <th className="p-2.5 border-r border-slate-200 text-center w-20">Giờ OT</th>
@@ -1406,9 +1392,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-extrabold">
                           <Clock className="w-3 h-3 text-sky-700" />
                           1. Lương 1 Tuần
-                        </span>
-                        <span>
-                          Cộng {visibleWeeklyRows.length} tuần (Tháng {selectedMonth}/{selectedYear})
                         </span>
                         <span className="ml-auto font-semibold text-sky-700">
                           {expandedCycles['1_WEEK'] ? 'Thu gọn' : 'Xem từng tuần'}
@@ -1498,9 +1481,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           <Layers className="w-3 h-3 text-amber-700" />
                           2. Lương 2 Tuần
                         </span>
-                        <span>
-                          Cộng {visibleBiWeeklyRows.length} đợt (Tháng {selectedMonth}/{selectedYear})
-                        </span>
                         <span className="ml-auto font-semibold text-amber-700">
                           {expandedCycles['2_WEEKS'] ? 'Thu gọn' : 'Xem từng đợt'}
                         </span>
@@ -1570,52 +1550,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
               {/* PHẦN 3: HỆ LƯƠNG THÁNG (CÔNG NHÂN THỜI VỤ LƯƠNG THÁNG) */}
               {(cycleSystemFilter === 'ALL' || cycleSystemFilter === '1_MONTH') && (
                 <>
-                  {visibleMonthlyRows.map((row) => {
-                    const hasData = row.totalIncome > 0 || row.totalWorkDays > 0;
-                    return (
-                      <tr
-                        key={row.id}
-                        className={`transition-colors ${
-                          hasData ? 'bg-white hover:bg-emerald-50/40' : 'bg-slate-50/40 text-slate-400'
-                        }`}
-                      >
-                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-emerald-900">
-                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">
-                            <Calendar className="w-3 h-3 text-emerald-700" />
-                            3. Lương Tháng
-                          </span>
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
-                          {row.periodLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-[11px] text-slate-600">
-                          {row.dateRangeLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-semibold">
-                          {row.workerCount > 0 ? `${row.workerCount} thợ` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono font-bold text-emerald-900">
-                          {row.totalWorkDays > 0 ? `${row.totalWorkDays}` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-amber-800">
-                          {row.totalOtHours > 0 ? `${row.totalOtHours}h` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.salaryByDays > 0 ? formatVND(row.salaryByDays) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
-                          {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                      </tr>
-                    );
-                  })}
                   {/* Dòng cộng Hệ Lương Tháng */}
                   <tr className="bg-emerald-50/80 font-bold text-emerald-950 border-t border-b border-emerald-200">
-                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-emerald-200 uppercase text-[11px] font-black">
-                      Cộng Hệ Lương Tháng (Tháng {selectedMonth}/{selectedYear})
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-emerald-200 text-[11px]">
+                      <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-extrabold">
+                        <Calendar className="w-3 h-3 text-emerald-700" />
+                        3. Lương Tháng
+                      </span>
                     </td>
                     <td className="p-2.5 border-r border-emerald-200 text-center">
                       {cycleBreakdownStats.monthlySummary.workerCount} thợ
@@ -1642,52 +1583,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
               {/* PHẦN 4: HỆ LƯƠNG TỔ ĐỘI */}
               {(cycleSystemFilter === 'ALL' || cycleSystemFilter === 'TEAM') && (
                 <>
-                  {visibleTeamRows.map((row) => {
-                    const hasData = row.totalIncome > 0 || row.totalWorkDays > 0;
-                    return (
-                      <tr
-                        key={row.id}
-                        className={`transition-colors ${
-                          hasData ? 'bg-white hover:bg-purple-50/40' : 'bg-slate-50/40 text-slate-400'
-                        }`}
-                      >
-                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-purple-900">
-                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-100 text-purple-900 text-[11px] font-extrabold">
-                            <Building className="w-3 h-3 text-purple-700" />
-                            4. Hệ Lương Tổ Đội
-                          </span>
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
-                          {row.periodLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-[11px] text-slate-600">
-                          {row.dateRangeLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-semibold">
-                          {row.workerCount > 0 ? `${row.workerCount} người` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono font-bold text-purple-900">
-                          {row.totalWorkDays > 0 ? `${row.totalWorkDays}` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-amber-800">
-                          {row.totalOtHours > 0 ? `${row.totalOtHours}h` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.salaryByDays > 0 ? formatVND(row.salaryByDays) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
-                          {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                      </tr>
-                    );
-                  })}
                   {/* Dòng cộng Hệ Lương Tổ Đội */}
                   <tr className="bg-purple-50/80 font-bold text-purple-950 border-t border-b border-purple-200">
-                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-purple-200 uppercase text-[11px] font-black">
-                      Cộng Hệ Lương Tổ Đội (Tháng {selectedMonth}/{selectedYear})
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-purple-200 text-[11px]">
+                      <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-100 text-purple-900 font-extrabold">
+                        <Building className="w-3 h-3 text-purple-700" />
+                        4. Hệ Lương Tổ Đội
+                      </span>
                     </td>
                     <td className="p-2.5 border-r border-purple-200 text-center">
                       {cycleBreakdownStats.teamSummary.workerCount} người
@@ -1714,52 +1616,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
               {/* PHẦN 5: HỆ LƯƠNG NHÂN VIÊN CHÍNH THỨC */}
               {(cycleSystemFilter === 'ALL' || cycleSystemFilter === 'PERMANENT') && (
                 <>
-                  {visiblePermanentRows.map((row) => {
-                    const hasData = row.totalIncome > 0 || row.totalWorkDays > 0;
-                    return (
-                      <tr
-                        key={row.id}
-                        className={`transition-colors ${
-                          hasData ? 'bg-white hover:bg-indigo-50/40' : 'bg-slate-50/40 text-slate-400'
-                        }`}
-                      >
-                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-indigo-900">
-                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[11px] font-extrabold">
-                            <Users className="w-3 h-3 text-indigo-700" />
-                            5. Hệ Lương NV Chính Thức
-                          </span>
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
-                          {row.periodLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-[11px] text-slate-600">
-                          {row.dateRangeLabel}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-semibold">
-                          {row.workerCount > 0 ? `${row.workerCount} người` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono font-bold text-indigo-900">
-                          {row.totalWorkDays > 0 ? `${row.totalWorkDays}` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-center font-mono text-amber-800">
-                          {row.totalOtHours > 0 ? `${row.totalOtHours}h` : '-'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.salaryByDays > 0 ? formatVND(row.salaryByDays) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
-                          {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                      </tr>
-                    );
-                  })}
                   {/* Dòng cộng Hệ Lương Nhân Viên Chính Thức */}
                   <tr className="bg-indigo-50/80 font-bold text-indigo-950 border-t border-b border-indigo-200">
-                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-indigo-200 uppercase text-[11px] font-black">
-                      Cộng Hệ Lương Nhân Viên Chính Thức (Tháng {selectedMonth}/{selectedYear})
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-indigo-200 text-[11px]">
+                      <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-extrabold">
+                        <Users className="w-3 h-3 text-indigo-700" />
+                        5. Hệ Lương NV Chính Thức
+                      </span>
                     </td>
                     <td className="p-2.5 border-r border-indigo-200 text-center">
                       {cycleBreakdownStats.permanentSummary.workerCount} người
