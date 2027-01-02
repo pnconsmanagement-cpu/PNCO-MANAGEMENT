@@ -57,6 +57,7 @@ function doPost(e) {
     if (!khoa) return traVe({ ok: false, loi: 'Script chưa cài xong: mở script, chọn hàm caiDat rồi bấm Chạy.' });
     const b = JSON.parse(e.postData.contents);
     if (b.xoa) return xoaFile(b, khoa);
+    if (b.doc) return docFile(b, khoa);
     if (!b.thuMuc || !b.han || !b.ve || !b.data) return traVe({ ok: false, loi: 'Thiếu dữ liệu' });
     if (Number(b.han) < Date.now()) return traVe({ ok: false, loi: 'Vé đã hết hạn, hãy thử lại' });
 
@@ -84,6 +85,16 @@ function xoaFile(b, khoa) {
   if (kyVe('xoa|' + b.xoa + '|' + b.han, khoa) !== b.ve) return traVe({ ok: false, loi: 'Vé không hợp lệ' });
   DriveApp.getFileById(b.xoa).setTrashed(true);
   return traVe({ ok: true });
+}
+
+// Đọc hình CCCD để nhân viên xem trên link chấm công. Chỉ đọc file do app đặt tên "CCCD - Mat truoc/sau - ..."
+function docFile(b, khoa) {
+  if (Number(b.han) < Date.now()) return traVe({ ok: false, loi: 'Vé đã hết hạn, hãy thử lại' });
+  if (kyVe('doc|' + b.doc + '|' + b.han, khoa) !== b.ve) return traVe({ ok: false, loi: 'Vé không hợp lệ' });
+  const f = DriveApp.getFileById(b.doc);
+  if (!/^CCCD - Mat (truoc|sau) - /.test(f.getName())) return traVe({ ok: false, loi: 'File này không phải hình CCCD' });
+  const blob = f.getBlob();
+  return traVe({ ok: true, mime: blob.getContentType(), data: Utilities.base64Encode(blob.getBytes()) });
 }
 
 // Mở link script trên trình duyệt để kiểm tra đã cài đúng
