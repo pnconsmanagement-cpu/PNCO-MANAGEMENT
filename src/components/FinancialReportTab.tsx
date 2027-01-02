@@ -1365,10 +1365,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 <th className="p-2.5 border-r border-slate-200 text-center w-20">Giờ OT</th>
                 <th className="p-2.5 border-r border-slate-200 text-right">Lương Theo Công</th>
                 <th className="p-2.5 border-r border-slate-200 text-right">Tiền Tăng Ca (OT)</th>
-                <th className="p-2.5 border-r border-slate-200 text-right">Phụ Cấp & Thưởng</th>
-                <th className="p-2.5 border-r border-slate-200 text-right">Tổng Thu Nhập</th>
-                <th className="p-2.5 border-r border-slate-200 text-right">Tạm Ứng / Khấu Trừ</th>
-                <th className="p-2.5 text-right bg-emerald-50 text-emerald-950 font-black">Thực Lĩnh Chi Trả</th>
+                <th className="p-2.5 text-right">Tổng Thu Nhập</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1415,17 +1412,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <td className="p-2.5 border-r border-slate-200 text-right font-mono">
                           {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
                         </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.allowancesAndBonus > 0 ? formatVND(row.allowancesAndBonus) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                           {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono text-rose-700">
-                          {row.deductions > 0 ? formatVND(row.deductions) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">
-                          {row.netSalary > 0 ? formatVND(row.netSalary) : '0 đ'}
                         </td>
                       </tr>
                     );
@@ -1450,17 +1438,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <td className="p-2.5 border-r border-sky-200 text-right font-mono">
                       {formatVND(cycleBreakdownStats.weeklySummary.overtimePay)}
                     </td>
-                    <td className="p-2.5 border-r border-sky-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.weeklySummary.allowancesAndBonus)}
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-right font-mono font-black">
+                    <td className="p-2.5 text-right font-mono font-black">
                       {formatVND(cycleBreakdownStats.weeklySummary.totalIncome)}
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-right font-mono text-rose-700">
-                      {formatVND(cycleBreakdownStats.weeklySummary.deductions)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-100/60">
-                      {formatVND(cycleBreakdownStats.weeklySummary.netSalary)}
                     </td>
                   </tr>
                 </>
@@ -1509,17 +1488,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <td className="p-2.5 border-r border-slate-200 text-right font-mono">
                           {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
                         </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.allowancesAndBonus > 0 ? formatVND(row.allowancesAndBonus) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                           {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono text-rose-700">
-                          {row.deductions > 0 ? formatVND(row.deductions) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">
-                          {row.netSalary > 0 ? formatVND(row.netSalary) : '0 đ'}
                         </td>
                       </tr>
                     );
@@ -1544,17 +1514,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <td className="p-2.5 border-r border-amber-200 text-right font-mono">
                       {formatVND(cycleBreakdownStats.biWeeklySummary.overtimePay)}
                     </td>
-                    <td className="p-2.5 border-r border-amber-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.allowancesAndBonus)}
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-right font-mono font-black">
+                    <td className="p-2.5 text-right font-mono font-black">
                       {formatVND(cycleBreakdownStats.biWeeklySummary.totalIncome)}
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-right font-mono text-rose-700">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.deductions)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-100/60">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.netSalary)}
                     </td>
                   </tr>
                 </>
@@ -1599,17 +1560,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <td className="p-2.5 border-r border-slate-200 text-right font-mono">
                           {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
                         </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.allowancesAndBonus > 0 ? formatVND(row.allowancesAndBonus) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                           {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono text-rose-700">
-                          {row.deductions > 0 ? formatVND(row.deductions) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">
-                          {row.netSalary > 0 ? formatVND(row.netSalary) : '0 đ'}
                         </td>
                       </tr>
                     );
@@ -1634,17 +1586,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <td className="p-2.5 border-r border-emerald-200 text-right font-mono">
                       {formatVND(cycleBreakdownStats.monthlySummary.overtimePay)}
                     </td>
-                    <td className="p-2.5 border-r border-emerald-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.monthlySummary.allowancesAndBonus)}
-                    </td>
-                    <td className="p-2.5 border-r border-emerald-200 text-right font-mono font-black">
+                    <td className="p-2.5 text-right font-mono font-black">
                       {formatVND(cycleBreakdownStats.monthlySummary.totalIncome)}
-                    </td>
-                    <td className="p-2.5 border-r border-emerald-200 text-right font-mono text-rose-700">
-                      {formatVND(cycleBreakdownStats.monthlySummary.deductions)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black text-emerald-900 bg-emerald-100/80">
-                      {formatVND(cycleBreakdownStats.monthlySummary.netSalary)}
                     </td>
                   </tr>
                 </>
@@ -1689,17 +1632,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <td className="p-2.5 border-r border-slate-200 text-right font-mono">
                           {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
                         </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.allowancesAndBonus > 0 ? formatVND(row.allowancesAndBonus) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                           {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono text-rose-700">
-                          {row.deductions > 0 ? formatVND(row.deductions) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">
-                          {row.netSalary > 0 ? formatVND(row.netSalary) : '0 đ'}
                         </td>
                       </tr>
                     );
@@ -1724,17 +1658,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <td className="p-2.5 border-r border-purple-200 text-right font-mono">
                       {formatVND(cycleBreakdownStats.teamSummary.overtimePay)}
                     </td>
-                    <td className="p-2.5 border-r border-purple-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.teamSummary.allowancesAndBonus)}
-                    </td>
-                    <td className="p-2.5 border-r border-purple-200 text-right font-mono font-black">
+                    <td className="p-2.5 text-right font-mono font-black">
                       {formatVND(cycleBreakdownStats.teamSummary.totalIncome)}
-                    </td>
-                    <td className="p-2.5 border-r border-purple-200 text-right font-mono text-rose-700">
-                      {formatVND(cycleBreakdownStats.teamSummary.deductions)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black text-emerald-900 bg-emerald-100/80">
-                      {formatVND(cycleBreakdownStats.teamSummary.netSalary)}
                     </td>
                   </tr>
                 </>
@@ -1779,17 +1704,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         <td className="p-2.5 border-r border-slate-200 text-right font-mono">
                           {row.overtimePay > 0 ? formatVND(row.overtimePay) : '0 đ'}
                         </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono">
-                          {row.allowancesAndBonus > 0 ? formatVND(row.allowancesAndBonus) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                        <td className="p-2.5 text-right font-mono font-bold text-slate-900">
                           {row.totalIncome > 0 ? formatVND(row.totalIncome) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 border-r border-slate-200 text-right font-mono text-rose-700">
-                          {row.deductions > 0 ? formatVND(row.deductions) : '0 đ'}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-black text-emerald-800 bg-emerald-50/40">
-                          {row.netSalary > 0 ? formatVND(row.netSalary) : '0 đ'}
                         </td>
                       </tr>
                     );
@@ -1814,17 +1730,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <td className="p-2.5 border-r border-indigo-200 text-right font-mono">
                       {formatVND(cycleBreakdownStats.permanentSummary.overtimePay)}
                     </td>
-                    <td className="p-2.5 border-r border-indigo-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.permanentSummary.allowancesAndBonus)}
-                    </td>
-                    <td className="p-2.5 border-r border-indigo-200 text-right font-mono font-black">
+                    <td className="p-2.5 text-right font-mono font-black">
                       {formatVND(cycleBreakdownStats.permanentSummary.totalIncome)}
-                    </td>
-                    <td className="p-2.5 border-r border-indigo-200 text-right font-mono text-rose-700">
-                      {formatVND(cycleBreakdownStats.permanentSummary.deductions)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black text-emerald-900 bg-emerald-100/80">
-                      {formatVND(cycleBreakdownStats.permanentSummary.netSalary)}
                     </td>
                   </tr>
                 </>
@@ -1850,17 +1757,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 <td className="p-3 border-r border-white/15 text-right font-mono">
                   {formatVND(cycleBreakdownStats.grandTotal.overtimePay)}
                 </td>
-                <td className="p-3 border-r border-white/15 text-right font-mono">
-                  {formatVND(cycleBreakdownStats.grandTotal.allowancesAndBonus)}
-                </td>
-                <td className="p-3 border-r border-white/15 text-right font-mono text-sky-200">
+                <td className="p-3 text-right font-mono text-sky-200">
                   {formatVND(cycleBreakdownStats.grandTotal.totalIncome)}
-                </td>
-                <td className="p-3 border-r border-white/15 text-right font-mono text-rose-200">
-                  {formatVND(cycleBreakdownStats.grandTotal.deductions)}
-                </td>
-                <td className="p-3 text-right font-mono text-emerald-300 text-sm">
-                  {formatVND(cycleBreakdownStats.grandTotal.netSalary)}
                 </td>
               </tr>
             </tbody>
