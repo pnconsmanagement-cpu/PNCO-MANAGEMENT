@@ -80,6 +80,24 @@ interface AttendanceTabProps {
 
 type DayStatusType = 'FULL' | 'HALF' | 'ABSENT' | 'LEAVE' | 'LATE' | 'OT_ONLY' | 'NONE';
 
+/** Trạng thái hiện trên ô của một ngày công. */
+function getDayStatus(detail: DailyAttendanceDetail | undefined): DayStatusType {
+  if (!detail) return 'NONE';
+  const hasOt = Number(detail.otHours || 0) > 0;
+  if (detail.statusType === 'LEAVE') return 'LEAVE';
+  if (detail.statusType === 'OT_ONLY' || (detail.statusType === 'ABSENT' && hasOt)) return 'OT_ONLY';
+  if (detail.statusType === 'ABSENT') return 'ABSENT';
+  if (detail.statusType === 'LATE') return 'LATE';
+  if (detail.workUnits === 1) return 'FULL';
+  if (detail.workUnits === 0.5) return 'HALF';
+  return hasOt ? 'OT_ONLY' : 'NONE';
+}
+
+/** Ngày có đi làm (kể cả chỉ tăng ca), không tính vắng mặt / nghỉ phép. */
+function isWorkedDayStatus(status: DayStatusType): boolean {
+  return status !== 'NONE' && status !== 'ABSENT' && status !== 'LEAVE';
+}
+
 interface DayMeta {
   day: number;
   dateStr: string;
@@ -241,6 +259,8 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   // Lọc nhanh theo Chu kỳ lương (chỉ áp dụng cho nhân viên Thời vụ)
   const [cycleFilter, setCycleFilter] = useState<'ALL' | '1_WEEK' | '2_WEEKS' | '1_MONTH'>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
+  // Lọc theo Dự án (id dự án): chỉ hiện thợ có ít nhất 1 ngày đi làm ở dự án đó trong tháng đang xem
+  const [projectFilter, setProjectFilter] = useState<string>('ALL');
   const [shareModalTargetId, setShareModalTargetId] = useState<string | null>(null);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -474,6 +494,31 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
     config.standardWorkDays,
   ]);
 
+  // Dự án đang lọc; dự án đã bị xóa khỏi Bản Dự Án thì coi như không lọc
+  const filteredProject =
+    attendanceGroup === 'PERMANENT' ? undefined : projects.find((p) => p.id === projectFilter);
+
+  // Các dòng hiện trên bảng sau khi lọc theo dự án. Việc đọc / ghi ngày công vẫn dùng groupedSections (đủ mọi thợ),
+  // vì thợ có thể rời bộ lọc ngay khi đang sửa ô (đổi dự án của ngày duy nhất) mà dữ liệu tháng không được mất.
+  const editingWorkerCode = editingCell?.workerCode;
+  const displayedSections = useMemo(() => {
+    if (!filteredProject) return groupedSections;
+    const items = (groupedSections as Array<{ groupName: string; items: any[] }>)
+      .flatMap((sec) => sec.items)
+      .filter(
+        (item) =>
+          item.code === editingWorkerCode ||
+          daysInMonthMeta.some((dm) => {
+            const detail: DailyAttendanceDetail | undefined = item.daysMap[dm.day];
+            return (
+              isWorkedDayStatus(getDayStatus(detail)) &&
+              getDayProject(detail, dm.dateStr, item.rawSeasonal?.project, projects)?.id === filteredProject.id
+            );
+          })
+      );
+    return items.length > 0 ? [{ groupName: filteredProject.name, items }] : [];
+  }, [groupedSections, filteredProject, editingWorkerCode, daysInMonthMeta, projects]);
+
   // Các nút trong từng dòng luôn gọi bản hàm mới nhất (dòng không đổi thì không cần vẽ lại)
   const rowActionsRef = useRef<{
     handleClearMonthForWorker: (code: string) => void;
@@ -564,28 +609,12 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                       {daysInMonthMeta.map((dm) => {
                         const dRec = worker.daysMap[dm.day];
                         const rawOt = Number(dRec?.otHours || 0);
-                        const status: DayStatusType = dRec
-                          ? dRec.statusType === 'LEAVE'
-                            ? 'LEAVE'
-                            : dRec.statusType === 'OT_ONLY' || (dRec.statusType === 'ABSENT' && rawOt > 0)
-                            ? 'OT_ONLY'
-                            : dRec.statusType === 'ABSENT'
-                            ? 'ABSENT'
-                            : dRec.statusType === 'LATE'
-                            ? 'LATE'
-                            : dRec.workUnits === 1
-                            ? 'FULL'
-                            : dRec.workUnits === 0.5
-                            ? 'HALF'
-                            : rawOt > 0
-                            ? 'OT_ONLY'
-                            : 'NONE'
-                          : 'NONE';
+                        const status = getDayStatus(dRec);
 
                         const otHours = status === 'ABSENT' || status === 'LEAVE' ? 0 : rawOt;
                         const isSelectedCell = selectedDay === dm.day;
                         // Số dự án (01, 02...) của ngày có đi làm; nhân viên chính thức chỉ hiện khi ngày đó có ghi dự án
-                        const isWorkedDay = status !== 'NONE' && status !== 'ABSENT' && status !== 'LEAVE';
+                        const isWorkedDay = isWorkedDayStatus(status);
                         const dayProject =
                           !isWorkedDay || worker.rawSeasonal?.payrollCycleType === 'TEAM'
                             ? undefined
@@ -774,7 +803,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       | { kind: 'row'; key: string; worker: any; wIdx: number; top: number }
     > = [];
     let top = 0;
-    groupedSections.forEach((section) => {
+    displayedSections.forEach((section) => {
       entries.push({ kind: 'header', key: `h_${section.groupName}`, groupName: section.groupName, top });
       top += rowHeights.header;
       section.items.forEach((worker: any, wIdx: number) => {
@@ -783,7 +812,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
       });
     });
     return { entries, total: top };
-  }, [groupedSections, rowHeights]);
+  }, [displayedSections, rowHeights]);
 
   const VIRTUAL_BUFFER_PX = 600;
   const visibleRange = useMemo(() => {
@@ -1384,7 +1413,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const handleExportExcel = async () => {
     const XLSX = await loadXLSX();
     const rows: Record<string, any>[] = [];
-    groupedSections.forEach((sec) => {
+    displayedSections.forEach((sec) => {
       sec.items.forEach((item) => {
         const rowObj: Record<string, any> = {
           'Phòng ban / Bộ phận': sec.groupName,
@@ -1633,6 +1662,20 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 ))}
                 <option value="__NONE__">Chưa xếp tổ đội</option>
               </select>
+              <select
+                value={filteredProject ? projectFilter : 'ALL'}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="max-w-[240px] px-2.5 py-1.5 bg-orange-50/60 border border-orange-200 rounded-lg text-xs font-semibold text-orange-900 cursor-pointer focus:outline-none focus:border-orange-500"
+                title="Lọc theo dự án: hiện thợ có ít nhất 1 ngày chấm công ở dự án trong tháng"
+                aria-label="Lọc theo dự án"
+              >
+                <option value="ALL">Dự án: Tất cả</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {getProjectOptionLabel(p.name, projects)}
+                  </option>
+                ))}
+              </select>
             </>
           )}
 
@@ -1737,6 +1780,13 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           </thead>
 
           <tbody ref={tbodyRef} className="divide-y divide-slate-100 text-xs">
+            {filteredProject && flatTableEntries.entries.length === 0 && (
+              <tr>
+                <td colSpan={daysInMonthMeta.length + 7} className="py-8 px-3 text-slate-500 font-medium">
+                  Không có nhân viên nào chấm công ở dự án {filteredProject.name} trong tháng {currentMonth}/{currentYear}.
+                </td>
+              </tr>
+            )}
             {visibleRange.start > 0 && flatTableEntries.entries.length > 0 && (
               <tr aria-hidden="true" style={{ height: flatTableEntries.entries[visibleRange.start].top }}>
                 <td colSpan={daysInMonthMeta.length + 7} className="p-0" />
