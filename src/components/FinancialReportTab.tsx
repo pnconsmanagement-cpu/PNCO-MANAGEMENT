@@ -127,7 +127,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   // Trạng thái điều khiển Biểu đồ cột thống kê lương (Mục 3 cuối trang)
   const [chartViewMode, setChartViewMode] = useState<'OVERVIEW' | 'PERIOD_DETAIL' | 'PROJECTS'>('OVERVIEW');
   const [chartMetric, setChartMetric] = useState<'NET' | 'GROSS'>('GROSS');
-  const [yearlyBarStyle, setYearlyBarStyle] = useState<'GROUPED' | 'STACKED'>('GROUPED');
   const [enabledChartSystems, setEnabledChartSystems] = useState<
     Record<'1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT', boolean>
   >({
@@ -2032,33 +2031,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 );
               })}
             </div>
-
-            {chartViewMode === 'OVERVIEW' && (
-              <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-md border border-slate-200 text-[11px] no-print">
-                <button
-                  type="button"
-                  onClick={() => setYearlyBarStyle('GROUPED')}
-                  className={`px-2 py-1 rounded font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    yearlyBarStyle === 'GROUPED'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Cột ghép từng hệ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setYearlyBarStyle('STACKED')}
-                  className={`px-2 py-1 rounded font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    yearlyBarStyle === 'STACKED'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Cột chồng tổng tháng
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -2139,13 +2111,11 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
             ).filter((k) => enabledChartSystems[k]);
 
             const rawYearlyMax = yearlyMonthlyChartData.reduce((maxAcc, mItem) => {
-              const vals = enabledKeys.map((k) =>
-                chartMetric === 'NET' ? mItem.values[k].net : mItem.values[k].gross
+              const candidate = enabledKeys.reduce(
+                (s, k) =>
+                  s + (chartMetric === 'NET' ? mItem.values[k].net : mItem.values[k].gross),
+                0
               );
-              const candidate =
-                yearlyBarStyle === 'STACKED'
-                  ? vals.reduce((a, b) => a + b, 0)
-                  : Math.max(...vals, 0);
               return Math.max(maxAcc, candidate);
             }, 0);
             const rightScaleMax = computeNiceScaleMax(rawYearlyMax);
@@ -2157,17 +2127,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
 
             const activeHoveredBar =
               singleMonthBars.find((b) => b.key === hoveredSystemId) || null;
-
-            const systemColorMap: Record<
-              '1_WEEK' | '2_WEEKS' | '1_MONTH' | 'TEAM' | 'PERMANENT',
-              string
-            > = {
-              '1_WEEK': 'fill-sky-600',
-              '2_WEEKS': 'fill-amber-500',
-              '1_MONTH': 'fill-emerald-600',
-              TEAM: 'fill-purple-600',
-              PERMANENT: 'fill-indigo-600',
-            };
 
             return (
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
@@ -2465,8 +2424,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                             0
                           );
 
-                          // Chiều cao đỉnh cao nhất trong slot để đặt nhãn tổng tháng
-                          let topPeakY = 228;
+                          // Mỗi tháng một cột tổng, một màu
+                          const barW = 30;
+                          const barH =
+                            monthEnabledSum > 0
+                              ? Math.max(3, (monthEnabledSum / rightScaleMax) * 188)
+                              : 2;
+                          const barY = 228 - barH;
 
                           return (
                             <g
@@ -2492,111 +2456,28 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                                 }
                               />
 
-                              {yearlyBarStyle === 'STACKED' ? (
-                                (() => {
-                                  const barW = 24;
-                                  let currentBottomY = 228;
-                                  const rects = enabledKeys.map((sysKey) => {
-                                    const val =
-                                      chartMetric === 'NET'
-                                        ? mItem.values[sysKey].net
-                                        : mItem.values[sysKey].gross;
-                                    if (val <= 0) return null;
-                                    const h = Math.max(2, (val / rightScaleMax) * 188);
-                                    currentBottomY -= h;
-                                    topPeakY = Math.min(topPeakY, currentBottomY);
-                                    return (
-                                      <rect
-                                        key={sysKey}
-                                        x={centerX - barW / 2}
-                                        y={currentBottomY}
-                                        width={barW}
-                                        height={h}
-                                        rx={1.5}
-                                        className={systemColorMap[sysKey]}
-                                      />
-                                    );
-                                  });
-                                  return (
-                                    <>
-                                      {monthEnabledSum <= 0 && (
-                                        <rect
-                                          x={centerX - barW / 2}
-                                          y={226}
-                                          width={barW}
-                                          height={2}
-                                          rx={1}
-                                          className="fill-slate-200"
-                                        />
-                                      )}
-                                      {rects}
-                                      {monthEnabledSum > 0 && (
-                                        <text
-                                          x={centerX}
-                                          y={topPeakY - 5}
-                                          textAnchor="middle"
-                                          className="fill-slate-800 text-[9.5px] font-mono font-bold tabular-nums"
-                                        >
-                                          {formatCompactVND(monthEnabledSum)}
-                                        </text>
-                                      )}
-                                    </>
-                                  );
-                                })()
-                              ) : (
-                                (() => {
-                                  const count = Math.max(enabledKeys.length, 1);
-                                  const gap = 1.5;
-                                  const maxClusterW = slotWidth - 10;
-                                  const barW = Math.min(
-                                    12,
-                                    Math.max(5.5, (maxClusterW - gap * (count - 1)) / count)
-                                  );
-                                  const totalClusterW = barW * count + gap * (count - 1);
-                                  const startX = centerX - totalClusterW / 2;
-
-                                  return (
-                                    <>
-                                      {enabledKeys.map((sysKey, kIdx) => {
-                                        const val =
-                                          chartMetric === 'NET'
-                                            ? mItem.values[sysKey].net
-                                            : mItem.values[sysKey].gross;
-                                        const h =
-                                          val > 0
-                                            ? Math.max(3, (val / rightScaleMax) * 188)
-                                            : 2;
-                                        const y = 228 - h;
-                                        if (val > 0) topPeakY = Math.min(topPeakY, y);
-                                        return (
-                                          <rect
-                                            key={sysKey}
-                                            x={startX + kIdx * (barW + gap)}
-                                            y={y}
-                                            width={barW}
-                                            height={h}
-                                            rx={1.5}
-                                            className={
-                                              val > 0
-                                                ? systemColorMap[sysKey]
-                                                : 'fill-slate-200'
-                                            }
-                                          />
-                                        );
-                                      })}
-                                      {monthEnabledSum > 0 && (
-                                        <text
-                                          x={centerX}
-                                          y={topPeakY - 5}
-                                          textAnchor="middle"
-                                          className="fill-slate-800 text-[9px] font-mono font-bold tabular-nums"
-                                        >
-                                          {formatCompactVND(monthEnabledSum)}
-                                        </text>
-                                      )}
-                                    </>
-                                  );
-                                })()
+                              <rect
+                                x={centerX - barW / 2}
+                                y={barY}
+                                width={barW}
+                                height={barH}
+                                rx={1.5}
+                                className={
+                                  monthEnabledSum > 0 ? 'fill-[#1c5b8c]' : 'fill-slate-200'
+                                }
+                              />
+                              {/* Số tiền đầy đủ từng đồng, không làm tròn */}
+                              {monthEnabledSum > 0 && (
+                                <text
+                                  x={centerX}
+                                  y={barY - 5}
+                                  textAnchor="middle"
+                                  className={`fill-slate-800 font-bold tabular-nums tracking-tight ${
+                                    monthEnabledSum >= 1_000_000_000 ? 'text-[7.5px]' : 'text-[8.5px]'
+                                  }`}
+                                >
+                                  {Math.round(monthEnabledSum).toLocaleString('vi-VN')}
+                                </text>
                               )}
 
                               {/* Nhãn tháng T1..T12 */}
@@ -2637,7 +2518,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums text-slate-700">
                       <span>
                         1 Tuần:{' '}
-                        <strong className="text-sky-800">
+                        <strong className="text-slate-900">
                           {formatVND(
                             chartMetric === 'NET'
                               ? inspectedMonthData.values['1_WEEK'].net
@@ -2648,7 +2529,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       <span className="text-slate-300">·</span>
                       <span>
                         2 Tuần:{' '}
-                        <strong className="text-amber-800">
+                        <strong className="text-slate-900">
                           {formatVND(
                             chartMetric === 'NET'
                               ? inspectedMonthData.values['2_WEEKS'].net
@@ -2659,7 +2540,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       <span className="text-slate-300">·</span>
                       <span>
                         Tháng:{' '}
-                        <strong className="text-emerald-800">
+                        <strong className="text-slate-900">
                           {formatVND(
                             chartMetric === 'NET'
                               ? inspectedMonthData.values['1_MONTH'].net
@@ -2670,7 +2551,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       <span className="text-slate-300">·</span>
                       <span>
                         Tổ Đội:{' '}
-                        <strong className="text-purple-800">
+                        <strong className="text-slate-900">
                           {formatVND(
                             chartMetric === 'NET'
                               ? inspectedMonthData.values.TEAM.net
@@ -2681,7 +2562,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       <span className="text-slate-300">·</span>
                       <span>
                         NV Chính Thức:{' '}
-                        <strong className="text-indigo-800">
+                        <strong className="text-slate-900">
                           {formatVND(
                             chartMetric === 'NET'
                               ? inspectedMonthData.values.PERMANENT.net
