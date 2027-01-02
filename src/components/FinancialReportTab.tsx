@@ -35,7 +35,7 @@ import {
   doesAdvanceBelongToMonth,
   getWeekOwnerMonth,
 } from '../data/mockSeasonalWorkers';
-import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
+import { syncEmployeeForMonth, getYearOptions } from '../utils/payrollCalculator';
 
 interface FinancialReportTabProps {
   employees?: Employee[];
@@ -310,7 +310,15 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     employees.forEach((e) => {
       const synced = syncEmployeeForMonth(e, m, y, stdDays);
       const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, { year: y, month: m });
-      const emp = recomputeEmployeePayroll({ ...synced, advancePayment: adv });
+      // Giống Bản Lương: chỉ cấn trừ tạm ứng, KHÔNG tính lại lương (tính lại sẽ làm mất hệ số tăng ca x2.0 / x3.0)
+      const totalDeductions =
+        Number(synced.totalInsurance || 0) + Number(synced.personalIncomeTax || 0) + adv;
+      const emp = {
+        ...synced,
+        advancePayment: adv,
+        totalDeductions,
+        netSalary: Math.max(0, Number(synced.totalIncome || 0) - totalDeductions),
+      };
       if (
         emp.status === 'RESIGNED' ||
         emp.selectedForAttendance === false ||
