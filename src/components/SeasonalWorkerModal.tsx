@@ -1217,7 +1217,7 @@ export const SeasonalWorkerModal: React.FC<SeasonalWorkerModalProps> = ({
                     type="button"
                     onClick={() => setIsCustomProjectInput((prev) => !prev)}
                     className="text-[10px] text-emerald-700 hover:underline font-bold cursor-pointer"
-                    title="Tham chiếu trực tiếp từ mục 3. Danh Sách Dự Án"
+                    title="Tham chiếu trực tiếp từ mục 4. Danh Sách Dự Án"
                   >
                     {isCustomProjectInput ? 'Chọn từ Bản Dự Án' : `Ref Bản Dự Án (${availableProjects.length})`}
                   </button>
