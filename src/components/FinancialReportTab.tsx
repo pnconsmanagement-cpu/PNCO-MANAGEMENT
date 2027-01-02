@@ -20,6 +20,7 @@ import {
   Clock,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Filter,
 } from 'lucide-react';
 import { loadXLSX } from '../utils/lazyLibs';
@@ -111,6 +112,13 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
   >('ALL');
   // Chỉ hiện các kỳ có phát sinh lương (> 0đ) hoặc hiện tất cả các tuần/đợt trong tháng
   const [onlyActivePeriods, setOnlyActivePeriods] = useState<boolean>(false);
+  // Hệ lương 1 tuần / 2 tuần mặc định thu gọn còn 1 dòng cộng; bấm vào mới sổ chi tiết từng kỳ
+  const [expandedCycles, setExpandedCycles] = useState<Record<'1_WEEK' | '2_WEEKS', boolean>>({
+    '1_WEEK': false,
+    '2_WEEKS': false,
+  });
+  const toggleCycle = (key: '1_WEEK' | '2_WEEKS') =>
+    setExpandedCycles((prev) => ({ ...prev, [key]: !prev[key] }));
 
   // Trạng thái điều khiển Biểu đồ cột thống kê lương (Mục 3 cuối trang)
   const [chartViewMode, setChartViewMode] = useState<'OVERVIEW' | 'PERIOD_DETAIL' | 'PROJECTS'>('OVERVIEW');
@@ -1372,7 +1380,53 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
               {/* PHẦN 1: HỆ LƯƠNG 1 TUẦN */}
               {(cycleSystemFilter === 'ALL' || cycleSystemFilter === '1_WEEK') && (
                 <>
-                  {visibleWeeklyRows.map((row, idx) => {
+                  {/* Dòng cộng Hệ Lương 1 Tuần, bấm để sổ / thu gọn chi tiết từng tuần */}
+                  <tr className="bg-sky-50/80 font-bold text-sky-950 border-t border-b border-sky-200">
+                    <td colSpan={3} className="p-0 border-r border-sky-200 text-[11px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => toggleCycle('1_WEEK')}
+                        aria-expanded={expandedCycles['1_WEEK']}
+                        title={expandedCycles['1_WEEK'] ? 'Thu gọn' : 'Xem chi tiết từng tuần'}
+                        className="w-full p-2.5 flex items-center gap-2 text-left cursor-pointer hover:bg-sky-100/70 transition-colors"
+                      >
+                        {expandedCycles['1_WEEK'] ? (
+                          <ChevronDown className="w-4 h-4 shrink-0 text-sky-700" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 shrink-0 text-sky-700" />
+                        )}
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-extrabold">
+                          <Clock className="w-3 h-3 text-sky-700" />
+                          1. Lương 1 Tuần
+                        </span>
+                        <span>
+                          Cộng {visibleWeeklyRows.length} tuần (Tháng {selectedMonth}/{selectedYear})
+                        </span>
+                        <span className="ml-auto font-semibold text-sky-700">
+                          {expandedCycles['1_WEEK'] ? 'Thu gọn' : 'Xem từng tuần'}
+                        </span>
+                      </button>
+                    </td>
+                    <td className="p-2.5 border-r border-sky-200 text-center">
+                      {cycleBreakdownStats.weeklySummary.workerCount} thợ
+                    </td>
+                    <td className="p-2.5 border-r border-sky-200 text-center font-mono">
+                      {cycleBreakdownStats.weeklySummary.totalWorkDays}
+                    </td>
+                    <td className="p-2.5 border-r border-sky-200 text-center font-mono">
+                      {cycleBreakdownStats.weeklySummary.totalOtHours}h
+                    </td>
+                    <td className="p-2.5 border-r border-sky-200 text-right font-mono">
+                      {formatVND(cycleBreakdownStats.weeklySummary.salaryByDays)}
+                    </td>
+                    <td className="p-2.5 border-r border-sky-200 text-right font-mono">
+                      {formatVND(cycleBreakdownStats.weeklySummary.overtimePay)}
+                    </td>
+                    <td className="p-2.5 text-right font-mono font-black">
+                      {formatVND(cycleBreakdownStats.weeklySummary.totalIncome)}
+                    </td>
+                  </tr>
+                  {expandedCycles['1_WEEK'] && visibleWeeklyRows.map((row) => {
                     const hasData = row.totalIncome > 0 || row.totalWorkDays > 0;
                     return (
                       <tr
@@ -1382,14 +1436,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         }`}
                       >
                         <td className="p-2.5 border-r border-slate-200 font-bold text-sky-900">
-                          {idx === 0 ? (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[11px] font-extrabold">
-                              <Clock className="w-3 h-3 text-sky-700" />
-                              1. Lương 1 Tuần
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 pl-2">↳ Lương 1 Tuần</span>
-                          )}
+                          <span className="text-[11px] text-slate-400 pl-2">↳ Lương 1 Tuần</span>
                         </td>
                         <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
                           {row.periodLabel}
@@ -1418,37 +1465,59 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       </tr>
                     );
                   })}
-                  {/* Dòng cộng Hệ Lương 1 Tuần */}
-                  <tr className="bg-sky-50/80 font-bold text-sky-950 border-t border-b border-sky-200">
-                    <td colSpan={3} className="p-2.5 border-r border-sky-200 uppercase text-[11px] font-black">
-                      Cộng Hệ Lương 1 Tuần (Tháng {selectedMonth}/{selectedYear})
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-center">
-                      {cycleBreakdownStats.weeklySummary.workerCount} thợ
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-center font-mono">
-                      {cycleBreakdownStats.weeklySummary.totalWorkDays}
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-center font-mono">
-                      {cycleBreakdownStats.weeklySummary.totalOtHours}h
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.weeklySummary.salaryByDays)}
-                    </td>
-                    <td className="p-2.5 border-r border-sky-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.weeklySummary.overtimePay)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black">
-                      {formatVND(cycleBreakdownStats.weeklySummary.totalIncome)}
-                    </td>
-                  </tr>
                 </>
               )}
 
               {/* PHẦN 2: HỆ LƯƠNG 2 TUẦN */}
               {(cycleSystemFilter === 'ALL' || cycleSystemFilter === '2_WEEKS') && (
                 <>
-                  {visibleBiWeeklyRows.map((row, idx) => {
+                  {/* Dòng cộng Hệ Lương 2 Tuần, bấm để sổ / thu gọn chi tiết từng đợt */}
+                  <tr className="bg-amber-50/80 font-bold text-amber-950 border-t border-b border-amber-200">
+                    <td colSpan={3} className="p-0 border-r border-amber-200 text-[11px] font-black">
+                      <button
+                        type="button"
+                        onClick={() => toggleCycle('2_WEEKS')}
+                        aria-expanded={expandedCycles['2_WEEKS']}
+                        title={expandedCycles['2_WEEKS'] ? 'Thu gọn' : 'Xem chi tiết từng đợt'}
+                        className="w-full p-2.5 flex items-center gap-2 text-left cursor-pointer hover:bg-amber-100/70 transition-colors"
+                      >
+                        {expandedCycles['2_WEEKS'] ? (
+                          <ChevronDown className="w-4 h-4 shrink-0 text-amber-700" />
+                        ) : (
+                          <ChevronRight className="w-4 h-4 shrink-0 text-amber-700" />
+                        )}
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold">
+                          <Layers className="w-3 h-3 text-amber-700" />
+                          2. Lương 2 Tuần
+                        </span>
+                        <span>
+                          Cộng {visibleBiWeeklyRows.length} đợt (Tháng {selectedMonth}/{selectedYear})
+                        </span>
+                        <span className="ml-auto font-semibold text-amber-700">
+                          {expandedCycles['2_WEEKS'] ? 'Thu gọn' : 'Xem từng đợt'}
+                        </span>
+                      </button>
+                    </td>
+                    <td className="p-2.5 border-r border-amber-200 text-center">
+                      {cycleBreakdownStats.biWeeklySummary.workerCount} thợ
+                    </td>
+                    <td className="p-2.5 border-r border-amber-200 text-center font-mono">
+                      {cycleBreakdownStats.biWeeklySummary.totalWorkDays}
+                    </td>
+                    <td className="p-2.5 border-r border-amber-200 text-center font-mono">
+                      {cycleBreakdownStats.biWeeklySummary.totalOtHours}h
+                    </td>
+                    <td className="p-2.5 border-r border-amber-200 text-right font-mono">
+                      {formatVND(cycleBreakdownStats.biWeeklySummary.salaryByDays)}
+                    </td>
+                    <td className="p-2.5 border-r border-amber-200 text-right font-mono">
+                      {formatVND(cycleBreakdownStats.biWeeklySummary.overtimePay)}
+                    </td>
+                    <td className="p-2.5 text-right font-mono font-black">
+                      {formatVND(cycleBreakdownStats.biWeeklySummary.totalIncome)}
+                    </td>
+                  </tr>
+                  {expandedCycles['2_WEEKS'] && visibleBiWeeklyRows.map((row) => {
                     const hasData = row.totalIncome > 0 || row.totalWorkDays > 0;
                     return (
                       <tr
@@ -1458,14 +1527,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                         }`}
                       >
                         <td className="p-2.5 border-r border-slate-200 font-bold text-amber-900">
-                          {idx === 0 ? (
-                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px] font-extrabold">
-                              <Layers className="w-3 h-3 text-amber-700" />
-                              2. Lương 2 Tuần
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-400 pl-2">↳ Lương 2 Tuần</span>
-                          )}
+                          <span className="text-[11px] text-slate-400 pl-2">↳ Lương 2 Tuần</span>
                         </td>
                         <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
                           {row.periodLabel}
@@ -1494,30 +1556,6 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                       </tr>
                     );
                   })}
-                  {/* Dòng cộng Hệ Lương 2 Tuần */}
-                  <tr className="bg-amber-50/80 font-bold text-amber-950 border-t border-b border-amber-200">
-                    <td colSpan={3} className="p-2.5 border-r border-amber-200 uppercase text-[11px] font-black">
-                      Cộng Hệ Lương 2 Tuần (Tháng {selectedMonth}/{selectedYear})
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-center">
-                      {cycleBreakdownStats.biWeeklySummary.workerCount} thợ
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-center font-mono">
-                      {cycleBreakdownStats.biWeeklySummary.totalWorkDays}
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-center font-mono">
-                      {cycleBreakdownStats.biWeeklySummary.totalOtHours}h
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.salaryByDays)}
-                    </td>
-                    <td className="p-2.5 border-r border-amber-200 text-right font-mono">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.overtimePay)}
-                    </td>
-                    <td className="p-2.5 text-right font-mono font-black">
-                      {formatVND(cycleBreakdownStats.biWeeklySummary.totalIncome)}
-                    </td>
-                  </tr>
                 </>
               )}
 
