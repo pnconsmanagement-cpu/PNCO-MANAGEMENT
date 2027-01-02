@@ -334,7 +334,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       ) {
         return;
       }
-      items.push({
+      // Chia theo dự án đã ghi ở từng ngày chấm công, giống thợ thời vụ; ngày không xác định được dự án thì ghi theo bộ phận
+      items.push(...splitLaborByProject<LaborItem>({
         system: 'PERMANENT',
         periodKey: `${y}-${String(m).padStart(2, '0')}_PERM`,
         workerKey: `P:${emp.id}`,
@@ -355,7 +356,12 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
         netSalary: Number(emp.netSalary || 0),
         // Doanh nghiệp đóng: BHXH 17.5% + BHYT 3% + BHTN 1% = 21.5%
         companyInsurance: Math.round(Number(emp.insuranceSalary || 0) * 0.215),
-      });
+      }, getProjectSharesForMonth(
+        { project: emp.department || '', monthlyAttendance: emp.monthlyAttendance },
+        m,
+        y,
+        projects
+      )));
     });
 
     return items;
@@ -682,7 +688,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
       const group = groups.get(key) || {
         label: isPermanent ? 'Nhân viên chính thức' : it.system === 'TEAM' ? 'Tổ đội' : 'Thợ thời vụ',
         detail: isPermanent
-          ? 'Hồ sơ ghi theo bộ phận, không ghi dự án'
+          ? 'Những ngày chấm công chưa ghi dự án'
           : rawName
           ? `Ghi dự án "${rawName}", không có trong Danh Sách Dự Án`
           : 'Chưa ghi dự án',
