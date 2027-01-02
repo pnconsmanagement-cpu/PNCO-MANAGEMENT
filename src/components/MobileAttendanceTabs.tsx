@@ -1,7 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Building2, CalendarCheck, LayoutGrid, Phone, ShieldCheck, UserRound } from 'lucide-react';
 import { SeasonalWorker } from '../types';
-import { loadSafetyDocs, SafetyDoc, SafetyDocsResult } from '../services/hrRecordsService';
+import {
+  CccdSide,
+  HrPersonType,
+  loadSafetyDocs,
+  SafetyDoc,
+  SafetyDocsResult,
+  viewCccd,
+  viewCccdImage,
+} from '../services/hrRecordsService';
 
 export type MobileTab = 'CHAM_CONG' | 'AN_TOAN' | 'HO_SO' | 'KHAC';
 
@@ -59,7 +67,7 @@ const InfoCard: React.FC<{ title: string; rows: [string, string | undefined][] }
   </section>
 );
 
-/** Link chấm công có thể bị chuyển tiếp nên chỉ hiện 4 số cuối của CCCD và số tài khoản. */
+/** Link chấm công có thể bị chuyển tiếp nên chỉ hiện 4 số cuối của số tài khoản. */
 const maskNumber = (value?: string): string => {
   const s = String(value || '').trim();
   return s.length > 4 ? `•••• ${s.slice(-4)}` : s;
@@ -86,7 +94,8 @@ export const MobileProfileTab: React.FC<{
             ['Họ và tên', worker.fullName],
             ['Mã nhân viên', worker.code],
             ['Số điện thoại', worker.phone],
-            ['Số CCCD', maskNumber(worker.idCard)],
+            // Số CCCD dùng để mở hình CCCD ở Hồ sơ an toàn nên không hiện số nào ở đây
+            ['Số CCCD', worker.idCard ? 'Đã có' : ''],
           ]}
         />
         <InfoCard
@@ -139,21 +148,151 @@ const expiryStatus = (doc: SafetyDoc): { text: string; style: string } => {
   return { text: 'Còn hạn', style: 'bg-emerald-100 text-emerald-800' };
 };
 
-/** Hồ sơ an toàn chỉ xem: tên giấy tờ và hạn dùng, không có số giấy tờ và file gốc. */
-export const MobileSafetyTab: React.FC<{ workerCode: string; isPermanent: boolean }> = ({ workerCode, isPermanent }) => {
-  const [result, setResult] = useState<SafetyDocsResult | null>(null);
+const CCCD_SIDE_LABEL: Record<CccdSide, string> = { FRONT: 'Mặt trước', BACK: 'Mặt sau' };
+
+const CccdImage: React.FC<{ personType: HrPersonType; workerCode: string; cccd: string; side: CccdSide }> = ({
+  personType,
+  workerCode,
+  cccd,
+  side,
+}) => {
+  const [src, setSrc] = useState('');
+  const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setSrc('');
+    setError('');
+    viewCccdImage(personType, workerCode, cccd, side).then((r) => {
+      if (cancelled) return;
+      if (r.ok === true) setSrc(r.src);
+      else setError(r.error);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personType, workerCode, cccd, side, attempt]);
+
+  if (error) {
+    return (
+      <div role="status" className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-sm text-amber-900">
+        <p>{error}</p>
+        <button type="button" onClick={() => setAttempt((n) => n + 1)} className="mt-2 font-bold underline cursor-pointer">
+          Thử lại
+        </button>
+      </div>
+    );
+  }
+  if (!src) return <p role="status" className="rounded-xl bg-slate-100 py-10 text-center text-sm text-slate-600">Đang tải hình…</p>;
+  return (
+    <img
+      src={src}
+      alt={`CCCD ${CCCD_SIDE_LABEL[side].toLowerCase()}`}
+      onError={() => setError('Điện thoại này không mở được định dạng hình. Hãy báo Quản lý tải lại hình JPG.')}
+      className="w-full rounded-xl border border-slate-200"
+    />
+  );
+};
+
+/** Thông tin CCCD: ai cũng thấy đã có hình hay chưa, nhập đúng số CCCD mới thấy số và hình. */
+const CccdCard: React.FC<{ personType: HrPersonType; workerCode: string; sides: CccdSide[] }> = ({ personType, workerCode, sides }) => {
+  const [input, setInput] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState<{ number: string; issueDate: string; expiryDate: string } | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const number = input.replace(/\D/g, '');
+    if (number.length !== 12 && number.length !== 9) {
+      setError('Số CCCD có 12 số (CMND cũ có 9 số).');
+      return;
+    }
+    setChecking(true);
+    setError('');
+    const r = await viewCccd(personType, workerCode, number);
+    setChecking(false);
+    if (r.ok === true) setInfo(r);
+    else setError(r.error);
+  };
+
+  return (
+    <section className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs space-y-3">
+      <h2 className="text-sm font-extrabold text-slate-900">Thông tin CCCD</h2>
+      {info && (
+        <div className="text-sm text-slate-600 space-y-1">
+          <p>
+            Số CCCD: <strong className="text-slate-900">{info.number}</strong>
+          </p>
+          {info.issueDate && <p>Ngày cấp: {formatDate(info.issueDate.slice(0, 10))}</p>}
+          {info.expiryDate && <p>Hết hạn: {formatDate(info.expiryDate.slice(0, 10))}</p>}
+        </div>
+      )}
+      {(['FRONT', 'BACK'] as CccdSide[]).map((side) => {
+        const hasImage = sides.includes(side);
+        return (
+          <div key={side} className="space-y-1.5">
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-slate-600">{CCCD_SIDE_LABEL[side]}</span>
+              {!(info && hasImage) && (
+                <span className={hasImage ? 'font-bold text-emerald-800' : 'text-slate-500'}>{hasImage ? 'Đã có hình' : 'Chưa có hình'}</span>
+              )}
+            </div>
+            {info && hasImage && <CccdImage personType={personType} workerCode={workerCode} cccd={info.number} side={side} />}
+          </div>
+        );
+      })}
+      {!info && sides.length > 0 && (
+        <form onSubmit={handleSubmit} className="border-t border-slate-100 pt-3 space-y-2">
+          <label htmlFor="cccd-check" className="block text-sm font-bold text-slate-900">
+            Nhập số CCCD của bạn để xem hình
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="cccd-check"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={16}
+              className="min-w-0 flex-1 px-3 py-2.5 text-base border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500"
+            />
+            <button
+              type="submit"
+              disabled={checking}
+              className="px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-bold shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {checking ? 'Đang kiểm tra' : 'Xem hình'}
+            </button>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-rose-700">
+              {error}
+            </p>
+          )}
+        </form>
+      )}
+    </section>
+  );
+};
+
+/** Hồ sơ an toàn chỉ xem: CCCD, rồi tên và hạn dùng của các giấy tờ an toàn. */
+export const MobileSafetyTab: React.FC<{ workerCode: string; isPermanent: boolean }> = ({ workerCode, isPermanent }) => {
+  const [result, setResult] = useState<SafetyDocsResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const personType: HrPersonType = isPermanent ? 'PERMANENT' : 'SEASONAL';
+
+  useEffect(() => {
+    let cancelled = false;
     setResult(null);
-    loadSafetyDocs(isPermanent ? 'PERMANENT' : 'SEASONAL', workerCode).then((res) => {
+    loadSafetyDocs(personType, workerCode).then((res) => {
       if (!cancelled) setResult(res);
     });
     return () => {
       cancelled = true;
     };
-  }, [workerCode, isPermanent, attempt]);
+  }, [workerCode, personType, attempt]);
 
   return (
     <main className="max-w-xl mx-auto w-full px-3 sm:px-6 py-5 space-y-4">
@@ -175,9 +314,10 @@ export const MobileSafetyTab: React.FC<{ workerCode: string; isPermanent: boolea
         </div>
       ) : (
         <>
+          <CccdCard key={`${personType}:${workerCode}`} personType={personType} workerCode={workerCode} sides={result.cccdSides} />
           {result.docs.length === 0 && (
             <p className="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 text-sm font-bold text-slate-900">
-              Bạn chưa có giấy tờ an toàn nào trong hệ thống.
+              Bạn chưa có thẻ an toàn, chứng chỉ hay giấy khám sức khỏe trong hệ thống.
             </p>
           )}
           {result.docs.map((doc) => {

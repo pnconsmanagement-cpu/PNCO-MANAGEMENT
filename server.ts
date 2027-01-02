@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { initialCompanyConfig, initialEmployees } from './src/data/mockPayrollData';
 import { initialSeasonalWorkers } from './src/data/mockSeasonalWorkers';
-import { hrDriveStatus, hrDriveUpload } from './api/hr-drive';
+import { hrDriveStatus, hrDrivePost } from './api/hr-drive';
 import {
   sanitizeEmployeeMonthlyAttendance,
   isLegacy19MockEmployeeList,
@@ -223,7 +223,7 @@ app.get('/api/hr-drive', (req, res) => {
   res.status(r.status).json(r.body);
 });
 app.post('/api/hr-drive', async (req, res) => {
-  const r = await hrDriveUpload(req.body || {});
+  const r = await hrDrivePost(req.body || {});
   res.status(r.status).json(r.body);
 });
 

@@ -64,7 +64,7 @@ export function signTicket(secret: string, text: string, mode: SignMode = 'utf8'
 
 const isBadTicket = (loi?: string) => /vé không hợp lệ|ve khong hop le|invalid/i.test(String(loi || ''));
 
-async function callScript(url: string, body: Record<string, unknown>): Promise<{ ok?: boolean; url?: string; id?: string; loi?: string }> {
+async function callScript(url: string, body: Record<string, unknown>): Promise<{ ok?: boolean; url?: string; id?: string; loi?: string; mime?: string; data?: string }> {
   let r: Response;
   try {
     r = await fetch(url, {
@@ -208,6 +208,104 @@ export async function hrDriveUpload(b: any): Promise<HrDriveResponse> {
   return { status: 200, body: { ok: true, fileId: kq.id || '', url: kq.url, folder: subFolder } };
 }
 
+// ---------------------------------------------------------------------
+// XEM CCCD TRÊN LINK CHẤM CÔNG
+// Link chấm công mở thẳng không cần mật khẩu, nên phải nhập đúng số CCCD của chính người đó thì máy chủ mới trả ảnh.
+// Máy chủ tự tra file theo mã nhân viên, không nhận mã file Drive từ trình duyệt.
+// ---------------------------------------------------------------------
+const digits = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+
+const MAX_WRONG = 5;
+const LOCK_MS = 10 * 60 * 1000;
+const wrongTries = new Map<string, { count: number; until: number }>();
+
+async function readRows(path: string): Promise<any[]> {
+  const { base, key } = supabaseEnv();
+  const r = await fetch(`${base}/rest/v1/${path}`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+  if (!r.ok) throw new Error(`Supabase HTTP ${r.status}`);
+  const rows = await r.json();
+  return Array.isArray(rows) ? rows : [];
+}
+
+/** POST action=xemCccd: không có side thì trả thông tin CCCD, có side (FRONT / BACK) thì trả ảnh mặt đó */
+export async function hrCccdView(b: any): Promise<HrDriveResponse> {
+  const fail = (status: number, ma: string, loi: string): HrDriveResponse => ({ status, body: { ok: false, ma, loi } });
+  const type = b?.personType === 'SEASONAL' ? 'SEASONAL' : b?.personType === 'PERMANENT' ? 'PERMANENT' : '';
+  const code = String(b?.personCode || '').trim();
+  const entered = digits(b?.cccd);
+  const side = b?.side === 'FRONT' || b?.side === 'BACK' ? b.side : '';
+  if (!type || !code) return fail(400, 'THIEU', 'Thiếu thông tin nhân sự.');
+
+  const { base, key } = supabaseEnv();
+  if (!base || !key) return fail(200, 'CHUA_CAI', 'Máy chủ chưa kết nối dữ liệu nên chưa xem được CCCD. Hãy báo Quản lý.');
+
+  const tryKey = `${type}:${code}`;
+  const tries = wrongTries.get(tryKey);
+  if (tries && tries.until <= Date.now()) wrongTries.delete(tryKey);
+  else if (tries && tries.count >= MAX_WRONG) return fail(429, 'KHOA', 'Nhập sai nhiều lần. Hãy thử lại sau 10 phút.');
+
+  try {
+    const people = await readRows(`${type === 'SEASONAL' ? 'seasonal_workers' : 'employees'}?select=*&code=eq.${encodeURIComponent(code)}`);
+    if (people.length === 0) return fail(404, 'KHONG_CO', 'Không tìm thấy nhân viên này.');
+    const ids = people.map((p) => `"${String(p.id).replace(/["\\]/g, '')}"`).join(',');
+    const docs = await readRows(
+      `hr_documents?select=id,person_id,doc_number,issue_date,expiry_date&person_type=eq.${type}&person_id=in.(${encodeURIComponent(ids)})` +
+        `&doc_type=eq.CCCD&is_deleted=eq.false&replaced_by=is.null&order=created_at.desc`
+    );
+    const numbersOf = (p: any) =>
+      [
+        (type === 'SEASONAL' ? p.worker_data : p.employee_data)?.idCard,
+        p.id_card,
+        ...docs.filter((d) => String(d.person_id) === String(p.id)).map((d) => d.doc_number),
+      ]
+        .map(digits)
+        .filter((n) => n.length >= 9);
+    if (!people.some((p) => numbersOf(p).length > 0)) {
+      return fail(200, 'CHUA_CO_SO', 'Hệ thống chưa có số CCCD của bạn nên chưa xem được hình. Hãy báo Quản lý nhập số CCCD.');
+    }
+    const person = people.find((p) => numbersOf(p).includes(entered));
+    if (!person) {
+      wrongTries.set(tryKey, { count: (wrongTries.get(tryKey)?.count || 0) + 1, until: Date.now() + LOCK_MS });
+      return fail(403, 'SAI_SO', 'Số CCCD không đúng. Hãy kiểm tra lại.');
+    }
+    wrongTries.delete(tryKey);
+
+    const mine = docs.filter((d) => String(d.person_id) === String(person.id));
+    if (!side) {
+      return {
+        status: 200,
+        body: { ok: true, number: entered, issueDate: mine[0]?.issue_date || '', expiryDate: mine[0]?.expiry_date || '' },
+      };
+    }
+
+    const docIds = mine.map((d) => `"${String(d.id).replace(/["\\]/g, '')}"`).join(',');
+    const files = docIds
+      ? await readRows(
+          `hr_document_files?select=drive_file_id&document_id=in.(${encodeURIComponent(docIds)})&side=eq.${side}&is_deleted=eq.false&order=created_at.desc&limit=1`
+        )
+      : [];
+    const fileId = String(files[0]?.drive_file_id || '');
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(fileId)) return fail(404, 'CHUA_CO_HINH', 'Chưa có hình.');
+
+    const { url, secret } = env();
+    if (!url || !secret) return fail(200, 'CHUA_CAI', 'Chưa cài script Google Drive nên chưa xem được hình. Hãy báo Quản lý.');
+    const han = Date.now() + 10 * 60 * 1000;
+    const kq = await callScript(url, { doc: fileId, han, ve: signTicket(secret, `doc|${fileId}|${han}`) });
+    if (!kq.ok || !kq.data || !/^image\//.test(String(kq.mime))) {
+      // Script bản cũ chưa biết lệnh đọc nên trả "Thiếu dữ liệu"
+      return /thiếu dữ liệu/i.test(String(kq.loi || ''))
+        ? fail(200, 'SCRIPT_CU', 'Script Google Drive chưa có phần xem hình. Hãy báo Quản lý cập nhật script.')
+        : fail(200, 'LOI_DRIVE', kq.loi || 'Không đọc được hình trên Google Drive.');
+    }
+    return { status: 200, body: { ok: true, mime: kq.mime, data: kq.data } };
+  } catch {
+    return fail(502, 'LOI', 'Chưa tải được CCCD. Hãy thử lại.');
+  }
+}
+
+/** POST: chọn việc theo action */
+export const hrDrivePost = (b: any): Promise<HrDriveResponse> => (b?.action === 'xemCccd' ? hrCccdView(b) : hrDriveUpload(b));
+
 export const config = { api: { bodyParser: { sizeLimit: '4.5mb' } } };
 
 export default async function handler(req: any, res: any) {
@@ -224,6 +322,7 @@ export default async function handler(req: any, res: any) {
       body = {};
     }
   }
-  const r = await hrDriveUpload(body || {});
+  const r = await hrDrivePost(body || {});
+  res.setHeader('Cache-Control', 'no-store');
   return res.status(r.status).json(r.body);
 }

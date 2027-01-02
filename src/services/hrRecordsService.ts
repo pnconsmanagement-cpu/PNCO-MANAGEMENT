@@ -798,7 +798,11 @@ export interface SafetyDoc {
   expiryDate?: string;
 }
 
-export type SafetyDocsResult = { ok: true; docs: SafetyDoc[]; missing: string[] } | { ok: false };
+export type CccdSide = 'FRONT' | 'BACK';
+
+export type SafetyDocsResult =
+  | { ok: true; docs: SafetyDoc[]; missing: string[]; cccdSides: CccdSide[] }
+  | { ok: false };
 
 /**
  * Giấy tờ an toàn đang dùng của đúng 1 người.
@@ -823,6 +827,14 @@ export const loadSafetyDocs = async (type: HrPersonType, workerCode: string): Pr
       .is('replaced_by', null);
     if (docs.error) return { ok: false };
 
+    // CCCD: chỉ hỏi đã có hình mặt nào. Hình và số CCCD do máy chủ trả sau khi nhập đúng số (viewCccd)
+    const cccdIds = docs.data.filter((d: any) => d.doc_type === 'CCCD').map((d: any) => String(d.id));
+    const cccdFiles = cccdIds.length
+      ? await client.from('hr_document_files').select('side').in('document_id', cccdIds).eq('is_deleted', false)
+      : { data: [], error: null };
+    if (cccdFiles.error) return { ok: false };
+    const cccdSides = (['FRONT', 'BACK'] as CccdSide[]).filter((side) => cccdFiles.data.some((f: any) => f.side === side));
+
     const safetyTypes: { code: string; name: string }[] = types.data.filter((t: any) => !NON_SAFETY_DOC_TYPES.has(t.code));
     const result: SafetyDoc[] = [];
     const missing: string[] = [];
@@ -833,8 +845,38 @@ export const loadSafetyDocs = async (type: HrPersonType, workerCode: string): Pr
         result.push({ id: String(r.id), name: s(r.doc_name) || t.name, issueDate: dateOnly(r.issue_date), expiryDate: dateOnly(r.expiry_date) });
       }
     }
-    return { ok: true, docs: result, missing };
+    return { ok: true, docs: result, missing, cccdSides };
   } catch {
     return { ok: false };
   }
+};
+
+export type CccdResponse<T> = ({ ok: true } & T) | { ok: false; error: string };
+
+const requestCccd = async <T>(body: Record<string, string>): Promise<CccdResponse<T>> => {
+  try {
+    const r = await fetch('/api/hr-drive', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'xemCccd', ...body }),
+    });
+    const j = await r.json();
+    return j.ok ? j : { ok: false, error: j.loi || 'Chưa tải được CCCD. Hãy thử lại.' };
+  } catch {
+    return { ok: false, error: 'Chưa tải được CCCD. Hãy kiểm tra mạng rồi thử lại.' };
+  }
+};
+
+/** Nhập đúng số CCCD của chính người này thì máy chủ mới trả thông tin */
+export const viewCccd = (personType: HrPersonType, personCode: string, cccd: string) =>
+  requestCccd<{ number: string; issueDate: string; expiryDate: string }>({ personType, personCode, cccd });
+
+export const viewCccdImage = async (
+  personType: HrPersonType,
+  personCode: string,
+  cccd: string,
+  side: CccdSide
+): Promise<CccdResponse<{ src: string }>> => {
+  const r = await requestCccd<{ mime: string; data: string }>({ personType, personCode, cccd, side });
+  return r.ok === true ? { ok: true, src: `data:${r.mime};base64,${r.data}` } : r;
 };
