@@ -35,7 +35,7 @@ import {
   doesAdvanceBelongToMonth,
   getWeekOwnerMonth,
 } from '../data/mockSeasonalWorkers';
-import { syncEmployeeForMonth, recomputeEmployeePayroll, getYearOptions } from '../utils/payrollCalculator';
+import { syncEmployeeForMonth, getYearOptions } from '../utils/payrollCalculator';
 
 interface FinancialReportTabProps {
   employees?: Employee[];
@@ -310,7 +310,15 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
     employees.forEach((e) => {
       const synced = syncEmployeeForMonth(e, m, y, stdDays);
       const adv = sumWorkerAdvancesForTimeRange(advances, 'PERMANENT', synced, { year: y, month: m });
-      const emp = recomputeEmployeePayroll({ ...synced, advancePayment: adv });
+      // Giống Bản Lương: chỉ cấn trừ tạm ứng, KHÔNG tính lại lương (tính lại sẽ làm mất hệ số tăng ca x2.0 / x3.0)
+      const totalDeductions =
+        Number(synced.totalInsurance || 0) + Number(synced.personalIncomeTax || 0) + adv;
+      const emp = {
+        ...synced,
+        advancePayment: adv,
+        totalDeductions,
+        netSalary: Math.max(0, Number(synced.totalIncome || 0) - totalDeductions),
+      };
       if (
         emp.status === 'RESIGNED' ||
         emp.selectedForAttendance === false ||
@@ -1253,7 +1261,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </span>
               </div>
               <div className="text-base font-black text-sky-900 font-mono mt-1">
-                {formatVND(cycleBreakdownStats.weeklySummary.netSalary)}
+                {formatVND(cycleBreakdownStats.weeklySummary.totalIncome)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {cycleBreakdownStats.weeklySummary.workerCount} thợ •{' '}
@@ -1277,7 +1285,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </span>
               </div>
               <div className="text-base font-black text-amber-800 font-mono mt-1">
-                {formatVND(cycleBreakdownStats.biWeeklySummary.netSalary)}
+                {formatVND(cycleBreakdownStats.biWeeklySummary.totalIncome)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {cycleBreakdownStats.biWeeklySummary.workerCount} thợ •{' '}
@@ -1300,7 +1308,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </span>
               </div>
               <div className="text-base font-black text-emerald-800 font-mono mt-1">
-                {formatVND(cycleBreakdownStats.monthlySummary.netSalary)}
+                {formatVND(cycleBreakdownStats.monthlySummary.totalIncome)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {cycleBreakdownStats.monthlySummary.workerCount} thợ •{' '}
@@ -1323,7 +1331,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </span>
               </div>
               <div className="text-base font-black text-purple-800 font-mono mt-1">
-                {formatVND(cycleBreakdownStats.teamSummary.netSalary)}
+                {formatVND(cycleBreakdownStats.teamSummary.totalIncome)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {cycleBreakdownStats.teamSummary.workerCount} người •{' '}
@@ -1346,7 +1354,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </span>
               </div>
               <div className="text-base font-black text-indigo-800 font-mono mt-1">
-                {formatVND(cycleBreakdownStats.permanentSummary.netSalary)}
+                {formatVND(cycleBreakdownStats.permanentSummary.totalIncome)}
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
                 {cycleBreakdownStats.permanentSummary.workerCount} NV •{' '}
