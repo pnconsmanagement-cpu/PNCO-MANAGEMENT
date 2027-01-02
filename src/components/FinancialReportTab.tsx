@@ -1373,7 +1373,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200 text-[11px] uppercase">
-                <th className="p-2.5 border-r border-slate-200 w-44">Hệ Lương</th>
+                <th className="p-2.5 border-r border-slate-200 w-60">Hệ Lương</th>
                 <th className="p-2.5 border-r border-slate-200 min-w-[180px]">Kỳ Tính Lương</th>
                 <th className="p-2.5 border-r border-slate-200 text-center w-28">Khoảng Ngày</th>
                 <th className="p-2.5 border-r border-slate-200 text-center w-24">Nhân Sự</th>
@@ -1443,7 +1443,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           hasData ? 'bg-white hover:bg-sky-50/40' : 'bg-slate-50/40 text-slate-400'
                         }`}
                       >
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-sky-900">
+                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-sky-900">
                           <span className="text-[11px] text-slate-400 pl-2">↳ Lương 1 Tuần</span>
                         </td>
                         <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
@@ -1534,7 +1534,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           hasData ? 'bg-white hover:bg-amber-50/40' : 'bg-slate-50/40 text-slate-400'
                         }`}
                       >
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-amber-900">
+                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-amber-900">
                           <span className="text-[11px] text-slate-400 pl-2">↳ Lương 2 Tuần</span>
                         </td>
                         <td className="p-2.5 border-r border-slate-200 font-bold text-slate-800">
@@ -1579,8 +1579,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           hasData ? 'bg-white hover:bg-emerald-50/40' : 'bg-slate-50/40 text-slate-400'
                         }`}
                       >
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-emerald-900">
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">
+                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-emerald-900">
+                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">
                             <Calendar className="w-3 h-3 text-emerald-700" />
                             3. Lương Tháng
                           </span>
@@ -1614,7 +1614,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   })}
                   {/* Dòng cộng Hệ Lương Tháng */}
                   <tr className="bg-emerald-50/80 font-bold text-emerald-950 border-t border-b border-emerald-200">
-                    <td colSpan={3} className="p-2.5 border-r border-emerald-200 uppercase text-[11px] font-black">
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-emerald-200 uppercase text-[11px] font-black">
                       Cộng Hệ Lương Tháng (Tháng {selectedMonth}/{selectedYear})
                     </td>
                     <td className="p-2.5 border-r border-emerald-200 text-center">
@@ -1651,8 +1651,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           hasData ? 'bg-white hover:bg-purple-50/40' : 'bg-slate-50/40 text-slate-400'
                         }`}
                       >
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-purple-900">
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-100 text-purple-900 text-[11px] font-extrabold">
+                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-purple-900">
+                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-purple-100 text-purple-900 text-[11px] font-extrabold">
                             <Building className="w-3 h-3 text-purple-700" />
                             4. Hệ Lương Tổ Đội
                           </span>
@@ -1686,7 +1686,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   })}
                   {/* Dòng cộng Hệ Lương Tổ Đội */}
                   <tr className="bg-purple-50/80 font-bold text-purple-950 border-t border-b border-purple-200">
-                    <td colSpan={3} className="p-2.5 border-r border-purple-200 uppercase text-[11px] font-black">
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-purple-200 uppercase text-[11px] font-black">
                       Cộng Hệ Lương Tổ Đội (Tháng {selectedMonth}/{selectedYear})
                     </td>
                     <td className="p-2.5 border-r border-purple-200 text-center">
@@ -1723,8 +1723,8 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                           hasData ? 'bg-white hover:bg-indigo-50/40' : 'bg-slate-50/40 text-slate-400'
                         }`}
                       >
-                        <td className="p-2.5 border-r border-slate-200 font-bold text-indigo-900">
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[11px] font-extrabold">
+                        <td className="p-2.5 pl-[34px] border-r border-slate-200 font-bold text-indigo-900">
+                          <span className="whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[11px] font-extrabold">
                             <Users className="w-3 h-3 text-indigo-700" />
                             5. Hệ Lương NV Chính Thức
                           </span>
@@ -1758,7 +1758,7 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                   })}
                   {/* Dòng cộng Hệ Lương Nhân Viên Chính Thức */}
                   <tr className="bg-indigo-50/80 font-bold text-indigo-950 border-t border-b border-indigo-200">
-                    <td colSpan={3} className="p-2.5 border-r border-indigo-200 uppercase text-[11px] font-black">
+                    <td colSpan={3} className="p-2.5 pl-[34px] border-r border-indigo-200 uppercase text-[11px] font-black">
                       Cộng Hệ Lương Nhân Viên Chính Thức (Tháng {selectedMonth}/{selectedYear})
                     </td>
                     <td className="p-2.5 border-r border-indigo-200 text-center">
@@ -1901,34 +1901,36 @@ export const FinancialReportTab: React.FC<FinancialReportTabProps> = ({
                 </td>
               </tr>
 
-              {/* Hàng 3: Tổ đội */}
-              <tr className="hover:bg-slate-50">
-                <td className="p-3 border-r border-slate-200 font-bold text-indigo-800 flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
-                  <span>3. Nhân viên tổ đội thi công (Khoán công trình)</span>
-                </td>
-                <td className="p-3 border-r border-slate-200 text-center font-semibold">
-                  {teamStats.count} người
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.baseTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.otTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
-                  {formatVND(teamStats.allowanceTotal)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
-                  {formatVND(teamStats.totalIncome)}
-                </td>
-                <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
-                  0 đ (Khoán tổ đội)
-                </td>
-                <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
-                  {formatVND(teamStats.netTotal)}
-                </td>
-              </tr>
+              {/* Hàng 3: Tổ đội — chỉ hiện khi kỳ đang xem có số liệu */}
+              {(teamStats.count > 0 || teamStats.totalIncome > 0) && (
+                <tr className="hover:bg-slate-50">
+                  <td className="p-3 border-r border-slate-200 font-bold text-indigo-800 flex items-center gap-2">
+                    <div className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+                    <span>3. Nhân viên tổ đội thi công (Khoán công trình)</span>
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-center font-semibold">
+                    {teamStats.count} người
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.baseTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.otTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-medium">
+                    {formatVND(teamStats.allowanceTotal)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono font-bold text-slate-900">
+                    {formatVND(teamStats.totalIncome)}
+                  </td>
+                  <td className="p-3 border-r border-slate-200 text-right font-mono text-slate-400">
+                    0 đ (Khoán tổ đội)
+                  </td>
+                  <td className="p-3 text-right font-mono font-black text-emerald-800 bg-emerald-50/50">
+                    {formatVND(teamStats.netTotal)}
+                  </td>
+                </tr>
+              )}
 
               {/* Hàng Tổng Cộng */}
               <tr className="bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300">
