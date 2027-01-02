@@ -784,3 +784,57 @@ export const daysUntil = (str?: string | null, from: Date = todayStart()): numbe
   if (!d) return null;
   return Math.round((d.getTime() - from.getTime()) / 86400000);
 };
+
+// ---------------------------------------------------------------------
+// HỒ SƠ AN TOÀN trên link chấm công (chỉ xem, 1 người)
+// ---------------------------------------------------------------------
+/** Giấy tờ không thuộc hồ sơ an toàn */
+const NON_SAFETY_DOC_TYPES = new Set<HrDocType>(['CCCD', 'HDLD', 'KHAC']);
+
+export interface SafetyDoc {
+  id: string;
+  name: string;
+  issueDate?: string;
+  expiryDate?: string;
+}
+
+export type SafetyDocsResult = { ok: true; docs: SafetyDoc[]; missing: string[] } | { ok: false };
+
+/**
+ * Giấy tờ an toàn đang dùng của đúng 1 người.
+ * Link chấm công có thể bị chuyển tiếp nên không tải số giấy tờ, link file và dữ liệu của người khác.
+ */
+export const loadSafetyDocs = async (type: HrPersonType, workerCode: string): Promise<SafetyDocsResult> => {
+  const client: any = isSupabaseConfigured() ? getSupabaseClient() : null;
+  if (!client || !workerCode) return { ok: false };
+  try {
+    // Hồ sơ gắn theo id, còn link chấm công chỉ có mã nhân viên
+    const [people, types] = await Promise.all([
+      client.from(type === 'PERMANENT' ? 'employees' : 'seasonal_workers').select('id').eq('code', workerCode),
+      client.from('hr_document_types').select('code,name,sort_order').eq('is_active', true).order('sort_order'),
+    ]);
+    if (people.error || types.error || !people.data?.length) return { ok: false };
+    const docs = await client
+      .from('hr_documents')
+      .select('id,doc_type,doc_name,issue_date,expiry_date')
+      .eq('person_type', type)
+      .in('person_id', people.data.map((p: any) => String(p.id)))
+      .eq('is_deleted', false)
+      .is('replaced_by', null);
+    if (docs.error) return { ok: false };
+
+    const safetyTypes: { code: string; name: string }[] = types.data.filter((t: any) => !NON_SAFETY_DOC_TYPES.has(t.code));
+    const result: SafetyDoc[] = [];
+    const missing: string[] = [];
+    for (const t of safetyTypes) {
+      const rows = docs.data.filter((d: any) => d.doc_type === t.code);
+      if (rows.length === 0) missing.push(t.name);
+      for (const r of rows) {
+        result.push({ id: String(r.id), name: s(r.doc_name) || t.name, issueDate: dateOnly(r.issue_date), expiryDate: dateOnly(r.expiry_date) });
+      }
+    }
+    return { ok: true, docs: result, missing };
+  } catch {
+    return { ok: false };
+  }
+};

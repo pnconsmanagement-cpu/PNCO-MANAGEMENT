@@ -33,7 +33,7 @@ import {
 } from '../utils/seasonalAttendanceHelper';
 import { syncEmployeeForMonth } from '../utils/payrollCalculator';
 import { MobileAttendanceShareModal } from './MobileAttendanceShareModal';
-import { MobileOtherTab, MobileProfileTab, MobileTab, MobileTabBar } from './MobileAttendanceTabs';
+import { MobileOtherTab, MobileProfileTab, MobileSafetyTab, MobileTab, MobileTabBar } from './MobileAttendanceTabs';
 import { saveAttendanceToServer, fetchServerData, subscribeToSync } from '../services/backendSyncService';
 import {
   findProjectByName,
@@ -958,8 +958,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
   const isPermanentWorker =
     Boolean((currentWorker as any)?.__isPermanentEmployee) || /^(PNC0\d+|PERM_)/i.test(currentWorker?.code || '');
-  const [pickedTab, setPickedTab] = useState<MobileTab>('CHAM_CONG');
-  const activeTab: MobileTab = pickedTab === 'KHAC' && !isPermanentWorker ? 'CHAM_CONG' : pickedTab;
+  const [activeTab, setActiveTab] = useState<MobileTab>('CHAM_CONG');
 
   // Dự án của ngày đã chấm; nhân viên chính thức tính theo phòng ban nên chỉ lấy dự án đã ghi ở ngày đó
   const getMarkedDayProject = (detail: DailyAttendanceDetail | undefined, day: number): Project | undefined =>
@@ -1806,6 +1805,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         </div>
       </main>
 
+      {activeTab === 'AN_TOAN' && (
+        <MobileSafetyTab workerCode={currentWorker?.code || selectedWorkerCode} isPermanent={isPermanentWorker} />
+      )}
       {activeTab === 'HO_SO' && (
         <MobileProfileTab
           worker={currentWorker}
@@ -1818,9 +1820,8 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
 
       <MobileTabBar
         activeTab={activeTab}
-        isPermanent={isPermanentWorker}
         onChange={(tab) => {
-          setPickedTab(tab);
+          setActiveTab(tab);
           window.scrollTo(0, 0);
         }}
       />
