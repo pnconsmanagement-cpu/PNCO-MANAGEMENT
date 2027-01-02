@@ -8,6 +8,7 @@
  * - Link chấm công di động cho thợ (?view=chamcong / ?worker=...) KHÔNG cần đăng nhập.
  */
 import { getSupabaseClient, isSupabaseConfigured } from './supabaseService';
+import { clearManagerToken, readSession, SESSION_KEY, writeSession } from './managerSession';
 
 export type UserRole = 'ADMIN' | 'KE_TOAN' | 'CHAM_CONG' | 'TUY_CHINH';
 
@@ -81,13 +82,7 @@ export interface AppUser {
   lastLoginAt?: string;
 }
 
-export interface AuthSession {
-  username: string;
-  token: string;
-}
-
 const USERS_CACHE_KEY = 'pncons_app_users_cache';
-const SESSION_KEY = 'pncons_auth_session';
 const CLOUD_ROW_ID = 'app_users';
 
 // ---------------------------------------------------------------------
@@ -236,7 +231,7 @@ export const effectivePermissions = (user: AppUser | null | undefined): Set<Perm
 // ---------------------------------------------------------------------
 // Lưu / tải danh sách tài khoản
 // ---------------------------------------------------------------------
-const sanitizeUsers = (raw: unknown): AppUser[] => {
+export const sanitizeUsers = (raw: unknown): AppUser[] => {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((u: any) => u && typeof u.username === 'string' && u.passwordHash && u.salt)
@@ -324,15 +319,10 @@ export const saveUsers = async (users: AppUser[]): Promise<{ success: boolean; m
 // ---------------------------------------------------------------------
 // Phiên đăng nhập
 // ---------------------------------------------------------------------
-const sessionTokenFor = (user: AppUser) => sha256Hex(`${user.username}|${user.passwordHash}|pncons-session`);
+export const sessionTokenFor = (user: AppUser) => sha256Hex(`${user.username}|${user.passwordHash}|pncons-session`);
 
 export const saveSession = (user: AppUser, remember: boolean) => {
-  const payload = JSON.stringify({ username: user.username, token: sessionTokenFor(user) } as AuthSession);
-  try {
-    sessionStorage.setItem(SESSION_KEY, payload);
-    if (remember) localStorage.setItem(SESSION_KEY, payload);
-    else localStorage.removeItem(SESSION_KEY);
-  } catch {}
+  writeSession({ username: user.username, token: sessionTokenFor(user) }, remember);
 };
 
 /** Phiên hiện tại có được "Ghi nhớ đăng nhập" không */
@@ -345,6 +335,7 @@ export const isSessionRemembered = (): boolean => {
 };
 
 export const clearSession = () => {
+  clearManagerToken();
   try {
     sessionStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(SESSION_KEY);
@@ -353,17 +344,7 @@ export const clearSession = () => {
 
 /** Tìm tài khoản đang đăng nhập (phiên mất hiệu lực khi tài khoản bị khóa/xóa hoặc đổi mật khẩu) */
 export const resolveSession = (users: AppUser[]): AppUser | null => {
-  let raw: string | null = null;
-  try {
-    raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
-  } catch {}
-  if (!raw) return null;
-  try {
-    const s = JSON.parse(raw) as AuthSession;
-    const user = users.find((u) => u.username === s.username);
-    if (!user || !user.active || sessionTokenFor(user) !== s.token) return null;
-    return user;
-  } catch {
-    return null;
-  }
+  const s = readSession();
+  const user = s && users.find((u) => u.username === s.username);
+  return user && user.active && sessionTokenFor(user) === s.token ? user : null;
 };

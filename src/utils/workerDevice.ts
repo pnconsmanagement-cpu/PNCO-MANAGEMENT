@@ -34,3 +34,17 @@ export const isWorkerDevice = (): boolean => {
     return false;
   }
 };
+
+/**
+ * Máy nhân viên từng mở link kiểu cũ còn giữ khóa Supabase và bản sao dữ liệu cả công ty: xóa khi mở link mới.
+ * Giữ lại các ngày công người đó đang chấm (pncons_mobile_days_...).
+ */
+export const forgetCompanyData = (): void => {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (/^(payroll_|supabase_config_|pncons_mobile_worker_)/.test(key) || key === 'pncons_app_users_cache') {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {}
+};

@@ -10,13 +10,15 @@ import {
 } from '../services/authService';
 
 interface LoginScreenProps {
+  /** Có khi dữ liệu đã khóa: máy chủ kiểm tra mật khẩu, trình duyệt không tải danh sách tài khoản. Trả về lời báo lỗi, null là đúng */
+  onServerLogin?: (username: string, password: string, remember: boolean) => Promise<string | null>;
   companyName?: string;
   /** null = đang tải danh sách tài khoản */
-  usersState: LoadUsersResult | null;
-  onRetry: () => void;
-  onLoggedIn: (user: AppUser, remember: boolean) => void;
+  usersState?: LoadUsersResult | null;
+  onRetry?: () => void;
+  onLoggedIn?: (user: AppUser, remember: boolean) => void;
   /** Tạo tài khoản quản trị đầu tiên (chỉ khi chưa có tài khoản nào) */
-  onCreateFirstAdmin: (user: AppUser) => Promise<{ success: boolean; message: string }>;
+  onCreateFirstAdmin?: (user: AppUser) => Promise<{ success: boolean; message: string }>;
 }
 
 const inputCls =
@@ -24,7 +26,8 @@ const inputCls =
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   companyName,
-  usersState,
+  onServerLogin,
+  usersState = null,
   onRetry,
   onLoggedIn,
   onCreateFirstAdmin,
@@ -39,14 +42,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [busy, setBusy] = useState(false);
 
   const users = usersState?.users || [];
-  const loading = usersState === null;
+  const loading = !onServerLogin && usersState === null;
   // Chỉ cho tạo quản trị đầu tiên khi chắc chắn chưa có tài khoản nào (đọc được Cloud, hoặc máy chưa nối Cloud)
-  const isFirstSetup = !loading && users.length === 0 && usersState.source !== 'cache';
-  const cloudUnreachableNoUsers = !loading && users.length === 0 && usersState.source === 'cache';
+  const isFirstSetup = !onServerLogin && !loading && users.length === 0 && usersState.source !== 'cache';
+  const cloudUnreachableNoUsers = !onServerLogin && !loading && users.length === 0 && usersState.source === 'cache';
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (onServerLogin) {
+      setBusy(true);
+      setError(await onServerLogin(normalizeUsername(username), password, remember));
+      setBusy(false);
+      return;
+    }
     const uname = normalizeUsername(username);
     const user = users.find((u) => u.username === uname);
     if (!user || !verifyPassword(user, password)) {
@@ -57,7 +66,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setError('Tài khoản này đã bị khóa. Vui lòng liên hệ quản trị.');
       return;
     }
-    onLoggedIn(user, remember);
+    onLoggedIn?.(user, remember);
   };
 
   const handleSetup = async (e: React.FormEvent) => {
@@ -71,10 +80,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     if (password !== password2) return setError('Hai lần nhập mật khẩu không khớp.');
     setBusy(true);
     const user = createUserRecord({ username: uname, fullName, role: 'ADMIN', password });
-    const res = await onCreateFirstAdmin(user);
+    const res = await onCreateFirstAdmin!(user);
     setBusy(false);
     if (!res.success) return setError(res.message);
-    onLoggedIn(user, remember);
+    onLoggedIn?.(user, remember);
   };
 
   return (
@@ -161,7 +170,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <KeyRound className="w-5 h-5" />
                 <h1 className="text-base font-black">Đăng nhập</h1>
               </div>
-              {usersState.source === 'cache' && (
+              {usersState?.source === 'cache' && (
                 <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                   Đang dùng danh sách tài khoản lưu trên máy này (chưa tải được từ Cloud).
                 </div>
@@ -199,9 +208,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {error && <div className="text-xs font-semibold text-rose-600">{error}</div>}
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-lg bg-[#0f3d64] hover:bg-[#174877] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                disabled={busy}
+                className="w-full py-2.5 rounded-lg bg-[#0f3d64] hover:bg-[#174877] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <LogIn className="w-4 h-4" />
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}
                 Đăng nhập
               </button>
               <p className="text-[11px] text-slate-500 text-center">Quên mật khẩu? Liên hệ quản trị để đặt lại.</p>

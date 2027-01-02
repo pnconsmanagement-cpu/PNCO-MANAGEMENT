@@ -24,6 +24,7 @@ import { ZaloOASettingsModal } from './components/ZaloOASettingsModal';
 import { BatchSendZaloModal } from './components/BatchSendZaloModal';
 import { SupabaseSyncModal } from './components/SupabaseSyncModal';
 import { rememberWorkerDevice } from './utils/workerDevice';
+import { getManagerToken, isDataLocked, loginOnServer } from './services/managerSession';
 import { MobileAttendanceApp } from './components/MobileAttendanceApp';
 import { LoginScreen } from './components/LoginScreen';
 import { ChangePasswordModal } from './components/PhanQuyenTab';
@@ -994,6 +995,11 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Đổi phiên đăng nhập lấy phiên Supabase ngay sau khi đăng nhập; file SQL khóa dữ liệu dựa vào lần này để biết máy chủ đã chạy
+  useEffect(() => {
+    if (currentUser) void getManagerToken();
+  }, [currentUser?.username]);
+
   const userPerms = useMemo(() => effectivePermissions(currentUser), [currentUser]);
   const isAdminUser = currentUser?.role === 'ADMIN';
   const canView = (key: PermissionKey) => userPerms.has(key);
@@ -1011,9 +1017,11 @@ export default function App() {
     return res;
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (hasUnsavedChangesRef.current) {
-      void handleManualForceSync();
+      const saving = handleManualForceSync();
+      // Dữ liệu đã khóa: phải lưu xong rồi mới bỏ phiên, bỏ trước thì Cloud từ chối lần lưu này
+      if (isDataLocked()) await saving;
     }
     clearSession();
     setCurrentUser(null);
@@ -5755,6 +5763,15 @@ export default function App() {
     return (
       <LoginScreen
         companyName={config.name}
+        onServerLogin={
+          isDataLocked()
+            ? async (username, password, remember) => {
+                const error = await loginOnServer(username, password, remember);
+                if (!error) window.location.reload();
+                return error;
+              }
+            : undefined
+        }
         usersState={authUsers}
         onRetry={() => {
           setAuthUsers(null);

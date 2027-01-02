@@ -24,6 +24,12 @@ const rebuildIndex = () => {
   lockedDayIndex = idx;
 };
 
+/** Trang chấm công mở bằng link riêng: máy chủ chỉ gửi các ngày đã chốt của đúng người đó. */
+export const setLockedDatesOf = (workerCode: string, dates: string[]) => {
+  lockedDayIndex = new Map([[workerCode, new Set(dates)]]);
+  listeners.forEach((fn) => fn());
+};
+
 export const getPeriodLocks = () => locks;
 export const isLockTableMissing = () => tableMissing;
 
