@@ -586,18 +586,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* CÁC MỤC BÁO CÁO & DỰ ÁN */}
           {[
             {
+              id: 'FINANCIAL_REPORT' as TabType,
+              label: '3. Báo Cáo Tài Chính',
+              sublabel: 'Dòng tiền & Chi phí lương',
+              icon: PieChart,
+            },
+            {
               id: 'PROJECTS' as TabType,
-              label: '3. Danh Sách Dự Án',
+              label: '4. Danh Sách Dự Án',
               sublabel: 'Công trình & ngân sách',
               icon: Building2,
               badge: projectCount,
               badgeColor: 'bg-emerald-500 text-white font-black',
-            },
-            {
-              id: 'FINANCIAL_REPORT' as TabType,
-              label: '4. Báo Cáo Tài Chính',
-              sublabel: 'Dòng tiền & Chi phí lương',
-              icon: PieChart,
             },
             {
               id: 'DATA_AUDIT' as TabType,

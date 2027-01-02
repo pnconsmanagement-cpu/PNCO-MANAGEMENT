@@ -68,8 +68,8 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
     { id: 'HR_MANAGEMENT', label: '0. HỒ SƠ NHÂN SỰ', icon: FolderOpen },
     { id: 'PERMANENT_EMPLOYEES', label: '1. NHÂN VIÊN CHÍNH THỨC', icon: Users, badge: employeeCount, badgeColor: 'bg-sky-500 text-white font-black' },
     { id: 'SEASONAL_WORKERS', label: '2. NHÂN VIÊN THỜI VỤ', icon: HardHat, badge: seasonalCount, badgeColor: 'bg-amber-500 text-slate-950 font-black' },
-    { id: 'PROJECTS', label: '3. DỰ ÁN CÔNG TRÌNH', icon: Building, badge: projectCount },
-    { id: 'FINANCIAL_REPORT', label: '4. BÁO CÁO TÀI CHÍNH', icon: TrendingUp },
+    { id: 'FINANCIAL_REPORT', label: '3. BÁO CÁO TÀI CHÍNH', icon: TrendingUp },
+    { id: 'PROJECTS', label: '4. DỰ ÁN CÔNG TRÌNH', icon: Building, badge: projectCount },
     { id: 'DATA_AUDIT', label: '5. KIỂM TRA DỮ LIỆU', icon: ShieldAlert, badge: auditIssuesCount },
     { id: 'SETTINGS', label: 'CÀI ĐẶT', icon: Settings },
   ] as TabItem[]).filter((t) => {

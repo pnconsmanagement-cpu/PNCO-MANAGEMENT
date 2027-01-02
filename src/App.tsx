@@ -6237,7 +6237,7 @@ export default function App() {
                 </div>
               )}
 
-              {/* Tab 3: Danh Sách Dự Án */}
+              {/* Tab 4: Danh Sách Dự Án */}
               {activeTab === 'PROJECTS' && (
                 <ProjectsTab
                   projects={projects}
@@ -6253,7 +6253,7 @@ export default function App() {
                 />
               )}
 
-              {/* Tab 4: Báo Cáo Tài Chính */}
+              {/* Tab 3: Báo Cáo Tài Chính */}
               {activeTab === 'FINANCIAL_REPORT' && (
                 <FinancialReportTab
                   employees={syncedEmployees}

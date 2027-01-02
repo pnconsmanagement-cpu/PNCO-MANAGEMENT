@@ -37,8 +37,8 @@ export const PERMISSION_DEFS: Array<{ key: PermissionKey; label: string; group: 
   { key: 'SEA_ATTENDANCE', label: '2.2 Chấm công thời vụ', group: 'Nhân viên thời vụ' },
   { key: 'SEA_PAYROLL', label: '2.3 Bản lương thời vụ', group: 'Nhân viên thời vụ' },
   { key: 'SEA_ADVANCES', label: '2.4 Ứng lương thời vụ', group: 'Nhân viên thời vụ' },
-  { key: 'PROJECTS', label: '3. Dự án công trình', group: 'Khác' },
-  { key: 'FINANCIAL_REPORT', label: '4. Báo cáo tài chính', group: 'Khác' },
+  { key: 'FINANCIAL_REPORT', label: '3. Báo cáo tài chính', group: 'Khác' },
+  { key: 'PROJECTS', label: '4. Dự án công trình', group: 'Khác' },
   { key: 'DATA_AUDIT', label: '5. Kiểm tra dữ liệu', group: 'Khác' },
   { key: 'SETTINGS', label: 'Cài đặt (Cloud, Zalo, Công ty, Chấm công di động)', group: 'Khác' },
 ];
