@@ -741,7 +741,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
   const [modalStatus, setModalStatus] = useState<MobileModalStatus>('FULL');
   const [modalLocation, setModalLocation] = useState<string>('');
   const [modalOtHours, setModalOtHours] = useState<number>(0);
-  const [modalOtMultiplier, setModalOtMultiplier] = useState<number>(1.5);
 
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
@@ -1011,9 +1010,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         ? 8
         : 0
     );
-    setModalOtMultiplier(
-      existing?.otMultiplier || (cell.isSunday ? 2.0 : 1.5)
-    );
     setEditingCell(cell);
   };
 
@@ -1074,7 +1070,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
         statusType: modalStatus,
         location: modalLocation,
         otHours: effectiveOt,
-        otMultiplier: Number(modalOtMultiplier) || (editingCell.isSunday ? 2.0 : 1.5),
+        otMultiplier: 1.5,
         shiftType: 'DAY',
         note: modalLocation
           ? modalStatus === 'OT_ONLY'
@@ -1863,7 +1859,7 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                 </h3>
                 {editingCell.isSunday && (
                   <p className="text-[11px] font-semibold text-orange-600 mt-0.5">
-                    Chủ nhật • Mặc định hệ số tăng ca x2.0
+                    Chủ nhật • Tăng ca tính hệ số x1.5
                   </p>
                 )}
               </div>
@@ -1903,7 +1899,6 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                       setModalOtHours(0);
                     } else if (nextSt === 'OT_ONLY' && modalOtHours === 0) {
                       setModalOtHours(editingCell.isSunday ? 8 : 4);
-                      if (editingCell.isSunday) setModalOtMultiplier(2.0);
                     }
                   }}
                   className="w-full bg-transparent text-sm font-bold text-slate-800 focus:outline-none cursor-pointer"
@@ -1980,16 +1975,9 @@ export const MobileAttendanceApp: React.FC<MobileAttendanceAppProps> = ({
                   <label className="text-[11px] font-semibold text-slate-600 block mb-1">
                     Hệ số:
                   </label>
-                  <select
-                    disabled={modalStatus === 'ABSENT' || modalStatus === 'LEAVE'}
-                    value={modalOtMultiplier}
-                    onChange={(e) => setModalOtMultiplier(parseFloat(e.target.value) || 1.5)}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-orange-500 disabled:bg-slate-100"
-                  >
-                    <option value="1.5">x1.5 (Ngày thường)</option>
-                    <option value="2.0">x2.0 (Chủ nhật)</option>
-                    <option value="3.0">x3.0 (Ngày lễ)</option>
-                  </select>
+                  <div className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700">
+                    x1.5
+                  </div>
                 </div>
               </div>
             </div>

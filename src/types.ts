@@ -162,7 +162,7 @@ export interface DailyAttendanceDetail {
   workUnits: number; // 1 = cả ngày, 0.5 = nửa ngày, 0 = nghỉ / chỉ tăng ca
   statusType?: 'FULL' | 'HALF' | 'ABSENT' | 'LATE' | 'LEAVE' | 'OT_ONLY'; // Đủ công, Nửa công, Vắng mặt, Đi muộn, Nghỉ phép, Chỉ tăng ca
   otHours: number; // số giờ tăng ca (0, 1, 2, 3...)
-  otMultiplier?: number; // Hệ số tăng ca (1.5, 2.0, 3.0)
+  otMultiplier?: number; // Hệ số tăng ca: luôn 1.5 (dữ liệu cũ có thể còn ghi 2.0 / 3.0, không dùng để tính lương)
   location?: string; // Vị trí làm việc (vd: Công trình chính, Khu vực hoàn thiện...)
   note?: string; // Ghi chú công việc / vị trí thi công (vd: Đổ bê tông dầm sàn, Kéo cáp điện...)
   shiftType?: 'DAY' | 'NIGHT'; // Ca ngày hoặc ca đêm

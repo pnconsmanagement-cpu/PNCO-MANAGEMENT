@@ -205,7 +205,6 @@ export function updateWorkerMonthlyAttendance(
   const cleanDays: { [dayNumber: number]: DailyAttendanceDetail } = {};
   let totalWorkDays = 0;
   let totalOtHours = 0;
-  let totalWeightedOtHours = 0;
 
   Object.entries(days || {}).forEach(([k, d]) => {
     const dayNum = Number(k);
@@ -222,7 +221,6 @@ export function updateWorkerMonthlyAttendance(
     const st = d.statusType;
     const rawUnits = Number(d.workUnits || 0);
     const rawOt = Number(d.otHours || 0);
-    const mult = Number(d.otMultiplier || 1.5) > 0 ? Number(d.otMultiplier || 1.5) : 1.5;
 
     // Ngày có giờ tăng ca mà bị chọn "Vắng" (hay gặp ở Chủ Nhật) -> chuẩn hóa sang OT_ONLY (0 công chính, giữ giờ tăng ca)
     const normalizedStatus =
@@ -244,13 +242,12 @@ export function updateWorkerMonthlyAttendance(
       statusType: normalizedStatus,
       workUnits: effectiveUnits,
       otHours: effectiveOt,
-      otMultiplier: mult,
+      otMultiplier: 1.5,
       updatedAt: d.updatedAt || nowIso,
     };
 
     totalWorkDays += effectiveUnits;
     totalOtHours += effectiveOt;
-    totalWeightedOtHours += effectiveOt * mult;
   });
 
   // Làm tròn công đến 1 chữ số thập phân (vd: 24.5)
@@ -286,7 +283,6 @@ export function updateWorkerMonthlyAttendance(
   allPeriods.forEach((period) => {
     let pWorkDays = 0;
     let pOtHours = 0;
-    let pWeightedOtHours = 0;
 
     const timesheet: WeeklyDayAttendance[] = period.dates.map((dateStr) => {
       const { dayOfWeek, dayName, isSunday } = getDayOfWeekInfo(dateStr, year, month);
@@ -302,10 +298,8 @@ export function updateWorkerMonthlyAttendance(
           : 0;
       const otHours =
         d && st !== 'LEAVE' ? Number(d.otHours || 0) : 0;
-      const otMult = d && Number(d.otMultiplier || 1.5) > 0 ? Number(d.otMultiplier || 1.5) : 1.5;
       pWorkDays += workUnits;
       pOtHours += otHours;
-      pWeightedOtHours += otHours * otMult;
       const shiftType = d?.shiftType || 'DAY';
       const note =
         d?.note ||
@@ -339,7 +333,7 @@ export function updateWorkerMonthlyAttendance(
     const salaryByDays = isPeriodRecorded ? Math.round(periodDailyRate * roundedPeriodDays) : 0;
     const hourlyRate = periodDailyRate / 8;
     const overtimePay = isPeriodRecorded
-      ? Math.round(hourlyRate * (pWeightedOtHours > 0 ? pWeightedOtHours : roundedPeriodOt * 1.5))
+      ? Math.round(hourlyRate * roundedPeriodOt * 1.5)
       : 0;
     const mealAllowance = isPeriodRecorded ? Math.max(0, worker.mealAllowance || 0) : 0;
     const travelSafetyAllowance = isPeriodRecorded ? Math.max(0, worker.travelSafetyAllowance || 0) : 0;
@@ -397,32 +391,8 @@ export function updateWorkerMonthlyAttendance(
     attendanceYear: year,
   });
 
-  // Nếu có giờ tăng ca với hệ số x2.0 (Chủ nhật) / x3.0 (Ngày lễ), cập nhật chính xác tiền tăng ca & thực lĩnh
+  // Mọi giờ tăng ca đều tính hệ số x1.5 (recomputeSeasonalWorkerPayroll đã tính sẵn)
   let updatedWorker = baseRecomputed;
-  if (isMonthParticipating && totalWeightedOtHours > 0 && unifiedDailyRate > 0) {
-    const weightedOtPay = Math.round((unifiedDailyRate / 8) * totalWeightedOtHours);
-    if (weightedOtPay !== baseRecomputed.overtimePay) {
-      const nextTotalIncome =
-        (baseRecomputed.salaryByDays || 0) +
-        weightedOtPay +
-        Math.max(0, baseRecomputed.mealAllowance || 0) +
-        Math.max(0, baseRecomputed.travelSafetyAllowance || 0) +
-        Math.max(0, baseRecomputed.otherBonus || 0);
-      const nextTax =
-        !baseRecomputed.hasTaxCommitment && nextTotalIncome >= 2000000
-          ? Math.round(nextTotalIncome * 0.1)
-          : 0;
-      const nextDed = nextTax + Math.max(0, baseRecomputed.advancePayment || 0);
-      updatedWorker = {
-        ...baseRecomputed,
-        overtimePay: weightedOtPay,
-        totalIncome: nextTotalIncome,
-        personalIncomeTax: nextTax,
-        totalDeductions: nextDed,
-        netSalary: Math.max(0, nextTotalIncome - nextDed),
-      };
-    }
-  }
 
   // Nếu có weeklyTimesheet đang mở, đồng bộ lại các ngày trong tuần tương ứng (bao gồm cả khi ngày đó đã bị xóa)
   if (updatedWorker.weeklyTimesheet && updatedWorker.weeklyTimesheet.length > 0) {
